@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.svg" width="120" alt="HarvestHawk logo"></p>
+
 # HarvestHawk
 
 A browser-based simulator for cereal plot trials, built to produce labelled drone imagery for training ear (spike) detectors. The detectors can then feed yield prediction.
@@ -32,6 +34,13 @@ It simulates wheat, barley, rye and triticale plot by plant, using a daily proce
   - Lawnmower survey missions take altitude, speed, front/side overlap, FOV and gimbal settings.
   - Fast capture mode skips the flight animation.
   - A season campaign flies a survey every N days.
+- **Match to your real images.** Upload the drone images you will test on and pick their crop. HarvestHawk then:
+  - renders that crop through the season and estimates the growth stage (BBCH) of each photo, using robust cues (visible ears, yellowing, bare soil) and nearest-match image statistics
+  - matches lighting (sunny or overcast), exposure, and canopy, ear and soil colour balance
+  - matches ground resolution, by setting survey altitude and FOV from your mm/px and patch size from your image size
+  - rebuilds the trial as all-matched-crop plots with varied treatments and sowing dates, then sets a survey campaign over the estimated stage window
+
+  A side-by-side image and a statistics table show how close the match is.
 - **Dataset export (.zip)**, per image:
   - `images/`: RGB PNG, optionally tiled into 640 or 512 px patches (`_patch_r_c`)
   - `masks/`: semantic RGB masks. Wheat `#F7C703`, barley `#EC7172`, rye `#E043D9`, triticale `#08EF3B`.

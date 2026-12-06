@@ -22,7 +22,7 @@ const SHORT = { winter_wheat: 'W-wheat', spring_wheat: 'S-wheat', winter_barley:
 const gcfg = S.deepMerge(S.DEFAULTS, {}); // global (weather, site) config
 const view = {
   rows: 4, cols: 5, plotX: 3, plotZ: 1.5, pathX: 0.5, pathZ: 1.0, design: 'diverse', designSeed: 11,
-  hour: 12.5, windScale: 1, precip: true, shadows: true, quality: 'bal', lod0: 5, lod1: 80, dynRes: false,
+  hour: 12.5, windScale: 1, matchCrop: 'winter_wheat', matchSpread: 6, matchGsd: 1.5, cloudOverride: null, expoGain: 1, headTint: [1, 1, 1], plantTint: [1, 1, 1], soilTint: [1, 1, 1], precip: true, shadows: true, quality: 'bal', lod0: 5, lod1: 80, dynRes: false,
   camMode: 'orbit', pip: true,
   // drone & camera
   hfov: 60, gimbal: -90, capW: 1920, capH: 1440, tile: 640, alt: 3.5, speed: 2.5, overlapF: 0.7, overlapS: 0.6, area: 'all', fast: false, exAwns: false, exMinPx: 15, randHour: false,
@@ -400,6 +400,16 @@ function designTrial() {
         N: nOver(Nt, 30 + Math.round(r() * 40)), fung: Object.assign({}, FUNG[Math.floor(r() * 4)]), herb: { autumn: r() < 0.8, spring: r() < 0.3 }, weedSeedbank: Math.round(40 + r() * 220),
         insecticide: r() < 0.5, pgr: { gs31: r() < 0.6, gs37: r() < 0.25 }, irrigation: { mode: r() < 0.25 ? 'auto' : 'none', trigger: 0.55, amount: 25, from: 30, to: 85 }, tawMul: +(0.8 + r() * 0.4).toFixed(2), initMoist: +(r() * 0.4).toFixed(2) });
     }
+  } else if (view.design === 'matched') {
+    // all plots = the crop of the user's images; treatments randomised around the matched condition so the model sees natural variation
+    const crop = view.matchCrop; const c = S.CROPS[crop]; const nScale = c.Ntot / 250; const spread = view.matchSpread;
+    for (let i = 0; i < n; i++) {
+      const Nt = Math.round([90, 140, 180, 220, 160][Math.floor(r() * 5)] * nScale / 10) * 10;
+      out.push({ crop, seedRate: Math.round(c.seedRate * (0.8 + r() * 0.45) / 10) * 10, sowDOYshift: Math.round((r() - 0.5) * 2 * spread),
+        variety: { height: +(0.9 + r() * 0.2).toFixed(2), resistance: +(0.3 + r() * 0.6).toFixed(2), lodging: +(0.4 + r() * 0.5).toFixed(2), earliness: Math.round((r() - 0.5) * 2) / 2 },
+        N: nOver(Nt, 30 + Math.round(r() * 40)), fung: Object.assign({}, FUNG[1 + Math.floor(r() * 3)]), herb: { autumn: r() < 0.85, spring: r() < 0.3 }, weedSeedbank: Math.round(30 + r() * 150),
+        insecticide: r() < 0.6, pgr: { gs31: r() < 0.6, gs37: r() < 0.2 }, irrigation: { mode: 'none', trigger: 0.55, amount: 25, from: 30, to: 85 }, tawMul: +(0.85 + r() * 0.3).toFixed(2), initMoist: +(r() * 0.3).toFixed(2) });
+    }
   } else {
     const crop = view.design; const c = S.CROPS[crop];
     for (let i = 0; i < n; i++) { const Nt = [0, 60, 120, 180, 240][i % 5] * c.Ntot / 250; out.push({ crop, seedRate: c.seedRate, sowDOYshift: 0, variety: { height: 1, resistance: 0.5, lodging: 0.5, earliness: 0 }, N: nOver(Math.round(Nt / 10) * 10), fung: Object.assign({}, FUNG[Math.floor(i / 5) % 4]), herb: { autumn: true, spring: false }, weedSeedbank: 120, insecticide: true, pgr: { gs31: true, gs37: false }, irrigation: { mode: 'none', trigger: 0.55, amount: 25, from: 30, to: 85 }, tawMul: +(0.9 + r() * 0.2).toFixed(2), initMoist: 0.15 }); }
@@ -676,7 +686,7 @@ function wday() { return W[gIdx]; }
 function updateEnvironment() {
   const w = wday(); const C = S.CLIMATES[gcfg.climate]; const { el, az } = solar(C.lat, w.doy, view.hour);
   sunDir.set(-Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
-  const cloud = w.cloud; const su = sky.material.uniforms;
+  const cloud = view.cloudOverride ?? w.cloud; const su = sky.material.uniforms;
   su.sunPosition.value.copy(sunDir); su.turbidity.value = 2 + 8 * cloud; su.rayleigh.value = 1.2 + 1.6 * cloud; su.mieCoefficient.value = 0.004 + 0.01 * cloud; su.mieDirectionalG.value = 0.8;
   cloudMat.uniforms.uCover.value = clamp(cloud * 1.05, 0, 1); cloudMat.uniforms.uSun.value.copy(sunDir); cloudMat.uniforms.uLight.value = clamp(0.25 + Math.sin(Math.max(el, 0)) * 1.3, 0.15, 1.05) * (1 - 0.35 * cloud);
   const day = sstep(-0.05, 0.25, Math.sin(el));
@@ -684,11 +694,12 @@ function updateEnvironment() {
   hemi.intensity = (0.55 + 1.5 * cloud) * (0.15 + 0.85 * day) + 0.05; hemi.color.setRGB(0.72 + 0.2 * cloud, 0.8 + 0.12 * cloud, 0.95);
   const fogC = new THREE.Color().setRGB(0.7 + 0.08 * cloud, 0.76 + 0.04 * cloud, 0.84 - 0.02 * cloud).multiplyScalar(0.25 + 0.75 * day);
   scene.fog.color.copy(fogC); scene.fog.density = 0.0018 + 0.004 * cloud + (w.rain > 1 ? 0.006 : 0);
-  renderer.toneMappingExposure = clamp(1.15 / (0.22 + 0.2 * sun.intensity / 3.4 + 0.5 * hemi.intensity / 2.0), 0.6, 3.2);
+  renderer.toneMappingExposure = clamp(1.15 / (0.22 + 0.2 * sun.intensity / 3.4 + 0.5 * hemi.intensity / 2.0), 0.6, 3.2) * view.expoGain;
+  for (const k of ['leaf', 'stem']) MAT[k].color.setRGB(...view.plantTint); for (const k of ['head', 'awn']) MAT[k].color.setRGB(...view.plantTint.map((x, i) => x * view.headTint[i]));
   const wd = (w.doy * 0.37 + w.wind) % TAU; U.uWindDir.value.set(Math.cos(wd), Math.sin(wd)); U.uWind.value = w.wind * view.windScale;
   pad.userData.sock.rotation.y = -wd; pad.userData.sock.rotation.z = -0.5 + Math.min(0.5, w.wind / 16);
   const sp = plots[sel] && plotDay(plots[sel]); updateSoilTexture(sp ? sp.Dr / sp.TAW : 0.2);
-  const wet = w.rain > 2 ? 1 : sp ? clamp(sp.soilWet, 0, 1) : 0.3; groundMat.color.setScalar(1 - 0.35 * wet); groundMat.roughness = 0.95 - 0.35 * (w.rain > 2 ? 1 : 0);
+  const wet = w.rain > 2 ? 1 : sp ? clamp(sp.soilWet, 0, 1) : 0.3; groundMat.color.setRGB(...view.soilTint).multiplyScalar(1 - 0.35 * wet); groundMat.roughness = 0.95 - 0.35 * (w.rain > 2 ? 1 : 0);
   rain.visible = view.precip && w.rain > 1.5; rain.material.opacity = clamp(0.15 + w.rain / 40, 0.15, 0.55);
   MAT.leaf.roughness = w.rain > 2 ? 0.35 : 0.6; sun.castShadow = view.shadows; shadowDirty();
 }
@@ -1140,9 +1151,130 @@ function frame(dt) {
 }
 
 // ================================================================ boot
-bindUI();
+
+// ================================================================ match the simulation to the user's real images
+// Analysis-by-synthesis: image statistics of the uploaded photos are compared with renders of the selected crop
+// across the season; the closest growth stage, lighting, colour balance and ground resolution are then applied.
+const realImgs = []; // {name, url, feat, w, h}
+function rgb2hsv(r, g, b) { const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn; let h = 0; if (d > 1e-6) { if (mx === r) h = ((g - b) / d) % 6; else if (mx === g) h = (b - r) / d + 2; else h = (r - g) / d + 4; h *= 60; if (h < 0) h += 360; } return [h, mx ? d / mx : 0, mx]; }
+function imgFeatures(src) {
+  const N = 192; const c = document.createElement('canvas'); c.width = c.height = N; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, 0, 0, N, N);
+  const d = g.getImageData(0, 0, N, N).data; let n = 0, veg = 0, yel = 0, pale = 0, soil = 0, dark = 0, exgS = 0; const lum = [];
+  const vegC = [0, 0, 0], soilC = [0, 0, 0], palC = [0, 0, 0], canC = [0, 0, 0]; let nv = 0, ns = 0, np = 0, nc = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i] / 255, gg = d[i + 1] / 255, b = d[i + 2] / 255, s = r + gg + b + 1e-6; const exg = (2 * gg - r - b) / s; const [h, sa, v] = rgb2hsv(r, gg, b); n++; exgS += exg; lum.push(0.299 * r + 0.587 * gg + 0.114 * b);
+    const isVeg = exg > 0.06 && v > 0.08, isPale = sa < 0.25 && v > 0.55, isYel = h >= 30 && h < 68 && sa > 0.25 && v > 0.35 && !isVeg, isDark = v < 0.12;
+    const isSoil = !isVeg && !isYel && !isPale && !isDark && (h < 40 || h > 300 || sa < 0.25) && v < 0.62;
+    if (isVeg) { veg++; vegC[0] += r; vegC[1] += gg; vegC[2] += b; nv++; } if (isYel) yel++; if (isPale) { pale++; palC[0] += r; palC[1] += gg; palC[2] += b; np++; } if (isDark) dark++;
+    if (isSoil) { soil++; soilC[0] += r; soilC[1] += gg; soilC[2] += b; ns++; } else if (!isDark) { canC[0] += r; canC[1] += gg; canC[2] += b; nc++; }
+  }
+  const lumU = lum.slice(); lum.sort((x, y) => x - y); const q = (f) => lum[Math.floor(f * (lum.length - 1))];
+  const exgA = []; for (let i = 0; i < d.length; i += 4) { const r = d[i] / 255, gg = d[i + 1] / 255, b = d[i + 2] / 255; exgA.push((2 * gg - r - b) / (r + gg + b + 1e-6)); }
+  const exgSorted = exgA.slice().sort((x, y) => x - y); const exgMed = exgSorted[exgSorted.length >> 1], lumMed = q(0.5);
+  let ear = 0; const earC = [0, 0, 0]; for (let k = 0; k < exgA.length; k++) if (lumU[k] > lumMed * 1.3 && exgA[k] < exgMed - 0.04) { ear++; earC[0] += d[k * 4] / 255; earC[1] += d[k * 4 + 1] / 255; earC[2] += d[k * 4 + 2] / 255; }
+  const avg = (a, k) => k ? a.map(x => x / k) : null; const chroma = (a) => { if (!a) return [0.333, 0.333]; const s = a[0] + a[1] + a[2] + 1e-6; return [a[0] / s, a[1] / s]; };
+  const can = avg(canC, nc);
+  return { ear: ear / n, earRGB: ear > 20 ? earC.map(x => x / ear) : null, exgMed, cover: veg / n, yellow: yel / n, pale: pale / n, soil: soil / n, dark: dark / n, exg: exgS / n, lumMean: lum.reduce((s, x) => s + x, 0) / n, p5: q(0.05), p95: q(0.95), veg: avg(vegC, nv), soilRGB: avg(soilC, ns), paleRGB: avg(palC, np), can, canChroma: chroma(can) };
+}
+function featDist(a, b) {
+  const w = { ear: 5, cover: 1.2, yellow: 2.6, pale: 0.8, soil: 2.0, exg: 3, exgMed: 3 }; let s = 0; for (const k in w) s += w[k] * (a[k] - b[k]) ** 2;
+  s += 6 * ((a.canChroma[0] - b.canChroma[0]) ** 2 + (a.canChroma[1] - b.canChroma[1]) ** 2) * 25; return Math.sqrt(s);
+}
+async function loadReal(files) {
+  for (const f of files) { if (!f.type.startsWith('image/')) continue; const url = URL.createObjectURL(f); const im = new Image(); im.src = url; await im.decode(); realImgs.push({ name: f.name, url, img: im, w: im.naturalWidth, h: im.naturalHeight, feat: imgFeatures(im) }); }
+  renderThumbs();
+}
+function renderThumbs() {
+  const host = $('mThumbs'); host.innerHTML = '';
+  realImgs.forEach((r, i) => { const fig = document.createElement('figure'); const im = document.createElement('img'); im.src = r.url; im.alt = r.name; const cap = document.createElement('figcaption'); cap.textContent = r.bbch != null ? `BBCH ≈ ${Math.round(r.bbch)}` : `${r.w}×${r.h}`; const x = document.createElement('button'); x.textContent = '×'; x.setAttribute('aria-label', 'Remove ' + r.name); x.onclick = () => { URL.revokeObjectURL(r.url); realImgs.splice(i, 1); renderThumbs(); }; fig.append(im, cap, x); host.appendChild(fig); });
+  $('mRun').disabled = !realImgs.length; $('mCount').textContent = realImgs.length ? `${realImgs.length} image${realImgs.length > 1 ? 's' : ''}` : 'No images yet';
+}
+function calibCamera(p, gsdMM, px, k = 0) { // near-orthographic nadir view inside the plot, at the requested ground resolution
+  const foot = px * gsdMM / 1000; const alt = 6; const cam = new THREE.PerspectiveCamera(2 * Math.atan(foot / 2 / alt) / DEG, 1, 0.05, 50);
+  const ox = [0, -0.6, 0.6][k % 3] * Math.max(0, p.Lx / 2 - foot / 2 - 0.1); cam.position.set(p.cx + ox, alt, p.cz); cam.up.set(0, 0, -1); cam.lookAt(p.cx + ox, 0, p.cz); cam.updateProjectionMatrix(); cam.updateMatrixWorld(); return cam;
+}
+function renderPlotAt(p, g, gsdMM, k) {
+  gIdx = g; p.dirty = true; p.lod = 0; buildPlot(p); applyLOD(p, 0, true);
+  const cam = calibCamera(p, gsdMM, 256, k); const restore = hideForCapture(); const c = renderRGB(cam, 256, 256); restore(); return c;
+}
+async function runMatch() {
+  if (!realImgs.length || D.busy) return; D.busy = true; $('mRun').disabled = true; const status = (t) => { $('mStatus').textContent = t; };
+  try {
+    const crop = view.matchCrop, gsd = view.matchGsd;
+    // 1. analyse real images
+    const real = realImgs.map(r => r.feat); const med = (k) => { const v = real.map(f => f[k]).sort((x, y) => x - y); return v[Math.floor(v.length / 2)]; };
+    // 2. lighting from the photos: hard shadows + high contrast = sun, otherwise overcast
+    const contrast = med('p95') - med('p5'), darkF = med('dark'); const sunny = darkF > 0.07 || contrast > 0.55;
+    // 3. switch the trial to the selected crop with standard management and simulate
+    status('Setting up a trial of ' + S.CROPS[crop].name + '…');
+    view.design = 'matched'; view.matchCrop = crop; $('fDesign').value = 'matched'; view.headTint = [1, 1, 1]; view.plantTint = [1, 1, 1]; view.soilTint = [1, 1, 1]; view.expoGain = 1;
+    view.cloudOverride = sunny ? 0.15 : 0.85; view.hour = sunny ? 12.5 : 12; buildField(); await wait(0);
+    const ref = plots.reduce((b, p) => Math.abs(p.over.sowDOYshift) < Math.abs(b.over.sowDOYshift) ? p : b, plots[0]);
+    // 4. render the reference plot across the season and compare
+    const targets = [11, 13, 16, 21, 25, 29, 31, 34, 37, 41, 47, 53, 59, 63, 67, 71, 75, 79, 83, 87, 90, 93];
+    const cands = []; const prevG = gIdx;
+    for (const t of targets) {
+      const i = ref.sim.days.findIndex(d => d.bbch >= t); if (i < 0) continue; const g = ref.sim.startGi + i; status(`Rendering reference stages… BBCH ${t}`); await wait(0);
+      updateEnvironment(); const fs = [0, 1].map(k => imgFeatures(renderPlotAt(ref, g, gsd, k)));
+      const f = {}; for (const key of ['ear', 'exgMed', 'cover', 'yellow', 'pale', 'soil', 'dark', 'exg', 'lumMean', 'p5', 'p95']) f[key] = (fs[0][key] + fs[1][key]) / 2;
+      f.canChroma = [(fs[0].canChroma[0] + fs[1].canChroma[0]) / 2, (fs[0].canChroma[1] + fs[1].canChroma[1]) / 2]; f.veg = fs[0].veg || fs[1].veg; f.earRGB = fs[0].earRGB || fs[1].earRGB; f.soilRGB = fs[0].soilRGB || fs[1].soilRGB; f.can = fs[0].can;
+      cands.push({ bbch: ref.sim.days[i].bbch, g, f });
+    }
+    window.__cands = cands.map(c => ({ b: Math.round(c.bbch), ear: +c.f.ear.toFixed(3), cov: +c.f.cover.toFixed(2), yel: +c.f.yellow.toFixed(2), soil: +c.f.soil.toFixed(2), exg: +c.f.exg.toFixed(3), em: +c.f.exgMed.toFixed(3) }));
+    // 5. per-image stage estimate (inverse-distance blend of the two nearest renders)
+    // robust cues gate the search: visible ears -> heading or later; strong yellowing -> ripening; bare soil -> early
+    const windowFor = (f) => f.yellow > 0.18 || (f.yellow > 0.08 && f.exg < 0.1) ? [78, 95] : f.ear > 0.09 && f.cover > 0.6 ? [50, 80] : f.cover < 0.55 ? [10, 30] : [10, 79];
+    for (const r of realImgs) { const [lo, hi] = windowFor(r.feat); const pool = cands.filter(c => c.bbch >= lo && c.bbch <= hi); const ds = (pool.length ? pool : cands).map(c => ({ c, d: featDist(r.feat, c.f) })).sort((x, y) => x.d - y.d); const [a, b] = ds; const wa = 1 / (a.d + 1e-3), wb = b ? 1 / (b.d + 1e-3) : 0; r.bbch = (a.c.bbch * wa + (b ? b.c.bbch * wb : 0)) / (wa + wb); r.best = a.c; }
+    const bb = realImgs.map(r => r.bbch).sort((x, y) => x - y); const bMed = bb[Math.floor(bb.length / 2)], bMin = bb[0], bMax = bb[bb.length - 1];
+    const best = cands.reduce((m, c) => Math.abs(c.bbch - bMed) < Math.abs(m.bbch - bMed) ? c : m, cands[0]);
+    // 6. colour balance: canopy and soil chroma gains, exposure from mean luminance
+    const gain = (realC, simC) => { if (!realC || !simC) return [1, 1, 1]; const lr = (realC[0] + realC[1] + realC[2]) / 3, ls = (simC[0] + simC[1] + simC[2]) / 3; return [0, 1, 2].map(k => clamp((realC[k] / lr) / (simC[k] / ls), 0.75, 1.3)); };
+    const realCan = (() => { const a = [0, 0, 0]; let n = 0; for (const f of real) if (f.can) { for (let k = 0; k < 3; k++) a[k] += f.can[k]; n++; } return n ? a.map(x => x / n) : null; })();
+    const realSoil = (() => { const a = [0, 0, 0]; let n = 0; for (const f of real) if (f.soilRGB) { for (let k = 0; k < 3; k++) a[k] += f.soilRGB[k]; n++; } return n ? a.map(x => x / n) : null; })();
+    view.plantTint = gain(realCan, best.f.can); view.soilTint = gain(realSoil, best.f.soilRGB);
+    const realEar = (() => { const a = [0, 0, 0]; let n = 0; for (const f of real) if (f.earRGB) { for (let k = 0; k < 3; k++) a[k] += f.earRGB[k]; n++; } return n ? a.map(x => x / n) : null; })();
+    if (realEar && best.f.earRGB && best.bbch >= 50) { const lr = realEar.reduce((s, x) => s + x, 0), ls = best.f.earRGB.reduce((s, x) => s + x, 0); view.headTint = gain(realEar, best.f.earRGB).map((x, k) => clamp(x * clamp(lr / ls, 0.8, 1.45) / view.plantTint[k], 0.75, 1.6)); } else view.headTint = [1, 1, 1];
+    if (realSoil && best.f.soilRGB) { const lr = realSoil.reduce((s, x) => s + x, 0), ls = best.f.soilRGB.reduce((s, x) => s + x, 0); view.soilTint = view.soilTint.map(x => clamp(x * Math.sqrt(lr / ls), 0.6, 1.5)); }
+    view.expoGain = clamp(med('lumMean') / Math.max(0.05, best.f.lumMean), 0.65, 1.6);
+    // 7. date window covering the stage range of the photos (+ margin), camera matched to their ground resolution
+    const gAt = (t) => { const i = ref.sim.days.findIndex(d => d.bbch >= t); return ref.sim.startGi + (i < 0 ? ref.sim.days.length - 1 : i); };
+    view.campFrom = Math.max(0, gAt(Math.max(10, bMin - 4))); view.campTo = Math.min(W.length - 1, Math.max(gAt(Math.min(93, bMax + 4)), view.campFrom + 2)); view.campEvery = Math.max(1, Math.round((view.campTo - view.campFrom) / 6));
+    const r0 = realImgs[0]; const T = (r0.w === r0.h && [512, 640].includes(r0.w)) ? r0.w : 0; view.tile = T;
+    const hMax = Math.max(...plots.map(p => { const d = p.sim.days[Math.min(p.sim.days.length - 1, best.g - p.sim.startGi)]; return d ? d.height : 0; }));
+    const foot = view.capW * gsd / 1000; view.alt = +Math.max(hMax + 1.2, Math.min(12, foot / (2 * Math.tan(view.hfov * DEG / 2)))).toFixed(1); view.hfov = Math.round(2 * Math.atan(foot / 2 / view.alt) / DEG);
+    view.randHour = true;
+    gIdx = prevG; markAllDirty(); setDay(best.g); updateEnvironment();
+    syncDroneUI(); showMission(); refreshPlotList(); ctrlRefresh.forEach(f => f());
+    // 8. report + side-by-side comparison at the user's ground resolution
+    const cmp = $('mCmp'); const side = 220; cmp.width = side * 2; cmp.height = side; const cg = cmp.getContext('2d'); cg.drawImage(r0.img, 0, 0, side, side);
+    const simC = renderPlotAt(plots.find(p => p === ref) || ref, best.g, gsd, 0); markAllDirty(); cg.drawImage(simC, side, 0, side, side);
+    const simF = imgFeatures(simC);
+    const pct = (x) => Math.round(x * 100) + '%'; const rows = [['Ear-like bright spots', pct(med('ear')), pct(simF.ear)], ['Green cover', pct(med('cover')), pct(simF.cover)], ['Yellow / ripe', pct(med('yellow')), pct(simF.yellow)], ['Pale (ears, awns)', pct(med('pale')), pct(simF.pale)], ['Bare soil', pct(med('soil')), pct(simF.soil)], ['Deep shadow', pct(med('dark')), pct(simF.dark)]];
+    $('mTable').innerHTML = '<thead><tr><th></th><th>Your images</th><th>Simulation</th></tr></thead><tbody>' + rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('') + '</tbody>';
+    $('mOut').hidden = false;
+    $('mSum').textContent = `${S.CROPS[crop].name}: growth stage BBCH ≈ ${Math.round(bMed)} (${S.bbchText(bMed).toLowerCase()})${realImgs.length > 1 ? `, range ${Math.round(bMin)}–${Math.round(bMax)}` : ''}. Lighting: ${sunny ? 'sunny, hard shadows' : 'overcast, soft light'}. Survey set to ${view.alt} m with ${view.hfov}° FOV for ${gsd} mm/px; campaign ${dateStr(W[view.campFrom].date)} – ${dateStr(W[view.campTo].date)}.`;
+    renderThumbs(); status('Matched. Fly the matched campaign to generate training data.');
+    $('mCamp').disabled = false;
+  } catch (e) { console.error(e); $('mStatus').textContent = 'Matching failed: ' + e.message; }
+  D.busy = false; $('mRun').disabled = !realImgs.length; setDroneUI();
+}
+function syncDroneUI() {
+  const set = (id, v) => { const el = $(id); if (!el) return; if (el.type === 'checkbox') el.checked = v; else el.value = v; el.dispatchEvent(new Event(el.type === 'checkbox' || el.tagName === 'SELECT' ? 'change' : 'input')); };
+  set('dAlt', view.alt); set('dFov', view.hfov); set('cFrom', view.campFrom); set('cTo', view.campTo); set('cEvery', view.campEvery); set('dRandH', view.randHour); set('dTile', view.tile); $('fDesign').value = 'matched';
+}
+function bindMatch() {
+  const sel_ = $('mCrop'); for (const [k, v] of Object.entries(S.CROPS)) { const o = document.createElement('option'); o.value = k; o.textContent = v.name; sel_.appendChild(o); } sel_.value = view.matchCrop; sel_.onchange = () => { view.matchCrop = sel_.value; };
+  $('mFiles').onchange = (e) => { loadReal([...e.target.files]); e.target.value = ''; };
+  const dz = $('mDrop'); dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('over'); }; dz.ondragleave = () => dz.classList.remove('over'); dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove('over'); loadReal([...e.dataTransfer.files]); };
+  bindR('mGsd', 'matchGsd', null, v => v.toFixed(1) + ' mm/px'); bindR('mSpread', 'matchSpread', null, v => '±' + v + ' d');
+  $('mRun').onclick = runMatch; $('mCamp').onclick = () => { view.fast = true; $('dFast').checked = true; runCampaign(); };
+  $('mReset').onclick = () => { view.headTint = [1, 1, 1]; view.plantTint = [1, 1, 1]; view.soilTint = [1, 1, 1]; view.expoGain = 1; view.cloudOverride = null; updateEnvironment(); $('mOut').hidden = true; $('mStatus').textContent = 'Colour, light and exposure calibration removed.'; };
+  renderThumbs();
+}
+
+bindUI(); bindMatch();
 buildField();
 { const i = W.findIndex(d => d.date.getUTCMonth() === 5 && d.date.getUTCDate() === 20); gIdx = i > 0 ? i : 300; view.campFrom = W.findIndex(d => d.date.getUTCMonth() === 4 && d.date.getUTCDate() === 25); view.campTo = W.findIndex(d => d.date.getUTCMonth() === 7 && d.date.getUTCDate() === 5); ['cFrom', 'cTo'].forEach(id => { $(id).max = W.length - 1; }); $('cFrom').value = view.campFrom; $('cTo').value = view.campTo; $('cFrom').dispatchEvent(new Event('input')); $('cTo').dispatchEvent(new Event('input')); }
 if (innerWidth < 600) { document.querySelector('.hud.a').classList.add('mini'); $('hudBtn').textContent = 'More'; }
 selectPlot(7, false); setDay(gIdx); renderEvents(); setCamMode('orbit'); setDroneUI(); showMission(); updateDatasetUI(); resize(); loop();
-window.__fs = { captureImpostor, frame, dcamPose, showMission, view, gcfg, plots, D, camera, renderer, scene, setDay, setCamMode, selectPlot, runMission, capture, flushAll, buildField, dataset, takeoff, downloadDataset, renderOnce: () => { scheduler(1e9); updateShadowCam(); renderer.render(scene, camera); }, get gIdx() { return gIdx; }, controls };
+window.__fs = { loadReal, runMatch, realImgs, captureImpostor, frame, dcamPose, showMission, view, gcfg, plots, D, camera, renderer, scene, setDay, setCamMode, selectPlot, runMission, capture, flushAll, buildField, dataset, takeoff, downloadDataset, renderOnce: () => { scheduler(1e9); updateShadowCam(); renderer.render(scene, camera); }, get gIdx() { return gIdx; }, controls };
