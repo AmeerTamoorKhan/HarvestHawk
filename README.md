@@ -41,9 +41,9 @@ It simulates wheat, barley, rye and triticale plot by plant, using a daily proce
   - `plots.csv`: per-plot ground truth per survey date (BBCH, ears/m², height, stresses, projected and final yield)
   - `images.csv` (flight log), `trial_design.json`, `label_classes.json`
 - **Performance.**
-  - Full detail is used only for plots that are close to and visible from the camera. Further plots get medium detail, and far plots are image-based proxies.
+  - Full detail is used only for plots that are close to and visible from the camera. Further plots get a lighter, still fully geometric version (no image-based stand-ins in normal use).
   - Shadows update on demand and plot meshes are frustum-culled.
-  - Resolution adapts to hold frame rate.
+  - Renders at native display resolution (up to 2×); optional adaptive resolution never drops below 80 %.
   - Plots shown in a captured image are always rendered at full detail.
 
 ![Drone patches](docs/drone_patches.jpg)

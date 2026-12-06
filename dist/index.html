@@ -597,7 +597,7 @@ const SHORT = { winter_wheat: 'W-wheat', spring_wheat: 'S-wheat', winter_barley:
 const gcfg = S.deepMerge(S.DEFAULTS, {}); // global (weather, site) config
 const view = {
   rows: 4, cols: 5, plotX: 3, plotZ: 1.5, pathX: 0.5, pathZ: 1.0, design: 'diverse', designSeed: 11,
-  hour: 12.5, windScale: 1, precip: true, shadows: true, quality: 'bal', lod0: 5, lod1: 28, dynRes: true,
+  hour: 12.5, windScale: 1, precip: true, shadows: true, quality: 'bal', lod0: 5, lod1: 80, dynRes: false,
   camMode: 'orbit', pip: true,
   // drone & camera
   hfov: 60, gimbal: -90, capW: 1920, capH: 1440, tile: 640, alt: 3.5, speed: 2.5, overlapF: 0.7, overlapS: 0.6, area: 'all', fast: false, exAwns: false, exMinPx: 15, randHour: false,
@@ -621,7 +621,7 @@ const ymd = (dt) => dt.toISOString().slice(0, 10);
 // ================================================================ renderer / scene
 const canvas = $('view');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
-const PR_MAX = Math.min(window.devicePixelRatio || 1, 1.25); let prNow = PR_MAX; renderer.setPixelRatio(prNow);
+const PR_MAX = Math.min(window.devicePixelRatio || 1, 2); let prNow = PR_MAX; renderer.setPixelRatio(prNow);
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
 const shadowDirty = () => { renderer.shadowMap.needsUpdate = true; };
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -770,13 +770,19 @@ function broadleafGeo() {
 }
 const LEAF_VARIANTS = [[72, 55], [80, 70], [62, 125], [48, 175], [82, 40]];
 const BASEGEO = {
-  leaf: [LEAF_VARIANTS.map(([a, d]) => leafGeo(a, d, 6, 0.6)), LEAF_VARIANTS.map(([a, d]) => leafGeo(a, d, 4, 0.6))],
+  leaf: [LEAF_VARIANTS.map(([a, d]) => leafGeo(a, d, 6, 0.6)), LEAF_VARIANTS.map(([a, d]) => leafGeo(a, d, 3, 0.6))],
   stem: [new THREE.CylinderGeometry(1, 1, 1, 5, 1, true).translate(0, 0.5, 0), new THREE.CylinderGeometry(1, 1, 1, 3, 1, true).translate(0, 0.5, 0)],
   boot: [new THREE.CylinderGeometry(0.85, 1, 1, 7, 1, false).translate(0, 0.5, 0), new THREE.CylinderGeometry(0.85, 1, 1, 4, 1, true).translate(0, 0.5, 0)],
   wleaf: broadleafGeo(), wgrass: leafGeo(70, 110, 6, 0.3), wspike: new THREE.CylinderGeometry(0.0022, 0.003, 1, 6, 1, false).translate(0, 0.5, 0)
 };
 const CROPGEO = {};
-function cropGeo(key) { if (!CROPGEO[key]) { const c = S.CROPS[key]; const g0 = headGeos(c, 17, false), g1 = headGeos(c, 17, true); CROPGEO[key] = { head: [g0.head, g1.head], awn: g0.awn }; } return CROPGEO[key]; }
+function headLow(crop) {
+  const sp = crop.spike; const g = new THREE.CylinderGeometry(0.5, 0.5, 1, 6, 4, false);
+  const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const t = p.getY(i) + 0.5; const tap = crop.cls === 'wheat' ? 0.75 + 0.3 * Math.min(1, t * 1.4) - 0.5 * Math.max(0, t - 0.85) * 4 : 0.45 + 0.6 * Math.sin(Math.PI * Math.min(1, t * 1.02 + 0.05)); p.setXYZ(i, p.getX(i) * sp.w * tap, t * sp.len, p.getZ(i) * sp.th * tap); }
+  g.computeVertexNormals(); return setUvY(g, sp.len);
+}
+function awnLow(crop) { const sp = crop.spike; const qs = []; const m = new THREE.Matrix4(); for (let k = 0; k < 4; k++) { const a = k / 4 * Math.PI; const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), a).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), (k % 2 ? 1 : -1) * sp.awnSpread * 0.4)); m.compose(new THREE.Vector3(0, sp.len * 0.35, 0), q, new THREE.Vector3(1, sp.awn + sp.len * 0.6, 1)); qs.push(quad(sp.w * 0.9).applyMatrix4(m)); } return setUvY(mergeGeometries(qs), sp.len + sp.awn); }
+function cropGeo(key) { if (!CROPGEO[key]) { const c = S.CROPS[key]; const g0 = headGeos(c, 17, false); CROPGEO[key] = { head: [g0.head, headLow(c)], awn: g0.awn, awnL: g0.awn ? awnLow(c) : null }; } return CROPGEO[key]; }
 const PARTS = ['leaf0', 'leaf1', 'leaf2', 'leaf3', 'leaf4', 'stem', 'boot', 'head', 'awn', 'wleaf', 'wgrass', 'wspike'];
 function partSpec(part, cropKey) {
   const cg = cropGeo(cropKey);
@@ -785,7 +791,7 @@ function partSpec(part, cropKey) {
     case 'stem': return { g0: BASEGEO.stem[0], g1: BASEGEO.stem[1], mat: MAT.stem, role: 'occ', cast: true };
     case 'boot': return { g0: BASEGEO.boot[0], g1: BASEGEO.boot[1], mat: MAT.stem, role: 'occ', cast: true };
     case 'head': return { g0: cg.head[0], g1: cg.head[1], mat: MAT.head, role: 'head', cast: true };
-    case 'awn': return cg.awn ? { g0: cg.awn, g1: S.CROPS[cropKey].spike.awn >= 0.05 ? cg.awn : null, mat: MAT.awn, role: 'awn', cast: false } : null;
+    case 'awn': return cg.awn ? { g0: cg.awn, g1: S.CROPS[cropKey].spike.awn >= 0.05 ? cg.awnL : null, mat: MAT.awn, role: 'awn', cast: false } : null;
     case 'wleaf': return { g0: BASEGEO.wleaf, g1: BASEGEO.wleaf, mat: MAT.leaf, role: 'occ', cast: false };
     case 'wgrass': return { g0: BASEGEO.wgrass, g1: BASEGEO.wgrass, mat: MAT.leaf, role: 'occ', cast: false };
     case 'wspike': return { g0: BASEGEO.wspike, g1: BASEGEO.wspike, mat: MAT.head, role: 'occ', cast: false };
@@ -1006,7 +1012,7 @@ function buildField() {
     const idx = rI * view.cols + cI;
     const cx = -fw / 2 + view.plotX / 2 + cI * (view.plotX + view.pathX), cz = -fd / 2 + view.plotZ / 2 + rI * (view.plotZ + view.pathZ);
     const p = { idx, name: 'P' + String(idx + 1).padStart(2, '0'), row: rI + 1, col: cI + 1, cx, cz, Lx: view.plotX, Lz: view.plotZ, over: design[idx], sim: null, layout: null, group: new THREE.Group(), mesh: {}, lod: -1, dirty: true, ver: 0, impVer: -1, built: { ears: 0, day: null } };
-    p.rt = new THREE.WebGLRenderTarget(256, Math.max(32, Math.round(256 * p.Lz / p.Lx)), { samples: 0, type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+    p.rt = new THREE.WebGLRenderTarget(1024, Math.max(128, Math.round(1024 * p.Lz / p.Lx)), { samples: 4, type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
     p.boxMats = [new THREE.MeshLambertMaterial({ color: 0x445533 }), new THREE.ShaderMaterial({ uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { map: { value: null }, uSide: { value: new THREE.Color(0.1, 0.15, 0.06) } }]), vertexShader: IMP_VS, fragmentShader: IMP_FS, fog: true })];
     p.boxMats[1].uniforms.map.value = p.rt.texture;
     p.box = new THREE.Mesh(boxGeo, [p.boxMats[0], p.boxMats[0], p.boxMats[1], p.boxMats[0], p.boxMats[0], p.boxMats[0]]); p.box.position.set(cx, 0, cz); p.box.scale.set(p.Lx, 0.01, p.Lz); p.box.visible = false; p.box.userData.role = 'box';
@@ -1613,7 +1619,7 @@ function buildControls() {
         ctrlRefresh.forEach(f => f());
         if (it.o === G) { if (it.k === 'seed') for (const p of plots) p.layout = buildLayout(p); if (it.k === 'soil') soilTexKey = ''; scheduleGlobal(); }
         else if (it.o === PL) { if (it.k === 'crop') { buildPlotList(); } schedulePlot(); }
-        else if (it.live === 'q') { const Qs = { perf: [3, 12], bal: [5, 28], max: [12, 60] }[v]; view.lod0 = Qs[0]; view.lod1 = Qs[1]; ctrlRefresh.forEach(f => f()); }
+        else if (it.live === 'q') { const Qs = { perf: [3, 80], bal: [5, 80], max: [12, 80] }[v]; view.lod0 = Qs[0]; view.lod1 = Qs[1]; ctrlRefresh.forEach(f => f()); }
         else if (it.live === 'env') updateEnvironment(); else if (it.live === 'lod') { for (const p of plots) applyLOD(p, p.lod, true); updateEnvironment(); }
       };
       inp.addEventListener(it.t === 'range' || it.t === 'md' ? 'input' : 'change', onChange);
@@ -1702,7 +1708,7 @@ function frame(dt) {
     if (fpsAcc > 1) {
       const fps = fpsN / fpsAcc; updateTelemetry();
       // dynamic resolution: keep the view smooth on weaker GPUs
-      if (view.dynRes) { const target = fps < 35 ? prNow * 0.85 : fps > 55 ? prNow * 1.1 : prNow; const nr = clamp(target, 0.5, PR_MAX); if (Math.abs(nr - prNow) > 0.02) { prNow = nr; renderer.setPixelRatio(prNow); resize(); } }
+      if (view.dynRes) { const target = fps < 35 ? prNow * 0.85 : fps > 55 ? prNow * 1.1 : prNow; const nr = clamp(target, PR_MAX * 0.8, PR_MAX); if (Math.abs(nr - prNow) > 0.02) { prNow = nr; renderer.setPixelRatio(prNow); resize(); } }
       $('fps').textContent = `${Math.round(fps)} fps · ${(tris / 1e6).toFixed(1)} M tris · ${Math.round(prNow * 100)}% res`; fpsAcc = 0; fpsN = 0;
     }
   }
