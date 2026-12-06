@@ -1,0 +1,91 @@
+# HarvestHawk
+
+A browser-based simulator for cereal plot trials, built to produce labelled drone imagery for training ear (spike) detectors. The detectors can then feed yield prediction.
+
+It simulates wheat, barley, rye and triticale plot by plant, using a daily process model. Phenology, water, nitrogen, disease, weeds, lodging and heat stress drive how every plant looks in 3D. A simulated drone flies survey missions over the trial and exports RGB images with pixel-exact ear masks, plus per-plot ground truth.
+
+![Trial overview](docs/overview.jpg)
+
+## Features
+
+- **Plot trial.** 1–48 plots (default 4 × 5 at 3 × 1.5 m). The trial can be:
+  - a randomised *diverse* design: 6 crops × nitrogen, fungicide, seed rate, sowing date, variety, PGR, herbicide and irrigation
+  - an N × fungicide factorial for a single crop
+- **Plant-level growth.** Each plot runs its own season simulation under shared, calendar-matched weather. Each plant gets its own vigour, emergence and tillering.
+  - Development is thermal-time BBCH with vernalisation and photoperiod.
+  - Water balance follows FAO-56 (single Kc).
+  - Nitrogen nutrition is tracked as an N index.
+  - Also modelled:
+    - foliar disease, Fusarium head blight and BYDV
+    - weeds, including blackgrass as hard negatives
+    - lodging after storms
+    - heat and frost at sensitive stages
+  - Yield is built from ears/m² × grains per ear × thousand-grain weight.
+- **Crop morphology.** Each crop has its own spike geometry:
+  - wheat: awnless
+  - 2-row and 6-row barley: long awns, nodding at ripeness
+  - rye: long, thin spike
+  - triticale: broad, awned spike
+
+  Leaves die back from the tip, and lesions, bleached spikelets and lodged patches are drawn. Everything sways in a wind field.
+- **Drone.** The drone has a landing pad and manual flight (WASD / R F / Q E). It holds height above the canopy automatically.
+  - Lawnmower survey missions take altitude, speed, front/side overlap, FOV and gimbal settings.
+  - Fast capture mode skips the flight animation.
+  - A season campaign flies a survey every N days.
+- **Dataset export (.zip)**, per image:
+  - `images/`: RGB PNG, optionally tiled into 640 or 512 px patches (`_patch_r_c`)
+  - `masks/`: semantic RGB masks. Wheat `#F7C703`, barley `#EC7172`, rye `#E043D9`, triticale `#08EF3B`.
+  - `instances/`: 24-bit instance IDs, where `plot = (id >> 18) - 1`
+  - `meta/`: drone pose, camera intrinsics, ground sampling distance and weather
+  - `annotations_coco.json`: COCO boxes and uncompressed RLE, each tagged with its plot
+  - `plots.csv`: per-plot ground truth per survey date (BBCH, ears/m², height, stresses, projected and final yield)
+  - `images.csv` (flight log), `trial_design.json`, `label_classes.json`
+- **Performance.**
+  - Full detail is used only for plots that are close to and visible from the camera. Further plots get medium detail, and far plots are image-based proxies.
+  - Shadows update on demand and plot meshes are frustum-culled.
+  - Resolution adapts to hold frame rate.
+  - Plots shown in a captured image are always rendered at full detail.
+
+![Drone patches](docs/drone_patches.jpg)
+
+## Run locally
+
+The app is one static HTML file. three.js r160 and JSZip load from a CDN.
+
+```bash
+python3 build.py                 # src/*.js + src/index.template.html -> dist/index.html
+python3 -m http.server -d dist 8080
+# open http://localhost:8080
+```
+
+## Deploy (Cloudflare Pages)
+
+Connect the repository and use these settings:
+
+| Setting | Value |
+|---|---|
+| Framework preset | None |
+| Build command | *(empty)* — `dist/index.html` is committed, or use `python3 build.py` |
+| Build output directory | `dist` |
+
+## Project layout
+
+```
+src/sim.js               crop process model (pure JS, also runs in Node)
+src/app.js               renderer, trial, drone, mission planner, dataset export (ES module)
+src/index.template.html  UI shell and styles
+build.py                 inlines src into dist/index.html
+dist/index.html          deployable build
+```
+
+`src/sim.js` runs headless for quick checks:
+
+```bash
+node -e "const S=require('./src/sim.js'); const W=S.seasonWeather({}); const r=S.simulate({crop:'winter_wheat'},W); console.log(r.days.at(-1).yield)"
+```
+
+## Notes and limits
+
+- Model parameters come from the literature and are calibrated to Danish and southern Swedish conditions. They are not fitted to a particular trial, so recalibrate stage dates and yields against local data before quantitative use.
+- The masks are exact, but the plant appearance is stylised. To close the sim-to-real gap, mix in real annotated drone imagery when training, or use domain randomisation and adaptation.
+- Coordinates are in metres: x east, y up, z south, with the field centred at the origin.

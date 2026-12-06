@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HarvestHawk</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: field-station instrument — calm, exact, agronomic.
+   IDEA: a phenotyping rig's control desk: the live field is the picture, the season runs underneath like a field log.
+   PICTURE: the 3D plot fills the stage; HUD cards float over it like a datalogger readout.
+   COLOUR and TYPE: dark soil-brown panels, straw accent, leaf green for "ok", rust for stress. Inter Tight + Inter.
+   LAYOUT: controls rail left, stage right, season charts + timeline under the stage; rail collapses to a drawer < 900px. */
+:root{color-scheme:dark;--bg:#14120f;--panel:#1b1814;--panel2:#221e19;--line:#342e26;--ink:#ece6d6;--mute:#a99f8b;--straw:#e2c46b;--ok:#93c06a;--warn:#e0784a;--blue:#6aa5e0}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 Inter,system-ui,sans-serif;display:grid;grid-template-columns:340px minmax(0,1fr);overflow:hidden}
+h1,h2{font-family:"Inter Tight",Inter,sans-serif;margin:0}
+button,select,input{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+aside{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;height:100vh;overflow:hidden}
+.brand{padding:16px 18px 12px;border-bottom:1px solid var(--line)}
+.brand h1{font-size:20px;font-weight:700;letter-spacing:-.01em}
+.brand p{margin:4px 0 0;color:var(--mute);font-size:12.5px}
+.rail{overflow-y:auto;flex:1;padding:6px 0 24px}
+.pre{display:grid;gap:6px;padding:10px 18px 12px;border-bottom:1px solid var(--line)}
+.pre span{font-size:12px;color:var(--mute)}
+select{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:38px;width:100%}
+details{border-bottom:1px solid var(--line)}
+summary{cursor:pointer;list-style:none;padding:12px 18px;font-family:"Inter Tight";font-weight:600;font-size:14px;display:flex;justify-content:space-between}
+summary::after{content:"+";color:var(--mute)}details[open]>summary::after{content:"–"}
+.row{display:grid;grid-template-columns:1fr auto;gap:2px 8px;padding:5px 18px;align-items:center}
+.row>span{font-size:12.5px;color:#d8d0bd}
+.row output{font-size:12px;color:var(--straw);font-variant-numeric:tabular-nums;white-space:nowrap}
+.row input[type=range]{grid-column:1/-1;width:100%;accent-color:var(--straw);height:22px}
+.row.select{grid-template-columns:1fr}.row.select select{margin-top:3px}
+.row.chk{grid-template-columns:auto 1fr;cursor:pointer}.row.chk span{order:2}.row.chk input{order:1;width:18px;height:18px;accent-color:var(--ok)}
+.row[hidden]{display:none}
+.grp{padding:8px 18px 14px;display:grid;gap:8px}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:var(--panel2);padding:4px;border-radius:10px;border:1px solid var(--line)}
+.seg button{border:0;background:none;border-radius:7px;padding:8px 4px;cursor:pointer;color:var(--mute);min-height:36px}
+.seg button[aria-pressed=true]{background:var(--straw);color:#1b1610;font-weight:600}
+.btn{background:var(--straw);color:#1b1610;border:0;border-radius:9px;padding:10px 14px;font-weight:600;cursor:pointer;min-height:42px}
+.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.btn:disabled{opacity:.5;cursor:progress}
+button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--straw);outline-offset:2px}
+.btns{display:flex;gap:6px;flex-wrap:wrap}.btns .btn{flex:1 1 auto}
+.grp h3{font:600 13px 'Inter Tight';margin:8px 0 0}
+#plotList{list-style:none;margin:4px 0 0;padding:0;display:grid;gap:2px;max-height:260px;overflow-y:auto;border:1px solid var(--line);border-radius:8px}
+#plotList li{display:grid;grid-template-columns:10px 30px 1fr auto;gap:8px;align-items:center;padding:6px 8px;cursor:pointer;font-size:12px}
+#plotList li:hover{background:var(--panel2)}#plotList li.on{background:#3a3222}
+#plotList i{width:10px;height:10px;border-radius:3px}#plotList b{font-weight:600}#plotList span{color:#d8d0bd;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#plotList em{font-style:normal;color:var(--mute);white-space:nowrap}
+#selPlot,#weather,#scene{padding-bottom:10px}
+#exStatus{font-size:12px;color:var(--mute);min-height:1.4em}
+#cfgBox{width:100%;height:120px;background:var(--panel2);border:1px solid var(--line);color:var(--ink);font:11px ui-monospace,monospace}
+.note{font-size:11.5px;color:var(--mute);margin:0}
+#events{list-style:none;margin:0;padding:0 10px 10px;display:grid;gap:2px;font-size:12px}
+.ev{display:flex;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:6px;cursor:pointer;border-left:3px solid var(--line)}
+.ev:hover{background:var(--panel2)}.ev time{color:var(--mute);white-space:nowrap}
+.ev.N{border-color:#9fcf6a}.ev.fung{border-color:#d9764a}.ev.herb{border-color:#b58fd6}.ev.pgr{border-color:var(--straw)}.ev.ins{border-color:#6ad6c4}.ev.irr{border-color:var(--blue)}.ev.storm,.ev.lodge,.ev.frost{border-color:#f05b5b}.ev.emerge{border-color:#fff}
+</style>
+<aside id="panel">
+  <div class="brand"><h1>HarvestHawk</h1><p>Cereal plot-trial simulator: wheat, barley, rye and triticale grown plant by plant, surveyed by drone for ear-detection training data</p></div>
+  <div class="rail">
+    <details open><summary>Trial layout</summary>
+      <div class="grp">
+        <label class="row select" style="padding:0"><span>Design</span><select id="fDesign"><option value="diverse">Diverse: 6 crops × random treatments</option><option value="winter_wheat">Winter wheat N × fungicide</option><option value="spring_barley">Spring barley N × fungicide</option><option value="winter_triticale">Winter triticale N × fungicide</option><option value="winter_rye">Winter rye N × fungicide</option></select></label>
+        <label class="row" style="padding:0"><span>Rows</span><output></output><input id="fRows" type="range" min="1" max="6" step="1"></label>
+        <label class="row" style="padding:0"><span>Columns</span><output></output><input id="fCols" type="range" min="1" max="8" step="1"></label>
+        <label class="row" style="padding:0"><span>Plot length</span><output></output><input id="fLx" type="range" min="1.5" max="6" step="0.5"></label>
+        <label class="row" style="padding:0"><span>Plot width</span><output></output><input id="fLz" type="range" min="1" max="3" step="0.25"></label>
+        <label class="row" style="padding:0"><span>Design seed</span><output></output><input id="fSeed" type="range" min="1" max="999" step="1"></label>
+        <button class="btn ghost" id="btShuffle">Randomise treatments</button>
+        <ul id="plotList" aria-label="Plots"></ul>
+      </div>
+    </details>
+    <details open><summary id="selTitle">Selected plot</summary><div id="selPlot"></div></details>
+    <details open><summary>Drone &amp; mission</summary>
+      <div class="grp">
+        <div class="btns"><button class="btn" id="btTake">Take off</button><button class="btn ghost" id="btLand">Land</button><button class="btn ghost" id="btHome">Return to pad</button></div>
+        <p class="note">Manual flight (Chase or Drone camera view): W A S D move, R F climb / descend, Q E yaw, Shift faster. The drone holds 45 cm above the canopy.</p>
+        <label class="row" style="padding:0"><span>Survey altitude</span><output></output><input id="dAlt" type="range" min="1.5" max="15" step="0.5"></label>
+        <label class="row" style="padding:0"><span>Speed</span><output></output><input id="dSpeed" type="range" min="0.5" max="8" step="0.5"></label>
+        <label class="row" style="padding:0"><span>Front overlap</span><output></output><input id="dOvF" type="range" min="0" max="0.9" step="0.05"></label>
+        <label class="row" style="padding:0"><span>Side overlap</span><output></output><input id="dOvS" type="range" min="0" max="0.9" step="0.05"></label>
+        <label class="row" style="padding:0"><span>Camera horizontal FOV</span><output></output><input id="dFov" type="range" min="10" max="90" step="1"></label>
+        <label class="row" style="padding:0"><span>Gimbal pitch</span><output></output><input id="dGim" type="range" min="-90" max="-30" step="1"></label>
+        <label class="row select" style="padding:0"><span>Survey area</span><select id="dArea"><option value="all">Whole trial</option><option value="sel">Selected plot only</option></select></label>
+        <label class="row chk" style="padding:0"><input id="dFast" type="checkbox"><span>Fast capture (skip flight animation)</span></label>
+        <div class="btns"><button class="btn" id="btMis">Fly survey</button><button class="btn ghost" id="btAbort">Abort</button></div>
+        <p class="note" id="misInfo"></p><p class="note" id="misProg" role="status"></p>
+        <h3>Season campaign</h3>
+        <label class="row" style="padding:0"><span>From</span><output></output><input id="cFrom" type="range" min="0" max="400" step="1"></label>
+        <label class="row" style="padding:0"><span>To</span><output></output><input id="cTo" type="range" min="0" max="400" step="1"></label>
+        <label class="row" style="padding:0"><span>Interval</span><output></output><input id="cEvery" type="range" min="1" max="21" step="1"></label>
+        <button class="btn ghost" id="btCamp">Fly a survey on every date</button>
+      </div>
+    </details>
+    <details open><summary>Dataset</summary>
+      <div class="grp">
+        <label class="row" style="padding:0"><span>Capture resolution</span><output></output><input id="dRes" type="range" min="640" max="2560" step="320"></label>
+        <label class="row select" style="padding:0"><span>Split into patches</span><select id="dTile"><option value="0">Full frames</option><option value="640">640 × 640 patches</option><option value="512">512 × 512 patches</option></select></label>
+        <label class="row" style="padding:0"><span>Min. visible ear area</span><output></output><input id="dMinPx" type="range" min="0" max="300" step="5"></label>
+        <label class="row chk" style="padding:0"><input id="dAwn" type="checkbox"><span>Include awns in ear masks</span></label>
+        <label class="row chk" style="padding:0"><input id="dRandH" type="checkbox"><span>Random time of day per photo</span></label>
+        <label class="row chk" style="padding:0"><input id="dPip" type="checkbox"><span>Show drone camera feed</span></label>
+        <button class="btn ghost" id="btShot">Capture one photo now</button>
+        <p class="note" id="dsInfo"></p>
+        <div class="btns"><button class="btn" id="dlBtn">Download dataset (.zip)</button><button class="btn ghost" id="clrBtn">Clear</button></div>
+        <p id="exStatus" role="status"></p>
+        <p class="note">Per photo: RGB, semantic mask in your label colours (wheat #F7C703, barley #EC7172, rye #E043D9, triticale #08EF3B), 24-bit instance mask that also encodes the plot, COCO boxes + RLE, drone pose and GSD. plots.csv holds per-plot ground truth (ears/m², BBCH, yield) for each survey date.</p>
+      </div>
+    </details>
+    <details><summary>Season &amp; weather</summary><div id="weather"></div></details>
+    <details><summary>Scene</summary><div id="scene"></div></details>
+    <details><summary>Season log (selected plot)</summary><ul id="events"></ul></details>
+  </div>
+</aside>
+
+<style>
+main{display:grid;grid-template-rows:minmax(0,1fr) auto;height:100vh}
+.stage{position:relative;overflow:hidden;background:#b9c4cc}
+#view{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.hud{position:absolute;pointer-events:none;background:rgba(20,18,15,.74);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:12px 14px}
+.hud.a{left:12px;width:min(300px,calc(100% - 24px))}
+#hudBtn{margin-left:auto;pointer-events:auto;background:none;border:1px solid var(--line);border-radius:6px;color:var(--mute);font-size:11px;padding:2px 8px;cursor:pointer;min-height:26px}
+.hud.a.mini .mets,.hud.a.mini .bars,.hud.a.mini #hDas,.hud.a.mini .treat{display:none}
+.hud.b{right:12px;width:230px;font-size:12.5px}
+.hd{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+#hDate{font-family:"Inter Tight";font-weight:600;font-size:18px}
+#hCrop{font-size:12.5px;margin-top:2px}.treat{color:var(--mute);font-size:11.5px}
+.viewseg{position:absolute;top:12px;left:50%;transform:translateX(-50%);width:min(360px,calc(100% - 24px));z-index:2;background:rgba(20,18,15,.78);backdrop-filter:blur(8px)}
+.hud.b .tel{margin-top:10px;padding-top:8px;border-top:1px solid rgba(255,255,255,.1)}
+#pipWrap{position:absolute;right:12px;border:2px solid var(--straw);border-radius:6px;pointer-events:none}#pipWrap span{position:absolute;top:-20px;right:0;font-size:11px;color:#fff;text-shadow:0 1px 2px #000}
+#flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none}#flash.on{animation:fl .25s ease-out}@keyframes fl{0%{opacity:.35}100%{opacity:0}}
+#busy{position:absolute;left:12px;bottom:10px;font-size:11.5px;color:#fff;text-shadow:0 1px 2px #000}
+.hud.a{top:56px}.hud.b{top:56px}
+.stg{display:flex;gap:10px;align-items:center;margin:8px 0 2px}
+#hBbch{background:var(--straw);color:#1b1610;font-weight:700;border-radius:6px;padding:3px 8px;font-size:13px;white-space:nowrap}
+#hStage{font-size:13px}
+#hDas{color:var(--mute);font-size:11.5px}
+.mets{display:grid;grid-template-columns:repeat(3,1fr);gap:8px 10px;margin-top:10px}
+.mets div{display:grid}.mets b{font-family:"Inter Tight";font-size:17px;font-variant-numeric:tabular-nums}.mets small{color:var(--mute);font-size:11px}
+.mets .y b{color:var(--straw)}
+.bars{display:grid;gap:5px;margin-top:10px}
+.bar{display:grid;grid-template-columns:72px 1fr 58px;gap:8px;align-items:center;font-size:11.5px;color:var(--mute)}
+.bar em{height:5px;background:rgba(255,255,255,.1);border-radius:3px;overflow:hidden;display:block}.bar em i{display:block;height:100%;border-radius:3px}
+.bar b{font-weight:500;color:var(--ink);text-align:right;font-variant-numeric:tabular-nums}
+.hud.b dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:3px 10px}.hud.b dt{color:var(--mute)}.hud.b dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+#wF{color:var(--warn);margin-top:6px;min-height:1em}
+#fps{position:absolute;right:12px;bottom:10px;font-size:11px;color:rgba(255,255,255,.75);text-shadow:0 1px 2px #000}
+#panelBtn{display:none;position:absolute;left:12px;bottom:12px;z-index:3}
+.tl{background:var(--panel);border-top:1px solid var(--line);padding:8px 14px 10px;display:grid;gap:6px}
+.tlrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.tlrow input[type=range]{flex:1;min-width:160px;accent-color:var(--straw);height:28px}
+#dayLbl{font-variant-numeric:tabular-nums;min-width:96px;font-weight:600}
+.tlrow .btn{min-height:36px;padding:6px 12px}
+.jump{display:flex;gap:4px;flex-wrap:wrap}.jump button{background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:5px 8px;font-size:12px;cursor:pointer;min-height:32px}
+.fig{position:relative;height:172px}#charts{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair}
+@media (max-width:900px){
+  .hud.b{display:none}
+  body{grid-template-columns:1fr}
+  aside{position:fixed;inset:0 auto 0 0;width:min(340px,90vw);z-index:5;transform:translateX(-102%);transition:transform .2s}
+  body.panel-open aside{transform:none}
+  #panelBtn{display:block}
+  .hud.b{display:none}
+  .fig{height:130px}
+}
+@media (max-width:520px){.hud.a{padding:9px 10px}.mets{grid-template-columns:repeat(3,1fr)}.bars{display:none}}
+</style>
+<main>
+  <div class="stage">
+    <canvas id="view" aria-label="3D trial view"></canvas>
+    <div class="seg viewseg" role="group" aria-label="View"><button data-cam="orbit" aria-pressed="true">Orbit</button><button data-cam="chase" aria-pressed="false">Chase drone</button><button data-cam="drone" aria-pressed="false">Drone camera</button></div>
+    <div class="hud a">
+      <div class="hd"><span id="hDate">Loading season…</span><button id="hudBtn" aria-expanded="true">Less</button></div>
+      <div id="hCrop" class="crop"></div><div id="hTreat" class="treat"></div>
+      <div class="stg"><span id="hBbch">BBCH –</span><span id="hStage"></span></div>
+      <div id="hDas"></div>
+      <div class="mets">
+        <div><b id="mH">–</b><small>canopy height</small></div><div><b id="mPl">–</b><small>plants / m²</small></div><div><b id="mSh">–</b><small id="mShL">shoots / m²</small></div>
+        <div><b id="mG">–</b><small>grains / ear</small></div><div><b id="mT">–</b><small>TGW g</small></div><div class="y"><b id="mY">–</b><small>yield t/ha (proj.)</small></div>
+      </div>
+      <div class="bars">
+        <div class="bar" id="sW"><span>Water</span><em><i></i></em><b></b></div><div class="bar" id="sN"><span>N index</span><em><i></i></em><b></b></div><div class="bar" id="sD"><span>Leaf disease</span><em><i></i></em><b></b></div><div class="bar" id="sL"><span>Lodged</span><em><i></i></em><b></b></div><div class="bar" id="sWe"><span>Weeds</span><em><i></i></em><b></b></div>
+      </div>
+    </div>
+    <div class="hud b">
+      <dl><dt>Air temp.</dt><dd id="wT"></dd><dt>Rain</dt><dd id="wR"></dd><dt>Wind</dt><dd id="wW"></dd><dt>Cloud</dt><dd id="wC"></dd></dl><div id="wF"></div>
+      <dl class="tel"><dt>Drone</dt><dd id="tMode"></dd><dt>Altitude</dt><dd id="tAlt"></dd><dt>Speed</dt><dd id="tSpd"></dd><dt>Battery</dt><dd id="tBat"></dd><dt>Ground res.</dt><dd id="tGsd"></dd><dt>Photos</dt><dd id="tDs">0</dd></dl>
+    </div>
+    <div id="pipWrap" hidden><span>Drone camera</span></div>
+    <div id="flash"></div>
+    <div id="busy"></div>
+    <button class="btn" id="panelBtn">Controls</button>
+    <div id="fps"></div>
+  </div>
+  <div class="tl">
+    <div class="tlrow">
+      <button class="btn ghost" id="prev" aria-label="Previous day">‹</button>
+      <button class="btn" id="play" aria-pressed="false">Play</button>
+      <button class="btn ghost" id="next" aria-label="Next day">›</button>
+      <span id="dayLbl"></span>
+      <input id="day" type="range" min="0" max="10" step="1" aria-label="Season day">
+      <div class="jump" aria-label="Jump to stage of selected plot"><button data-jump="13">Seedling</button><button data-jump="25">Tillering</button><button data-jump="32">Stem ext.</button><button data-jump="55">Heading</button><button data-jump="65">Flowering</button><button data-jump="75">Milk</button><button data-jump="85">Dough</button><button data-jump="90">Ripe</button></div>
+    </div>
+    <div class="fig"><canvas id="charts" aria-label="Season charts: BBCH, weather, water, nitrogen, disease, yield"></canvas></div>
+  </div>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+/*SIM*/
+</script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module">
+/*APP*/
+</script>
+</body>
+</html>

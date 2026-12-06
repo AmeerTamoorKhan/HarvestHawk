@@ -1,0 +1,1721 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HarvestHawk</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: field-station instrument — calm, exact, agronomic.
+   IDEA: a phenotyping rig's control desk: the live field is the picture, the season runs underneath like a field log.
+   PICTURE: the 3D plot fills the stage; HUD cards float over it like a datalogger readout.
+   COLOUR and TYPE: dark soil-brown panels, straw accent, leaf green for "ok", rust for stress. Inter Tight + Inter.
+   LAYOUT: controls rail left, stage right, season charts + timeline under the stage; rail collapses to a drawer < 900px. */
+:root{color-scheme:dark;--bg:#14120f;--panel:#1b1814;--panel2:#221e19;--line:#342e26;--ink:#ece6d6;--mute:#a99f8b;--straw:#e2c46b;--ok:#93c06a;--warn:#e0784a;--blue:#6aa5e0}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 Inter,system-ui,sans-serif;display:grid;grid-template-columns:340px minmax(0,1fr);overflow:hidden}
+h1,h2{font-family:"Inter Tight",Inter,sans-serif;margin:0}
+button,select,input{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+aside{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;height:100vh;overflow:hidden}
+.brand{padding:16px 18px 12px;border-bottom:1px solid var(--line)}
+.brand h1{font-size:20px;font-weight:700;letter-spacing:-.01em}
+.brand p{margin:4px 0 0;color:var(--mute);font-size:12.5px}
+.rail{overflow-y:auto;flex:1;padding:6px 0 24px}
+.pre{display:grid;gap:6px;padding:10px 18px 12px;border-bottom:1px solid var(--line)}
+.pre span{font-size:12px;color:var(--mute)}
+select{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:38px;width:100%}
+details{border-bottom:1px solid var(--line)}
+summary{cursor:pointer;list-style:none;padding:12px 18px;font-family:"Inter Tight";font-weight:600;font-size:14px;display:flex;justify-content:space-between}
+summary::after{content:"+";color:var(--mute)}details[open]>summary::after{content:"–"}
+.row{display:grid;grid-template-columns:1fr auto;gap:2px 8px;padding:5px 18px;align-items:center}
+.row>span{font-size:12.5px;color:#d8d0bd}
+.row output{font-size:12px;color:var(--straw);font-variant-numeric:tabular-nums;white-space:nowrap}
+.row input[type=range]{grid-column:1/-1;width:100%;accent-color:var(--straw);height:22px}
+.row.select{grid-template-columns:1fr}.row.select select{margin-top:3px}
+.row.chk{grid-template-columns:auto 1fr;cursor:pointer}.row.chk span{order:2}.row.chk input{order:1;width:18px;height:18px;accent-color:var(--ok)}
+.row[hidden]{display:none}
+.grp{padding:8px 18px 14px;display:grid;gap:8px}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:var(--panel2);padding:4px;border-radius:10px;border:1px solid var(--line)}
+.seg button{border:0;background:none;border-radius:7px;padding:8px 4px;cursor:pointer;color:var(--mute);min-height:36px}
+.seg button[aria-pressed=true]{background:var(--straw);color:#1b1610;font-weight:600}
+.btn{background:var(--straw);color:#1b1610;border:0;border-radius:9px;padding:10px 14px;font-weight:600;cursor:pointer;min-height:42px}
+.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.btn:disabled{opacity:.5;cursor:progress}
+button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--straw);outline-offset:2px}
+.btns{display:flex;gap:6px;flex-wrap:wrap}.btns .btn{flex:1 1 auto}
+.grp h3{font:600 13px 'Inter Tight';margin:8px 0 0}
+#plotList{list-style:none;margin:4px 0 0;padding:0;display:grid;gap:2px;max-height:260px;overflow-y:auto;border:1px solid var(--line);border-radius:8px}
+#plotList li{display:grid;grid-template-columns:10px 30px 1fr auto;gap:8px;align-items:center;padding:6px 8px;cursor:pointer;font-size:12px}
+#plotList li:hover{background:var(--panel2)}#plotList li.on{background:#3a3222}
+#plotList i{width:10px;height:10px;border-radius:3px}#plotList b{font-weight:600}#plotList span{color:#d8d0bd;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#plotList em{font-style:normal;color:var(--mute);white-space:nowrap}
+#selPlot,#weather,#scene{padding-bottom:10px}
+#exStatus{font-size:12px;color:var(--mute);min-height:1.4em}
+#cfgBox{width:100%;height:120px;background:var(--panel2);border:1px solid var(--line);color:var(--ink);font:11px ui-monospace,monospace}
+.note{font-size:11.5px;color:var(--mute);margin:0}
+#events{list-style:none;margin:0;padding:0 10px 10px;display:grid;gap:2px;font-size:12px}
+.ev{display:flex;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:6px;cursor:pointer;border-left:3px solid var(--line)}
+.ev:hover{background:var(--panel2)}.ev time{color:var(--mute);white-space:nowrap}
+.ev.N{border-color:#9fcf6a}.ev.fung{border-color:#d9764a}.ev.herb{border-color:#b58fd6}.ev.pgr{border-color:var(--straw)}.ev.ins{border-color:#6ad6c4}.ev.irr{border-color:var(--blue)}.ev.storm,.ev.lodge,.ev.frost{border-color:#f05b5b}.ev.emerge{border-color:#fff}
+</style>
+<aside id="panel">
+  <div class="brand"><h1>HarvestHawk</h1><p>Cereal plot-trial simulator: wheat, barley, rye and triticale grown plant by plant, surveyed by drone for ear-detection training data</p></div>
+  <div class="rail">
+    <details open><summary>Trial layout</summary>
+      <div class="grp">
+        <label class="row select" style="padding:0"><span>Design</span><select id="fDesign"><option value="diverse">Diverse: 6 crops × random treatments</option><option value="winter_wheat">Winter wheat N × fungicide</option><option value="spring_barley">Spring barley N × fungicide</option><option value="winter_triticale">Winter triticale N × fungicide</option><option value="winter_rye">Winter rye N × fungicide</option></select></label>
+        <label class="row" style="padding:0"><span>Rows</span><output></output><input id="fRows" type="range" min="1" max="6" step="1"></label>
+        <label class="row" style="padding:0"><span>Columns</span><output></output><input id="fCols" type="range" min="1" max="8" step="1"></label>
+        <label class="row" style="padding:0"><span>Plot length</span><output></output><input id="fLx" type="range" min="1.5" max="6" step="0.5"></label>
+        <label class="row" style="padding:0"><span>Plot width</span><output></output><input id="fLz" type="range" min="1" max="3" step="0.25"></label>
+        <label class="row" style="padding:0"><span>Design seed</span><output></output><input id="fSeed" type="range" min="1" max="999" step="1"></label>
+        <button class="btn ghost" id="btShuffle">Randomise treatments</button>
+        <ul id="plotList" aria-label="Plots"></ul>
+      </div>
+    </details>
+    <details open><summary id="selTitle">Selected plot</summary><div id="selPlot"></div></details>
+    <details open><summary>Drone &amp; mission</summary>
+      <div class="grp">
+        <div class="btns"><button class="btn" id="btTake">Take off</button><button class="btn ghost" id="btLand">Land</button><button class="btn ghost" id="btHome">Return to pad</button></div>
+        <p class="note">Manual flight (Chase or Drone camera view): W A S D move, R F climb / descend, Q E yaw, Shift faster. The drone holds 45 cm above the canopy.</p>
+        <label class="row" style="padding:0"><span>Survey altitude</span><output></output><input id="dAlt" type="range" min="1.5" max="15" step="0.5"></label>
+        <label class="row" style="padding:0"><span>Speed</span><output></output><input id="dSpeed" type="range" min="0.5" max="8" step="0.5"></label>
+        <label class="row" style="padding:0"><span>Front overlap</span><output></output><input id="dOvF" type="range" min="0" max="0.9" step="0.05"></label>
+        <label class="row" style="padding:0"><span>Side overlap</span><output></output><input id="dOvS" type="range" min="0" max="0.9" step="0.05"></label>
+        <label class="row" style="padding:0"><span>Camera horizontal FOV</span><output></output><input id="dFov" type="range" min="10" max="90" step="1"></label>
+        <label class="row" style="padding:0"><span>Gimbal pitch</span><output></output><input id="dGim" type="range" min="-90" max="-30" step="1"></label>
+        <label class="row select" style="padding:0"><span>Survey area</span><select id="dArea"><option value="all">Whole trial</option><option value="sel">Selected plot only</option></select></label>
+        <label class="row chk" style="padding:0"><input id="dFast" type="checkbox"><span>Fast capture (skip flight animation)</span></label>
+        <div class="btns"><button class="btn" id="btMis">Fly survey</button><button class="btn ghost" id="btAbort">Abort</button></div>
+        <p class="note" id="misInfo"></p><p class="note" id="misProg" role="status"></p>
+        <h3>Season campaign</h3>
+        <label class="row" style="padding:0"><span>From</span><output></output><input id="cFrom" type="range" min="0" max="400" step="1"></label>
+        <label class="row" style="padding:0"><span>To</span><output></output><input id="cTo" type="range" min="0" max="400" step="1"></label>
+        <label class="row" style="padding:0"><span>Interval</span><output></output><input id="cEvery" type="range" min="1" max="21" step="1"></label>
+        <button class="btn ghost" id="btCamp">Fly a survey on every date</button>
+      </div>
+    </details>
+    <details open><summary>Dataset</summary>
+      <div class="grp">
+        <label class="row" style="padding:0"><span>Capture resolution</span><output></output><input id="dRes" type="range" min="640" max="2560" step="320"></label>
+        <label class="row select" style="padding:0"><span>Split into patches</span><select id="dTile"><option value="0">Full frames</option><option value="640">640 × 640 patches</option><option value="512">512 × 512 patches</option></select></label>
+        <label class="row" style="padding:0"><span>Min. visible ear area</span><output></output><input id="dMinPx" type="range" min="0" max="300" step="5"></label>
+        <label class="row chk" style="padding:0"><input id="dAwn" type="checkbox"><span>Include awns in ear masks</span></label>
+        <label class="row chk" style="padding:0"><input id="dRandH" type="checkbox"><span>Random time of day per photo</span></label>
+        <label class="row chk" style="padding:0"><input id="dPip" type="checkbox"><span>Show drone camera feed</span></label>
+        <button class="btn ghost" id="btShot">Capture one photo now</button>
+        <p class="note" id="dsInfo"></p>
+        <div class="btns"><button class="btn" id="dlBtn">Download dataset (.zip)</button><button class="btn ghost" id="clrBtn">Clear</button></div>
+        <p id="exStatus" role="status"></p>
+        <p class="note">Per photo: RGB, semantic mask in your label colours (wheat #F7C703, barley #EC7172, rye #E043D9, triticale #08EF3B), 24-bit instance mask that also encodes the plot, COCO boxes + RLE, drone pose and GSD. plots.csv holds per-plot ground truth (ears/m², BBCH, yield) for each survey date.</p>
+      </div>
+    </details>
+    <details><summary>Season &amp; weather</summary><div id="weather"></div></details>
+    <details><summary>Scene</summary><div id="scene"></div></details>
+    <details><summary>Season log (selected plot)</summary><ul id="events"></ul></details>
+  </div>
+</aside>
+
+<style>
+main{display:grid;grid-template-rows:minmax(0,1fr) auto;height:100vh}
+.stage{position:relative;overflow:hidden;background:#b9c4cc}
+#view{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.hud{position:absolute;pointer-events:none;background:rgba(20,18,15,.74);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:12px 14px}
+.hud.a{left:12px;width:min(300px,calc(100% - 24px))}
+#hudBtn{margin-left:auto;pointer-events:auto;background:none;border:1px solid var(--line);border-radius:6px;color:var(--mute);font-size:11px;padding:2px 8px;cursor:pointer;min-height:26px}
+.hud.a.mini .mets,.hud.a.mini .bars,.hud.a.mini #hDas,.hud.a.mini .treat{display:none}
+.hud.b{right:12px;width:230px;font-size:12.5px}
+.hd{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+#hDate{font-family:"Inter Tight";font-weight:600;font-size:18px}
+#hCrop{font-size:12.5px;margin-top:2px}.treat{color:var(--mute);font-size:11.5px}
+.viewseg{position:absolute;top:12px;left:50%;transform:translateX(-50%);width:min(360px,calc(100% - 24px));z-index:2;background:rgba(20,18,15,.78);backdrop-filter:blur(8px)}
+.hud.b .tel{margin-top:10px;padding-top:8px;border-top:1px solid rgba(255,255,255,.1)}
+#pipWrap{position:absolute;right:12px;border:2px solid var(--straw);border-radius:6px;pointer-events:none}#pipWrap span{position:absolute;top:-20px;right:0;font-size:11px;color:#fff;text-shadow:0 1px 2px #000}
+#flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none}#flash.on{animation:fl .25s ease-out}@keyframes fl{0%{opacity:.35}100%{opacity:0}}
+#busy{position:absolute;left:12px;bottom:10px;font-size:11.5px;color:#fff;text-shadow:0 1px 2px #000}
+.hud.a{top:56px}.hud.b{top:56px}
+.stg{display:flex;gap:10px;align-items:center;margin:8px 0 2px}
+#hBbch{background:var(--straw);color:#1b1610;font-weight:700;border-radius:6px;padding:3px 8px;font-size:13px;white-space:nowrap}
+#hStage{font-size:13px}
+#hDas{color:var(--mute);font-size:11.5px}
+.mets{display:grid;grid-template-columns:repeat(3,1fr);gap:8px 10px;margin-top:10px}
+.mets div{display:grid}.mets b{font-family:"Inter Tight";font-size:17px;font-variant-numeric:tabular-nums}.mets small{color:var(--mute);font-size:11px}
+.mets .y b{color:var(--straw)}
+.bars{display:grid;gap:5px;margin-top:10px}
+.bar{display:grid;grid-template-columns:72px 1fr 58px;gap:8px;align-items:center;font-size:11.5px;color:var(--mute)}
+.bar em{height:5px;background:rgba(255,255,255,.1);border-radius:3px;overflow:hidden;display:block}.bar em i{display:block;height:100%;border-radius:3px}
+.bar b{font-weight:500;color:var(--ink);text-align:right;font-variant-numeric:tabular-nums}
+.hud.b dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:3px 10px}.hud.b dt{color:var(--mute)}.hud.b dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+#wF{color:var(--warn);margin-top:6px;min-height:1em}
+#fps{position:absolute;right:12px;bottom:10px;font-size:11px;color:rgba(255,255,255,.75);text-shadow:0 1px 2px #000}
+#panelBtn{display:none;position:absolute;left:12px;bottom:12px;z-index:3}
+.tl{background:var(--panel);border-top:1px solid var(--line);padding:8px 14px 10px;display:grid;gap:6px}
+.tlrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.tlrow input[type=range]{flex:1;min-width:160px;accent-color:var(--straw);height:28px}
+#dayLbl{font-variant-numeric:tabular-nums;min-width:96px;font-weight:600}
+.tlrow .btn{min-height:36px;padding:6px 12px}
+.jump{display:flex;gap:4px;flex-wrap:wrap}.jump button{background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:5px 8px;font-size:12px;cursor:pointer;min-height:32px}
+.fig{position:relative;height:172px}#charts{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair}
+@media (max-width:900px){
+  .hud.b{display:none}
+  body{grid-template-columns:1fr}
+  aside{position:fixed;inset:0 auto 0 0;width:min(340px,90vw);z-index:5;transform:translateX(-102%);transition:transform .2s}
+  body.panel-open aside{transform:none}
+  #panelBtn{display:block}
+  .hud.b{display:none}
+  .fig{height:130px}
+}
+@media (max-width:520px){.hud.a{padding:9px 10px}.mets{grid-template-columns:repeat(3,1fr)}.bars{display:none}}
+</style>
+<main>
+  <div class="stage">
+    <canvas id="view" aria-label="3D trial view"></canvas>
+    <div class="seg viewseg" role="group" aria-label="View"><button data-cam="orbit" aria-pressed="true">Orbit</button><button data-cam="chase" aria-pressed="false">Chase drone</button><button data-cam="drone" aria-pressed="false">Drone camera</button></div>
+    <div class="hud a">
+      <div class="hd"><span id="hDate">Loading season…</span><button id="hudBtn" aria-expanded="true">Less</button></div>
+      <div id="hCrop" class="crop"></div><div id="hTreat" class="treat"></div>
+      <div class="stg"><span id="hBbch">BBCH –</span><span id="hStage"></span></div>
+      <div id="hDas"></div>
+      <div class="mets">
+        <div><b id="mH">–</b><small>canopy height</small></div><div><b id="mPl">–</b><small>plants / m²</small></div><div><b id="mSh">–</b><small id="mShL">shoots / m²</small></div>
+        <div><b id="mG">–</b><small>grains / ear</small></div><div><b id="mT">–</b><small>TGW g</small></div><div class="y"><b id="mY">–</b><small>yield t/ha (proj.)</small></div>
+      </div>
+      <div class="bars">
+        <div class="bar" id="sW"><span>Water</span><em><i></i></em><b></b></div><div class="bar" id="sN"><span>N index</span><em><i></i></em><b></b></div><div class="bar" id="sD"><span>Leaf disease</span><em><i></i></em><b></b></div><div class="bar" id="sL"><span>Lodged</span><em><i></i></em><b></b></div><div class="bar" id="sWe"><span>Weeds</span><em><i></i></em><b></b></div>
+      </div>
+    </div>
+    <div class="hud b">
+      <dl><dt>Air temp.</dt><dd id="wT"></dd><dt>Rain</dt><dd id="wR"></dd><dt>Wind</dt><dd id="wW"></dd><dt>Cloud</dt><dd id="wC"></dd></dl><div id="wF"></div>
+      <dl class="tel"><dt>Drone</dt><dd id="tMode"></dd><dt>Altitude</dt><dd id="tAlt"></dd><dt>Speed</dt><dd id="tSpd"></dd><dt>Battery</dt><dd id="tBat"></dd><dt>Ground res.</dt><dd id="tGsd"></dd><dt>Photos</dt><dd id="tDs">0</dd></dl>
+    </div>
+    <div id="pipWrap" hidden><span>Drone camera</span></div>
+    <div id="flash"></div>
+    <div id="busy"></div>
+    <button class="btn" id="panelBtn">Controls</button>
+    <div id="fps"></div>
+  </div>
+  <div class="tl">
+    <div class="tlrow">
+      <button class="btn ghost" id="prev" aria-label="Previous day">‹</button>
+      <button class="btn" id="play" aria-pressed="false">Play</button>
+      <button class="btn ghost" id="next" aria-label="Next day">›</button>
+      <span id="dayLbl"></span>
+      <input id="day" type="range" min="0" max="10" step="1" aria-label="Season day">
+      <div class="jump" aria-label="Jump to stage of selected plot"><button data-jump="13">Seedling</button><button data-jump="25">Tillering</button><button data-jump="32">Stem ext.</button><button data-jump="55">Heading</button><button data-jump="65">Flowering</button><button data-jump="75">Milk</button><button data-jump="85">Dough</button><button data-jump="90">Ripe</button></div>
+    </div>
+    <div class="fig"><canvas id="charts" aria-label="Season charts: BBCH, weather, water, nitrogen, disease, yield"></canvas></div>
+  </div>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+/* CerealFieldSim — daily crop process model (phenology, water, N, protection, stress, yield)
+ * Thermal-time (BBCH) phenology with vernalisation/photoperiod for winter types,
+ * FAO-56 single-Kc soil-water bucket, N nutrition index vs. a crop demand curve,
+ * foliar disease / FHB / BYDV / weeds / lodging / heat sub-models.
+ * Pure JS, no deps. Exposes CropSim (window) and module.exports (node).
+ */
+(function (root) {
+  'use strict';
+
+  // ---------- RNG ----------
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function gauss(r) { let u = 0, v = 0; while (u === 0) u = r(); v = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+  const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
+  // ---------- Climates (monthly normals) ----------
+  const CLIMATES = {
+    dk_taastrup: { name: 'Denmark — Taastrup (55.7°N)', lat: 55.67,
+      T: [1.5, 1.6, 3.8, 7.8, 11.9, 15.2, 17.8, 17.6, 14.2, 9.8, 5.8, 2.8],
+      P: [50, 38, 38, 33, 45, 58, 65, 75, 60, 70, 62, 58],
+      ETo: [0.2, 0.4, 1.0, 2.0, 3.2, 3.8, 3.7, 3.0, 1.8, 0.8, 0.3, 0.2],
+      DTR: [4, 5, 7, 9, 10, 10, 10, 9, 8, 6, 4, 4], wetP: [0.55, 0.48, 0.45, 0.38, 0.38, 0.4, 0.42, 0.45, 0.45, 0.52, 0.56, 0.58], wind: 4.5 },
+    se_alnarp: { name: 'Sweden — Alnarp/Skåne (55.7°N)', lat: 55.66,
+      T: [0.5, 0.5, 2.8, 7.0, 11.5, 15.0, 17.5, 17.0, 13.5, 9.0, 5.0, 2.0],
+      P: [48, 35, 40, 35, 45, 60, 70, 72, 60, 65, 62, 55],
+      ETo: [0.2, 0.4, 0.9, 1.9, 3.1, 3.7, 3.6, 2.9, 1.7, 0.7, 0.3, 0.2],
+      DTR: [4, 5, 7, 9, 10, 10, 10, 9, 8, 6, 4, 4], wetP: [0.55, 0.48, 0.45, 0.38, 0.38, 0.4, 0.42, 0.45, 0.47, 0.52, 0.56, 0.58], wind: 5.0 },
+    se_uppsala: { name: 'Sweden — Uppsala (59.9°N)', lat: 59.86,
+      T: [-3.0, -3.2, 0.0, 5.3, 10.8, 15.0, 17.6, 16.3, 11.6, 6.4, 2.0, -1.5],
+      P: [40, 30, 30, 32, 40, 60, 70, 70, 55, 55, 50, 45],
+      ETo: [0.1, 0.3, 0.8, 1.8, 3.0, 3.7, 3.6, 2.7, 1.5, 0.6, 0.2, 0.1],
+      DTR: [4, 5, 7, 9, 10, 10, 10, 9, 8, 6, 4, 4], wetP: [0.5, 0.45, 0.42, 0.38, 0.38, 0.42, 0.45, 0.47, 0.47, 0.5, 0.52, 0.52], wind: 3.8 },
+    de_central: { name: 'Central Germany (51.5°N)', lat: 51.5,
+      T: [0.8, 1.5, 4.8, 8.8, 13.2, 16.3, 18.3, 17.9, 14.0, 9.6, 4.9, 1.8],
+      P: [50, 42, 48, 45, 62, 70, 80, 70, 55, 50, 55, 58],
+      ETo: [0.3, 0.6, 1.3, 2.4, 3.4, 3.9, 4.0, 3.3, 2.0, 1.0, 0.4, 0.2],
+      DTR: [5, 6, 8, 10, 11, 11, 11, 11, 10, 8, 5, 4], wetP: [0.5, 0.45, 0.45, 0.42, 0.45, 0.45, 0.45, 0.42, 0.4, 0.42, 0.5, 0.52], wind: 3.5 },
+    pannonian: { name: 'Pannonian / continental (47°N)', lat: 47.0,
+      T: [-0.5, 1.5, 6.5, 12.0, 17.0, 20.5, 22.5, 22.0, 17.0, 11.5, 5.5, 1.0],
+      P: [30, 30, 32, 45, 60, 70, 55, 50, 45, 40, 48, 40],
+      ETo: [0.4, 0.8, 1.8, 3.0, 4.2, 5.0, 5.5, 4.7, 3.0, 1.6, 0.6, 0.3],
+      DTR: [7, 8, 10, 12, 12, 12, 13, 13, 12, 10, 7, 6], wetP: [0.35, 0.33, 0.33, 0.35, 0.38, 0.38, 0.3, 0.28, 0.28, 0.3, 0.38, 0.38], wind: 3.0 }
+  };
+
+  // ---------- Crops ----------
+  // stages: [BBCH, cumulative development units from sowing]; units = degree-days (Tb 0 °C),
+  // multiplied by vernalisation/photoperiod factors between BBCH 20 and 50.
+  const CROPS = {
+    winter_wheat: { name: 'Winter wheat', cls: 'wheat', winter: true, sow: [9, 20],
+      stages: [[0, 0], [10, 150], [13, 330], [21, 450], [25, 560], [30, 760], [31, 820], [32, 880], [37, 990], [39, 1050], [45, 1130], [51, 1190], [55, 1250], [59, 1300], [61, 1340], [65, 1390], [69, 1440], [71, 1500], [75, 1640], [77, 1730], [83, 1860], [85, 1950], [87, 2040], [89, 2180], [92, 2280]],
+      Hpot: 0.88, Ntot: 250, tillPot: 3.5, tillSurv: 0.6, seedRate: 300, gpsPot: 42, tgwPot: 47, rowSp: 0.125,
+      spike: { len: 0.085, w: 0.013, th: 0.011, n: 18, awn: 0.0, awnSpread: 0.15, nod: 0.25, density: 1.0 },
+      leaf: { len: 0.25, w: 0.019, n: 8 }, stemR: 0.0022,
+      col: { leaf: [81, 112, 78], glauc: 0.35, head: [126, 150, 112], ripe: [204, 176, 110], stemRipe: [214, 196, 140] },
+      fhbSus: 1.0, lodgeRes: 1.0, frostKill: -22 },
+    spring_wheat: { name: 'Spring wheat', cls: 'wheat', winter: false, sow: [4, 1],
+      stages: [[0, 0], [10, 140], [13, 290], [21, 380], [25, 470], [30, 600], [31, 650], [32, 700], [37, 790], [39, 840], [45, 900], [51, 950], [55, 1000], [59, 1040], [61, 1070], [65, 1110], [69, 1160], [71, 1210], [75, 1340], [77, 1420], [83, 1530], [85, 1610], [87, 1690], [89, 1800], [92, 1880]],
+      Hpot: 0.82, Ntot: 200, tillPot: 2.4, tillSurv: 0.7, seedRate: 450, gpsPot: 36, tgwPot: 42, rowSp: 0.125,
+      spike: { len: 0.08, w: 0.012, th: 0.010, n: 16, awn: 0.0, awnSpread: 0.15, nod: 0.2, density: 1.0 },
+      leaf: { len: 0.23, w: 0.018, n: 7 }, stemR: 0.002,
+      col: { leaf: [85, 117, 83], glauc: 0.3, head: [128, 152, 114], ripe: [206, 178, 112], stemRipe: [214, 196, 140] },
+      fhbSus: 1.0, lodgeRes: 1.0, frostKill: -6 },
+    winter_barley: { name: 'Winter barley (6-row)', cls: 'barley', winter: true, sow: [9, 12],
+      stages: [[0, 0], [10, 140], [13, 310], [21, 420], [25, 530], [30, 700], [31, 750], [32, 800], [37, 890], [39, 940], [45, 1000], [49, 1040], [51, 1070], [55, 1110], [59, 1150], [61, 1180], [65, 1220], [69, 1260], [71, 1300], [75, 1420], [77, 1490], [83, 1600], [85, 1680], [87, 1760], [89, 1880], [92, 1960]],
+      Hpot: 0.95, Ntot: 200, tillPot: 4.0, tillSurv: 0.55, seedRate: 280, gpsPot: 42, tgwPot: 46, rowSp: 0.125,
+      spike: { len: 0.07, w: 0.018, th: 0.016, n: 16, awn: 0.12, awnSpread: 0.35, nod: 1.0, density: 1.0, sixRow: true },
+      leaf: { len: 0.2, w: 0.014, n: 8 }, stemR: 0.0021,
+      col: { leaf: [102, 127, 63], glauc: 0.1, head: [138, 156, 86], ripe: [214, 190, 118], stemRipe: [220, 204, 146] },
+      fhbSus: 0.6, lodgeRes: 0.75, frostKill: -14 },
+    spring_barley: { name: 'Spring barley (2-row)', cls: 'barley', winter: false, sow: [4, 1],
+      stages: [[0, 0], [10, 130], [13, 270], [21, 350], [25, 430], [30, 540], [31, 580], [32, 620], [37, 700], [39, 740], [45, 790], [49, 820], [51, 850], [55, 880], [59, 910], [61, 940], [65, 980], [69, 1020], [71, 1060], [75, 1170], [77, 1240], [83, 1340], [85, 1420], [87, 1490], [89, 1590], [92, 1660]],
+      Hpot: 0.78, Ntot: 140, tillPot: 3.6, tillSurv: 0.72, seedRate: 340, gpsPot: 22, tgwPot: 50, rowSp: 0.125,
+      spike: { len: 0.075, w: 0.010, th: 0.009, n: 22, awn: 0.12, awnSpread: 0.18, nod: 1.0, density: 1.0 },
+      leaf: { len: 0.18, w: 0.013, n: 7 }, stemR: 0.0019,
+      col: { leaf: [100, 124, 61], glauc: 0.08, head: [140, 158, 88], ripe: [216, 192, 120], stemRipe: [222, 206, 150] },
+      fhbSus: 0.6, lodgeRes: 0.8, frostKill: -5 },
+    winter_rye: { name: 'Winter rye (hybrid)', cls: 'rye', winter: true, sow: [9, 15],
+      stages: [[0, 0], [10, 140], [13, 300], [21, 400], [25, 500], [30, 680], [31, 730], [32, 780], [37, 870], [39, 910], [45, 970], [51, 1010], [55, 1060], [59, 1110], [61, 1160], [65, 1220], [69, 1280], [71, 1340], [75, 1480], [77, 1570], [83, 1700], [85, 1800], [87, 1890], [89, 2020], [92, 2120]],
+      Hpot: 1.45, Ntot: 185, tillPot: 4.5, tillSurv: 0.5, seedRate: 200, gpsPot: 52, tgwPot: 38, rowSp: 0.125,
+      spike: { len: 0.11, w: 0.010, th: 0.009, n: 26, awn: 0.03, awnSpread: 0.25, nod: 0.6, density: 1.0 },
+      leaf: { len: 0.26, w: 0.014, n: 7 }, stemR: 0.0023,
+      col: { leaf: [105, 127, 88], glauc: 0.55, head: [140, 156, 120], ripe: [196, 172, 112], stemRipe: [208, 190, 138] },
+      fhbSus: 0.35, lodgeRes: 0.7, frostKill: -25 },
+    winter_triticale: { name: 'Winter triticale', cls: 'triticale', winter: true, sow: [9, 18],
+      stages: [[0, 0], [10, 150], [13, 320], [21, 430], [25, 540], [30, 740], [31, 800], [32, 860], [37, 960], [39, 1020], [45, 1100], [51, 1160], [55, 1220], [59, 1270], [61, 1310], [65, 1370], [69, 1420], [71, 1480], [75, 1620], [77, 1710], [83, 1840], [85, 1930], [87, 2020], [89, 2160], [92, 2260]],
+      Hpot: 1.15, Ntot: 215, tillPot: 3.3, tillSurv: 0.58, seedRate: 280, gpsPot: 50, tgwPot: 46, rowSp: 0.125,
+      spike: { len: 0.115, w: 0.017, th: 0.014, n: 22, awn: 0.05, awnSpread: 0.22, nod: 0.45, density: 1.0 },
+      leaf: { len: 0.28, w: 0.022, n: 8 }, stemR: 0.0027,
+      col: { leaf: [95, 120, 88], glauc: 0.6, head: [146, 162, 128], ripe: [200, 174, 112], stemRipe: [212, 194, 140] },
+      fhbSus: 0.9, lodgeRes: 0.8, frostKill: -20 }
+  };
+
+  const BBCH_TEXT = [
+    [0, 'Germination'], [10, 'First leaf through coleoptile'], [11, 'First leaf unfolded'], [12, '2 leaves unfolded'], [13, '3 leaves unfolded'],
+    [21, 'Tillering — first tiller'], [23, 'Tillering — 3 tillers'], [25, 'Tillering — 5 tillers'], [29, 'End of tillering'],
+    [30, 'Stem elongation begins (pseudostem erect)'], [31, 'First node detectable'], [32, 'Second node'], [37, 'Flag leaf just visible'], [39, 'Flag leaf ligule visible'],
+    [41, 'Booting — flag leaf sheath extending'], [45, 'Boot swollen'], [49, 'First awns visible'],
+    [51, 'Heading begins — tip of ear visible'], [55, 'Half of ear emerged'], [59, 'Ear fully emerged'],
+    [61, 'Anthesis begins'], [65, 'Full flowering'], [69, 'End of flowering'],
+    [71, 'Watery ripe'], [75, 'Medium milk'], [77, 'Late milk'], [83, 'Early dough'], [85, 'Soft dough'], [87, 'Hard dough'], [89, 'Fully ripe'], [92, 'Over-ripe / harvest']
+  ];
+  function bbchText(b) { let t = BBCH_TEXT[0][1]; for (const [k, s] of BBCH_TEXT) if (b >= k) t = s; return t; }
+
+  const SOILS = { sand: { name: 'Sandy', taw: 85, colour: [112, 94, 74] }, loam: { name: 'Sandy loam / loam', taw: 155, colour: [82, 66, 54] }, clay: { name: 'Clay loam', taw: 180, colour: [74, 64, 56] } };
+
+  const DEFAULTS = {
+    crop: 'winter_wheat', climate: 'dk_taastrup', year: 2026, seed: 7, sowDOYshift: 0,
+    seedRate: null, variety: { height: 1.0, resistance: 0.5, lodging: 0.5, earliness: 0 },
+    tempOffset: 0, rainFactor: 1, windMean: null, cloudBias: 0,
+    heatwave: { on: false, start: '06-10', days: 6, dT: 8 },
+    drought: { on: false, start: '05-01', end: '06-10' },
+    storm: { on: false, date: '07-05', gust: 22, rain: 25 },
+    soil: 'loam', initMoist: 0.15,
+    irrigation: { mode: 'none', trigger: 0.55, amount: 25, from: 30, to: 85 },
+    N: { soil: 45, sowing: 0, tiller: 50, gs31: 90, flag: 40 },
+    fung: { t0: false, t1: true, t2: true, t3: false },
+    herb: { autumn: true, spring: false }, weedSeedbank: 120,
+    insecticide: false, pgr: { gs31: true, gs37: false }
+  };
+
+  function deepMerge(a, b) { const o = Array.isArray(a) ? a.slice() : Object.assign({}, a); for (const k in b) { if (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a && typeof a[k] === 'object') o[k] = deepMerge(a[k], b[k]); else if (b[k] !== undefined) o[k] = b[k]; } return o; }
+  function doyOf(y, m, d) { return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(y, 0, 1)) / 864e5) + 1; }
+  function mdToDOY(y, md) { const [m, d] = md.split('-').map(Number); return doyOf(y, m, d); }
+  function dayLength(lat, doy) {
+    const decl = 23.44 * Math.PI / 180 * Math.sin(2 * Math.PI * (284 + doy) / 365);
+    const phi = lat * Math.PI / 180; const x = clamp(-Math.tan(phi) * Math.tan(decl), -1, 1);
+    return 24 / Math.PI * Math.acos(x);
+  }
+  function monthlyInterp(arr, doy) { // smooth interpolation through mid-month values
+    const mpos = (doy - 15.2) / 30.44; const i0 = Math.floor(mpos); const f = mpos - i0;
+    const a = arr[((i0 % 12) + 12) % 12], b = arr[(((i0 + 1) % 12) + 12) % 12];
+    return a + (b - a) * (0.5 - 0.5 * Math.cos(Math.PI * f));
+  }
+  function stageToBBCH(stages, u) {
+    if (u <= 0) return 0;
+    for (let i = 1; i < stages.length; i++) if (u < stages[i][1]) { const [b0, u0] = stages[i - 1], [b1, u1] = stages[i]; return b0 + (b1 - b0) * (u - u0) / (u1 - u0); }
+    return stages[stages.length - 1][0];
+  }
+  function nDemandFrac(b) { // cumulative fraction of total crop N demand by BBCH
+    const pts = [[0, 0], [13, 0.04], [21, 0.1], [29, 0.2], [31, 0.3], [39, 0.68], [59, 0.95], [75, 1.0], [99, 1.0]];
+    for (let i = 1; i < pts.length; i++) if (b < pts[i][0]) { const [x0, y0] = pts[i - 1], [x1, y1] = pts[i]; return y0 + (y1 - y0) * (b - x0) / (x1 - x0); }
+    return 1;
+  }
+  function kcOf(b) { if (b < 20) return 0.4; if (b < 39) return lerp(0.4, 1.15, (b - 20) / 19); if (b < 75) return 1.15; if (b < 92) return lerp(1.15, 0.25, (b - 75) / 17); return 0.25; }
+
+  // ---------- Weather ----------
+  function makeWeather(cfg, startY, startDOY, nDays) {
+    const C = CLIMATES[cfg.climate]; const r = mulberry32(cfg.seed * 7919 + 13);
+    const out = []; let anom = gauss(r) * 1.5, wet = false;
+    const hwS = cfg.heatwave.on ? cfg.heatwave.start : null;
+    for (let i = 0; i < nDays; i++) {
+      const t = new Date(Date.UTC(startY, 0, startDOY + i)); const y = t.getUTCFullYear(); const doy = doyOf(y, t.getUTCMonth() + 1, t.getUTCDate());
+      const md = String(t.getUTCMonth() + 1).padStart(2, '0') + '-' + String(t.getUTCDate()).padStart(2, '0');
+      anom = 0.75 * anom + gauss(r) * 1.7;
+      const Tn = monthlyInterp(C.T, doy); const dtr = monthlyInterp(C.DTR, doy);
+      let heat = 0;
+      if (hwS) { const s = mdToDOY(y, hwS); const k = doy - s; if (k >= 0 && k < cfg.heatwave.days) heat = cfg.heatwave.dT * Math.sin(Math.PI * (k + 0.5) / cfg.heatwave.days) ** 0.5; }
+      const pw = monthlyInterp(C.wetP, doy);
+      const pWet = wet ? Math.min(0.85, pw + 0.25) : Math.max(0.05, pw - 0.15);
+      wet = r() < pWet;
+      let rain = 0; if (wet) { const mean = monthlyInterp(C.P, doy) / (30.4 * pw); rain = -Math.log(1 - r() * 0.999) * mean * cfg.rainFactor; if (rain < 0.2) rain = 0; }
+      let inDrought = false;
+      if (cfg.drought.on) { const a = mdToDOY(y, cfg.drought.start), b = mdToDOY(y, cfg.drought.end); if ((a <= b && doy >= a && doy <= b) || (a > b && (doy >= a || doy <= b))) { rain = 0; inDrought = true; } }
+      if (heat > 0) rain = 0;
+      let cloud = clamp((wet ? 0.75 + 0.25 * r() : 0.15 + 0.45 * r()) + cfg.cloudBias, 0, 1); if (heat > 0 || inDrought) cloud *= 0.5;
+      const Tmean = Tn + anom + cfg.tempOffset + heat + (wet ? -0.8 : 0.4);
+      const dtrEff = dtr * (1.25 - 0.6 * cloud);
+      const windMean = cfg.windMean == null ? C.wind : cfg.windMean;
+      let wind = Math.max(0.3, windMean * (0.6 + 0.8 * r()) + (wet ? 1.2 : 0));
+      let gust = wind * (1.5 + 0.4 * r());
+      if (r() < 0.008 * (wet ? 2 : 0.5) && doy > 90 && doy < 260) { gust = 14 + 10 * r(); wind = gust / 1.7; rain += wet ? 8 * r() : 0; }
+      if (cfg.storm.on && md === cfg.storm.date) { gust = cfg.storm.gust; wind = gust / 1.6; rain = Math.max(rain, cfg.storm.rain); cloud = 1; }
+      const ETo = Math.max(0.05, monthlyInterp(C.ETo, doy) * (1 + 0.035 * (cfg.tempOffset + heat + anom * 0.5)) * (1.15 - 0.35 * cloud));
+      out.push({ date: t, y, doy, md, T: Tmean, Tmax: Tmean + dtrEff / 2, Tmin: Tmean - dtrEff / 2, rain, wind, gust, cloud, ETo, heat: heat > 0, drought: inDrought, dayLen: dayLength(C.lat, doy) });
+    }
+    return out;
+  }
+
+  // ---------- Season simulation ----------
+  // Calendar weather for one whole season (1 Aug of year-1 .. 30 Sep of year), shared by every plot.
+  function seasonWeather(cfg) {
+    cfg = deepMerge(DEFAULTS, cfg || {});
+    const y0 = cfg.year - 1; const n = Math.round((Date.UTC(cfg.year, 8, 30) - Date.UTC(y0, 7, 1)) / 864e5) + 1;
+    return makeWeather(cfg, y0, doyOf(y0, 8, 1), n);
+  }
+  function simulate(userCfg, Wseason) {
+    const cfg = deepMerge(DEFAULTS, userCfg || {});
+    const crop = CROPS[cfg.crop]; const soil0 = SOILS[cfg.soil]; const soil = Object.assign({}, soil0, { taw: soil0.taw * (cfg.tawMul || 1) });
+    const sowY = crop.winter ? cfg.year - 1 : cfg.year;
+    const sowDOY = doyOf(sowY, crop.sow[0], crop.sow[1]) + (cfg.sowDOYshift | 0);
+    const Wfull = Wseason || seasonWeather(cfg);
+    const sowT = Date.UTC(sowY, 0, sowDOY);
+    const startGi = clamp(Math.round((sowT - Wfull[0].date.getTime()) / 864e5), 0, Wfull.length - 30);
+    const W = Wfull.slice(startGi);
+    const r = mulberry32(cfg.seed * 104729 + 1);
+    const seedRate = cfg.seedRate || crop.seedRate;
+    const earl = 1 + 0.06 * (cfg.variety.earliness || 0);
+    const resist = clamp(cfg.variety.resistance, 0, 1);
+
+    let u = 0, bbch = 0, vern = 0, Dr = cfg.initMoist * soil.taw * 0.1, Zr = 0.1;
+    let Nmin = 0, Napplied = 0, nni = 1.1, ksS = 1;
+    let sev = 0.0, fhb = 0, bydvDays = 0, weedsAlive = 0, weedEmerged = false, lodged = 0, lodgeDir = r() * Math.PI * 2;
+    let estab = 0, plants = 0, shootsPeak = 0, spikes = 0;
+    let hotPre = 0, hotPost = 0, frostEar = 0, winterKill = 0;
+    const acc = { nTil: [], nElong: [], nBoot: [], wElong: [], wBoot: [], wFill: [], wTil: [] };
+    const avg = a => a.length ? a.reduce((s, x) => s + x, 0) / a.length : 1;
+    const applied = {}; const events = []; const days = [];
+    let protections = []; let pgrN = 0; let insectEff = 0; let doneDay = -1;
+    const fungMap = { t0: 30, t1: 32, t2: 39, t3: 63 };
+    let leafSenExtra = 0; let lastRain = 99;
+
+    for (let i = 0; i < W.length; i++) {
+      const w = W[i]; const pb = bbch;
+      // --- development ---
+      const Teff = clamp(w.T, 0, 26) - Math.max(0, w.T - 30) * 0.5;
+      if (w.T > -1 && w.T < 10) vern += 1; else if (w.T >= 10 && w.T < 15) vern += 0.4;
+      let m = 1;
+      if (bbch >= 20 && bbch < 50) {
+        const fP = crop.winter ? clamp((w.dayLen - 8) / (13.5 - 8), 0.15, 1) : clamp(0.55 + (w.dayLen - 12) / 8, 0.6, 1);
+        const fV = crop.winter ? clamp(0.25 + vern / 50, 0.25, 1) : 1;
+        m = fP * fV;
+      }
+      if (bbch >= 71) m *= 1 + 0.35 * (1 - ksS) + (w.Tmax > 30 ? 0.15 : 0);
+      if (bbch < 10 && Dr > 0.6 * soil.taw * Zr) m *= 0.4; // dry seedbed slows emergence
+      u += Math.max(0, Teff) * m * earl;
+      bbch = Math.min(99, stageToBBCH(crop.stages, u));
+      if (bbch >= 92 && doneDay < 0) doneDay = i;
+
+      // --- establishment ---
+      if (pb < 10 && bbch >= 10) {
+        estab = clamp(0.88 - (Dr / (soil.taw * 0.1)) * 0.15 - (w.T < 5 ? 0.1 : 0), 0.55, 0.95);
+        plants = seedRate * estab; events.push({ i, type: 'emerge', label: 'Emergence' }); weedEmerged = true;
+        weedsAlive = cfg.weedSeedbank * (0.5 + 0.3 * r());
+      }
+      if (crop.winter && w.Tmin < crop.frostKill && bbch > 10 && bbch < 30) { const k = clamp((crop.frostKill - w.Tmin) * 0.06, 0, 0.5); plants *= 1 - k; winterKill += k; events.push({ i, type: 'frost', label: 'Winter-kill frost' }); }
+
+      // --- management triggers ---
+      const ev = (key, label, type) => { if (!applied[key]) { applied[key] = i; events.push({ i, type, label }); return true; } return false; };
+      if (cfg.N.sowing > 0 && i === 0 && ev('Nsow', `N ${cfg.N.sowing} kg/ha (seedbed)`, 'N')) Napplied += cfg.N.sowing;
+      const spring = !crop.winter || (w.doy > 50 && w.doy < 250);
+      if (cfg.N.tiller > 0 && bbch >= 22 && spring && ev('Ntil', `N ${cfg.N.tiller} kg/ha (tillering)`, 'N')) Napplied += cfg.N.tiller;
+      if (cfg.N.gs31 > 0 && bbch >= 30.5 && ev('N31', `N ${cfg.N.gs31} kg/ha (GS30-31)`, 'N')) Napplied += cfg.N.gs31;
+      if (cfg.N.flag > 0 && bbch >= 37 && ev('Nflag', `N ${cfg.N.flag} kg/ha (flag leaf)`, 'N')) Napplied += cfg.N.flag;
+      for (const k in fungMap) if (cfg.fung[k] && bbch >= fungMap[k] && ev('F' + k, `Fungicide ${k.toUpperCase()} (BBCH ${fungMap[k]})`, 'fung')) protections.push({ i, eff: k === 't3' ? 0.75 : 0.9 });
+      if (cfg.herb.autumn && crop.winter && bbch >= 12 && ev('Ha', 'Herbicide (autumn, BBCH 12)', 'herb')) weedsAlive *= 0.07;
+      if (cfg.herb.autumn && !crop.winter && bbch >= 13 && ev('Ha', 'Herbicide (BBCH 13)', 'herb')) weedsAlive *= 0.07;
+      if (cfg.herb.spring && bbch >= 25 && spring && ev('Hs', 'Herbicide (spring, BBCH 25)', 'herb')) weedsAlive *= 0.1;
+      if (cfg.pgr.gs31 && bbch >= 31 && ev('P31', 'PGR chlormequat (BBCH 31)', 'pgr')) pgrN += 1;
+      if (cfg.pgr.gs37 && bbch >= 37 && ev('P37', 'PGR trinexapac (BBCH 37)', 'pgr')) pgrN += 0.8;
+      if (cfg.insecticide && bbch >= 12 && ev('I', 'Insecticide (aphids, BBCH 12)', 'ins')) insectEff = 0.85;
+
+      // --- water balance (FAO-56) ---
+      if (bbch >= 1) Zr = clamp(0.1 + 0.9 * sstep(5, 55, bbch), 0.1, 1.0);
+      const TAW = soil.taw * Zr, p = 0.55, RAW = p * TAW;
+      let irr = 0;
+      if (cfg.irrigation.mode === 'auto' && bbch >= cfg.irrigation.from && bbch <= cfg.irrigation.to && Dr > cfg.irrigation.trigger * TAW) { irr = cfg.irrigation.amount; events.push({ i, type: 'irr', label: `Irrigation ${irr} mm` }); }
+      const Ks = Dr <= RAW ? 1 : clamp((TAW - Dr) / ((1 - p) * TAW), 0, 1);
+      const canopy = sstep(10, 35, bbch) * (1 - 0.8 * sstep(80, 92, bbch));
+      const Kc = kcOf(bbch) * (bbch < 10 ? 0.6 : 1);
+      const ETc = Kc * w.ETo * (bbch < 20 ? 1 : Ks * (0.3 + 0.7 * canopy) + (1 - canopy) * 0.3);
+      Dr = Dr - w.rain * 0.92 - irr + ETc; Dr = clamp(Dr, 0, TAW);
+      ksS = ksS * 0.75 + Ks * 0.25;
+      lastRain = (w.rain + irr) > 2 ? 0 : lastRain + 1;
+
+      // --- nitrogen ---
+      Nmin += clamp(0.2 * w.T / 10, 0, 0.35);
+      const rec = 0.72 * (0.55 + 0.45 * ksS);
+      const supply = cfg.N.soil + Nmin + Napplied * rec;
+      const dem = Math.max(6, crop.Ntot * nDemandFrac(bbch));
+      const nniNow = clamp(supply / dem, 0.25, 1.3);
+      nni = bbch < 10 ? 1.1 : nni * 0.85 + nniNow * 0.15;
+
+      // --- tillering / spikes ---
+      if (bbch >= 10 && plants > 0) {
+        if (bbch < 31) acc.nTil.push(Math.min(nni, 1.15)), acc.wTil.push(ksS);
+        else if (bbch < 45) acc.nElong.push(Math.min(nni, 1.15)), acc.wElong.push(ksS);
+        if (bbch >= 39 && bbch < 65) acc.nBoot.push(Math.min(nni, 1.1)), acc.wBoot.push(ksS);
+        if (bbch >= 71 && bbch < 87) acc.wFill.push(ksS);
+      }
+      const weedComp = 1 - clamp(weedsAlive / (weedsAlive + 250), 0, 0.35);
+      const densF = Math.pow(250 / Math.max(80, plants || 1), 0.45);
+      const tillPerPlant = 1 + (crop.tillPot - 1) * densF * clamp(avg(acc.nTil), 0.4, 1.1) * (0.6 + 0.4 * avg(acc.wTil)) * weedComp;
+      shootsPeak = plants * tillPerPlant;
+      const surv = clamp(crop.tillSurv * (0.55 + 0.45 * clamp(avg(acc.nElong), 0.3, 1.1)) * (0.6 + 0.4 * avg(acc.wElong)) / Math.pow(densF, 0.15) * 1.08, 0.3, 0.95);
+      const spikesFinal = Math.max(plants, shootsPeak * surv);
+      const tillProgress = sstep(31, 45, bbch);
+      spikes = lerp(shootsPeak, spikesFinal, tillProgress);
+
+      // --- foliar disease (septoria / rusts) ---
+      let prot = 0; for (const pr of protections) { const age = i - pr.i; prot = Math.max(prot, pr.eff * Math.exp(-age / 24)); }
+      const sus = (0.35 + 0.9 * (1 - resist)) * (1 + 0.5 * Math.max(0, nni - 1.05));
+      const active = bbch >= 25 && (!crop.winter || w.doy > 70) && bbch < 87;
+      if (active) {
+        const infect = (w.rain > 1 && w.T > 7 && w.T < 26 ? 1 : 0) + (w.T > 12 && w.cloud > 0.7 ? 0.3 : 0);
+        sev = clamp(sev + (0.0006 * infect * sus + 0.11 * sev * (1 - sev) * sus * (0.4 + 0.6 * infect) * clamp((w.T - 4) / 12, 0, 1.2)) * (1 - prot), 0, 0.95);
+      }
+      // --- Fusarium head blight ---
+      if (bbch >= 60 && bbch <= 70 && w.rain > 1.5 && w.T > 14) { const t3 = applied.Ft3 != null && i - applied.Ft3 < 12 ? 0.6 : 0; fhb = clamp(fhb + 0.05 * crop.fhbSus * (0.5 + (1 - resist)) * (1 - t3), 0, 0.6); }
+      // --- BYDV (aphid vectors in warm autumn / spring) ---
+      if (bbch >= 10 && bbch < 31 && w.T > 10 && (crop.winter ? (w.doy > 240) : true)) bydvDays += (w.T - 10) / 5;
+      const bydv = clamp(bydvDays * 0.006 * (1 - insectEff), 0, 0.35);
+      // --- weeds ---
+      if (weedEmerged) weedsAlive *= (1 - 0.0015 * sstep(30, 60, bbch));
+      // --- heat / frost at sensitive windows ---
+      if (bbch >= 41 && bbch < 69 && w.Tmax > 30) hotPre += (w.Tmax - 30) / 3;
+      if (bbch >= 69 && bbch < 87 && w.Tmax > 32) hotPost += (w.Tmax - 32) / 3;
+      if (bbch >= 49 && bbch < 69 && w.Tmin < -1) frostEar += 1;
+      leafSenExtra = clamp(leafSenExtra + (w.Tmax > 32 && bbch > 60 ? 0.02 : 0) + (ksS < 0.4 ? 0.01 : 0) - 0.003, 0, 0.5);
+
+      // --- height ---
+      const fN = 0.82 + 0.18 * clamp(avg(acc.nElong.length ? acc.nElong : acc.nTil), 0.3, 1) + 0.08 * Math.max(0, nni - 1);
+      const fW = 0.68 + 0.32 * avg(acc.wElong.length ? acc.wElong : acc.wTil);
+      const Hfinal = crop.Hpot * cfg.variety.height * fN * fW * (1 - 0.075 * pgrN) * (1 - 0.3 * bydv);
+      const hFrac = bbch < 30 ? lerp(0.04, 0.12, sstep(10, 29, bbch)) : bbch < 39 ? lerp(0.12, 0.62, (bbch - 30) / 9) : bbch < 51 ? lerp(0.62, 0.84, (bbch - 39) / 12) : lerp(0.84, 1, sstep(51, 65, bbch));
+
+      // --- lodging ---
+      if (bbch >= 45) {
+        const headLoad = 0.6 + 0.6 * sstep(65, 85, bbch);
+        const risk = Math.pow(Hfinal / crop.Hpot, 2) * (0.7 + 0.9 * Math.max(0, nni - 0.9)) * Math.pow(spikes / 550, 0.4) * headLoad * (1.25 - 0.5 * cfg.variety.lodging) / crop.lodgeRes * (1 + sev * 0.4);
+        const force = Math.max(0, w.gust - 11) / 10 * (0.5 + Math.min(1, w.rain / 15));
+        const dl = clamp(force * risk * 0.22 - 0.03, 0, 0.6);
+        if (dl > 0.01) { lodged = clamp(lodged + dl * (1 - lodged), 0, 0.85); events.push({ i, type: 'lodge', label: `Lodging +${Math.round(dl * 100)}%` }); lodgeDir = Math.atan2(Math.sin(lodgeDir) + 0.3 * (r() - 0.5), Math.cos(lodgeDir)); }
+      }
+      if (w.gust > 18) events.push({ i, type: 'storm', label: `Storm, gusts ${w.gust.toFixed(0)} m/s` });
+
+      // --- yield components ---
+      const gps = crop.gpsPot * clamp(0.45 + 0.55 * avg(acc.nBoot.length ? acc.nBoot : [nni]), 0.4, 1.05) * (0.45 + 0.55 * avg(acc.wBoot)) * Math.max(0.3, 1 - 0.06 * hotPre) * Math.max(0.4, 1 - 0.12 * frostEar) * (1 - fhb * 0.5) * (1 - 0.4 * bydv) * Math.pow(Math.min(1.4, (crop.seedRate * crop.tillPot * crop.tillSurv * 0.88) / Math.max(150, spikes)), 0.3);
+      const tgw = crop.tgwPot * (0.55 + 0.45 * avg(acc.wFill)) * (1 - 0.55 * sev) * Math.max(0.45, 1 - 0.03 * hotPost) * (1 - 0.15 * lodged) * (1 - 0.3 * fhb) * (1 - 0.6 * leafSenExtra * 0.5);
+      const weedLoss = clamp(0.004 * weedsAlive / (1 + 0.004 * weedsAlive / 0.4), 0, 0.4) * clamp(250 / Math.max(120, plants), 0.6, 1.5);
+      const yieldT = spikes * gps * tgw / 1e5 * (1 - weedLoss) * (1 - 0.08 * lodged);
+
+      days.push({
+        i, date: w.date, md: w.md, doy: w.doy, das: i, T: w.T, Tmax: w.Tmax, Tmin: w.Tmin, rain: w.rain, irr, ETo: w.ETo, ETc, wind: w.wind, gust: w.gust, cloud: w.cloud, dayLen: w.dayLen, heat: w.heat, drought: w.drought,
+        tu: u, bbch, stage: bbchText(bbch), Zr, TAW, Dr, Ks, ksS, soilWet: lastRain < 2 ? 1 : clamp(1 - Dr / TAW, 0, 1) * 0.7,
+        nni, Napplied, plants, shoots: shootsPeak, spikes, spikesFinal, hFrac, Hfinal, height: Hfinal * hFrac,
+        sev, fhb, bydv, weeds: weedsAlive, lodged, lodgeDir, prot,
+        gps, tgw, yield: yieldT, weedLoss, hotPre, hotPost, leafSenExtra, winterKill, Kc
+      });
+      if (doneDay >= 0 && i > doneDay + 8) break;
+    }
+    return { cfg, crop, cropKey: cfg.crop, soil, days, events, sowDate: W[0].date, startGi };
+  }
+
+  const API = { CROPS, CLIMATES, SOILS, DEFAULTS, BBCH_TEXT, simulate, seasonWeather, bbchText, mulberry32, deepMerge, dayLength, clamp, lerp, sstep };
+  if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.CropSim = API;
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { Sky } from 'three/addons/objects/Sky.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+const S = window.CropSim;
+const $ = (id) => document.getElementById(id);
+const clamp = S.clamp, lerp = S.lerp, sstep = S.sstep;
+const TAU = Math.PI * 2, DEG = Math.PI / 180;
+
+// ================================================================ labels (match label_classes.json)
+const LABELS = {
+  wheat: { id: 1, name: 'wheat', rgb: [247, 199, 3] },
+  barley: { id: 2, name: 'barley', rgb: [236, 113, 114] },
+  rye: { id: 3, name: 'rye', rgb: [224, 67, 217] },
+  triticale: { id: 4, name: 'triticale', rgb: [8, 239, 59] }
+};
+const CROP_KEYS = Object.keys(S.CROPS);
+const SHORT = { winter_wheat: 'W-wheat', spring_wheat: 'S-wheat', winter_barley: 'W-barley', spring_barley: 'S-barley', winter_rye: 'W-rye', winter_triticale: 'W-triticale' };
+
+// ================================================================ state
+const gcfg = S.deepMerge(S.DEFAULTS, {}); // global (weather, site) config
+const view = {
+  rows: 4, cols: 5, plotX: 3, plotZ: 1.5, pathX: 0.5, pathZ: 1.0, design: 'diverse', designSeed: 11,
+  hour: 12.5, windScale: 1, precip: true, shadows: true, quality: 'bal', lod0: 5, lod1: 28, dynRes: true,
+  camMode: 'orbit', pip: true,
+  // drone & camera
+  hfov: 60, gimbal: -90, capW: 1920, capH: 1440, tile: 640, alt: 3.5, speed: 2.5, overlapF: 0.7, overlapS: 0.6, area: 'all', fast: false, exAwns: false, exMinPx: 15, randHour: false,
+  campFrom: 0, campTo: 0, campEvery: 7
+};
+let W = null; // season weather
+let gIdx = 0; let playing = false;
+const plots = []; let sel = 0;
+
+// ================================================================ utils
+function hash2(i, j, s) { let h = (i * 374761393 + j * 668265263 + s * 1274126177) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
+function vnoise(x, y, s) { const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j; const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy); return lerp(lerp(hash2(i, j, s), hash2(i + 1, j, s), u), lerp(hash2(i, j + 1, s), hash2(i + 1, j + 1, s), u), v); }
+function fbm(x, y, s) { return 0.55 * vnoise(x, y, s) + 0.3 * vnoise(x * 2.1, y * 2.1, s + 7) + 0.15 * vnoise(x * 4.3, y * 4.3, s + 13); }
+const lin = (a) => new THREE.Color().setRGB(a[0] / 255, a[1] / 255, a[2] / 255, THREE.SRGBColorSpace);
+const _c1 = new THREE.Color(), _c2 = new THREE.Color();
+function mixC(out, a, b, t) { out.copy(a).lerp(b, clamp(t, 0, 1)); return out; }
+const fmt = (x, n = 0) => (x == null || isNaN(x)) ? '–' : x.toFixed(n);
+const dateStr = (dt) => dt.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const ymd = (dt) => dt.toISOString().slice(0, 10);
+
+// ================================================================ renderer / scene
+const canvas = $('view');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+const PR_MAX = Math.min(window.devicePixelRatio || 1, 1.25); let prNow = PR_MAX; renderer.setPixelRatio(prNow);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
+const shadowDirty = () => { renderer.shadowMap.needsUpdate = true; };
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.outputColorSpace = THREE.SRGBColorSpace;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(50, 1, 0.02, 6000);
+camera.position.set(-6, 9, 14);
+const controls = new OrbitControls(camera, canvas);
+controls.target.set(0, 0.3, 0); controls.maxPolarAngle = Math.PI * 0.495; controls.minDistance = 0.3; controls.maxDistance = 150; controls.enableDamping = true;
+
+const U = { uTime: { value: 0 }, uWind: { value: 3 }, uWindDir: { value: new THREE.Vector2(1, 0.25).normalize() } };
+const GLSL_NOISE = `
+float h21(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
+float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y); }`;
+const WIND_FN = `
+uniform float uTime; uniform float uWind; uniform vec2 uWindDir;
+vec3 windOffset(vec3 wp){
+  float h = max(wp.y, 0.0);
+  float bend = h*h*1.6 + h*0.12;
+  float ph = dot(wp.xz, uWindDir)*0.85 - uTime*1.55;
+  float gust = 0.55 + 0.45*sin(ph) + 0.22*sin(ph*2.3+1.7);
+  float flut = sin(uTime*4.3 + wp.x*11.0 + wp.z*7.0)*0.2 + sin(uTime*2.7 + wp.z*5.0 - wp.x*3.0)*0.12;
+  float a = uWind*0.011*(gust + flut);
+  vec2 d = uWindDir*a*bend + vec2(-uWindDir.y, uWindDir.x)*flut*uWind*0.004*bend;
+  return vec3(d.x, -0.3*dot(d,d)/max(h,0.05), d.y);
+}`;
+const PROJ = `
+vec4 mvPosition = vec4( transformed, 1.0 );
+#ifdef USE_INSTANCING
+  mvPosition = instanceMatrix * mvPosition;
+#endif
+mvPosition = modelMatrix * mvPosition;
+mvPosition.xyz += windOffset(mvPosition.xyz);
+mvPosition = viewMatrix * mvPosition;
+gl_Position = projectionMatrix * mvPosition;`;
+const WORLDPOS = `
+#if defined( USE_ENVMAP ) || defined( DISTANCE ) || defined ( USE_SHADOWMAP ) || defined ( USE_TRANSMISSION ) || NUM_SPOT_LIGHT_COORDS > 0
+  vec4 worldPosition = vec4( transformed, 1.0 );
+  #ifdef USE_INSTANCING
+    worldPosition = instanceMatrix * worldPosition;
+  #endif
+  worldPosition = modelMatrix * worldPosition;
+  worldPosition.xyz += windOffset(worldPosition.xyz);
+#endif`;
+function patchWind(shader, extra) {
+  Object.assign(shader.uniforms, U);
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\n' + WIND_FN + '\nattribute vec4 aInfo; varying vec4 vInfo; varying vec2 vLUv; varying vec3 vLoc;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\n vInfo = aInfo; vLUv = uv; vLoc = position;')
+    .replace('#include <project_vertex>', PROJ)
+    .replace('#include <worldpos_vertex>', WORLDPOS);
+  if (extra) shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\n' + GLSL_NOISE + '\nvarying vec4 vInfo; varying vec2 vLUv; varying vec3 vLoc;')
+    .replace('#include <color_fragment>', '#include <color_fragment>\n' + extra);
+}
+const LEAF_FRAG = `
+{ float u = vLUv.x, v = vLUv.y, sd = vInfo.z*91.7;
+  float n1 = vn(vec2(u*7.0+sd, v*2.5));
+  float edge = 1.0 - vInfo.x*1.12 + (n1-0.5)*0.2;
+  float dead = smoothstep(edge-0.07, edge+0.05, u);
+  vec3 senC = mix(vec3(0.46,0.38,0.10), vec3(0.27,0.22,0.12), clamp(vInfo.x*1.6-0.6,0.0,1.0));
+  diffuseColor.rgb = mix(diffuseColor.rgb, senC, dead);
+  float ln = vn(vec2(u*24.0+sd*1.3, v*4.0+sd))*0.62 + vn(vec2(u*58.0+sd, v*9.0))*0.38;
+  float thr = 1.02 - vInfo.y*0.78;
+  float halo = smoothstep(thr-0.09, thr, ln) * step(0.002, vInfo.y);
+  float nec = smoothstep(thr, thr+0.035, ln);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.40,0.36,0.07), halo*0.55);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.13,0.09,0.045), nec*0.9);
+  float rib = 1.0 - smoothstep(0.0, 0.09, abs(v-0.5));
+  diffuseColor.rgb *= 0.9 + 0.16*rib + 0.05*sin(v*60.0);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42,0.46,0.42), vInfo.w*0.22*(1.0-dead));
+}`;
+const HEAD_FRAG = `
+{ float sd = vInfo.z*53.1;
+  float bl = smoothstep(1.0 - vInfo.x - 0.03, 1.0 - vInfo.x + 0.03, vLUv.y) * step(0.001, vInfo.x);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.66,0.53,0.42), bl*0.9);
+  float sp = vn(vec2(vLUv.y*70.0 + sd, vLoc.x*900.0 + vLoc.z*700.0));
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86,0.78,0.36), smoothstep(0.78, 0.86, sp) * vInfo.y);
+  diffuseColor.rgb *= 0.86 + 0.22*vn(vec2(vLUv.y*40.0+sd, vLoc.x*400.0));
+  diffuseColor.rgb *= 0.62 + 0.42*smoothstep(0.0, 0.75, vLUv.x);
+}`;
+function plantMat(opts = {}) {
+  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: opts.rough ?? 0.68, metalness: 0, side: THREE.DoubleSide });
+  m.onBeforeCompile = (sh) => patchWind(sh, opts.frag);
+  m.customProgramCacheKey = () => 'plant' + (opts.key || '');
+  const dm = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide });
+  dm.onBeforeCompile = (sh) => patchWind(sh, null);
+  m.userData.depth = dm; return m;
+}
+const MAT = { leaf: plantMat({ frag: LEAF_FRAG, key: 'leaf', rough: 0.6 }), head: plantMat({ frag: HEAD_FRAG, key: 'head', rough: 0.55 }), stem: plantMat({ key: 'stem', rough: 0.5 }), awn: plantMat({ key: 'awn', rough: 0.5 }) };
+const MASK_INST = (() => { const m = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, toneMapped: false, fog: false }); m.onBeforeCompile = (sh) => patchWind(sh, null); m.customProgramCacheKey = () => 'maskI'; return m; })();
+const MASK_FLAT = new THREE.MeshBasicMaterial({ color: 0x000000, toneMapped: false, fog: false, side: THREE.DoubleSide });
+
+// ================================================================ geometry
+function leafGeo(alphaDeg, droopDeg, segs = 8, twist = 0.5) {
+  const pos = [], uv = [], idx = []; let x = 0, y = 0; const a0 = alphaDeg * DEG, g = droopDeg * DEG;
+  for (let s = 0; s <= segs; s++) {
+    const t = s / segs;
+    if (s > 0) { const th = a0 - g * (t - 0.5 / segs); x += Math.cos(th) / segs; y += Math.sin(th) / segs; }
+    const w = (1 - Math.pow(t, 2.4)) * Math.min(1, 0.45 + t * 5) * 0.5; const tw = twist * t; const fold = 0.018 * (1 - t);
+    for (let k = 0; k < 3; k++) { const vv = k / 2; const zz = (vv - 0.5) * 2 * w; pos.push(x, y + (k === 1 ? fold : 0) + Math.sin(tw) * zz * 0.04, zz * Math.cos(tw)); uv.push(t, vv); }
+    if (s < segs) { const b = s * 3; idx.push(b, b + 3, b + 1, b + 1, b + 3, b + 4, b + 1, b + 4, b + 2, b + 2, b + 4, b + 5); }
+  }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setIndex(idx); geo.computeVertexNormals(); return geo;
+}
+function spindle(radial = 5) {
+  const pos = [0, 1, 0, 0, -1, 0], uv = [1, 1, 0, 0], idx = [];
+  for (let k = 0; k < radial; k++) { const a = k / radial * TAU; pos.push(Math.cos(a), -0.2, Math.sin(a)); uv.push(0.4, 0.5); }
+  for (let k = 0; k < radial; k++) { const a = 2 + k, b = 2 + ((k + 1) % radial); idx.push(0, b, a, 1, a, b); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals(); return g;
+}
+function quad(w) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([-w / 2, 0, 0, w / 2, 0, 0, w / 4, 1, 0, -w / 4, 1, 0], 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2)); g.setIndex([0, 1, 2, 0, 2, 3]); g.computeVertexNormals(); return g; }
+function setUvY(geo, len) { const p = geo.attributes.position, uv = geo.attributes.uv; for (let i = 0; i < p.count; i++) uv.setXY(i, uv.getX(i), clamp(p.getY(i) / len, 0, 1)); return geo; }
+function headGeos(crop, seed, low) {
+  const sp = crop.spike, r = S.mulberry32(seed), len = sp.len; const n = low ? Math.ceil(sp.n / 2) : sp.n; const base = spindle(low ? 3 : 4);
+  const parts = [], awns = []; const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+  for (let i = 0; i < n; i++) {
+    const t = (i + 0.5) / n; const side = i % 2 ? 1 : -1;
+    let taper = 0.55 + 0.45 * Math.sin(Math.PI * Math.min(1, t * 1.05 + 0.1));
+    if (crop.cls === 'wheat') taper = 0.6 + 0.4 * Math.min(1, t * 1.4 + 0.25) - 0.25 * Math.max(0, t - 0.85) * 4;
+    const y = 0.03 * len + t * len * 0.94; const jit = 0.9 + 0.2 * r();
+    const sl = len / n * 3.1 * jit, sw = sp.w * 0.34 * taper * jit * (low ? 1.15 : 1), st = sp.th * 0.46 * taper;
+    const spread = crop.cls === 'barley' ? 0.22 : 0.42;
+    const items = [[side * sp.w * 0.2 * taper, 0, side]];
+    if (sp.sixRow && !low) items.push([-side * sp.w * 0.08, sp.th * 0.3, side], [-side * sp.w * 0.08, -sp.th * 0.3, side]);
+    for (const [ox, oz, sd] of items) {
+      e.set(oz * 8, 0, -sd * spread); q.setFromEuler(e);
+      m.compose(new THREE.Vector3(ox, y, oz), q, new THREE.Vector3(sw, sl / 2, st)); const g = base.clone().applyMatrix4(m); g.deleteAttribute('normal'); parts.push(g);
+      if (sp.awn > 0 && !low) {
+        const al = sp.awn * (0.75 + 0.35 * t) * (0.85 + 0.3 * r());
+        const dir = new THREE.Vector3(sd * sp.awnSpread * (0.5 + 0.5 * r()) + ox * 4, 1, (r() - 0.5) * sp.awnSpread + oz * 4).normalize();
+        const qa = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), r() * Math.PI));
+        const tip = new THREE.Vector3(0, sl * 0.45, 0).applyQuaternion(q).add(new THREE.Vector3(ox, y, oz));
+        m.compose(tip, qa, new THREE.Vector3(1, al, 1)); awns.push(quad(0.0008).applyMatrix4(m));
+      }
+    }
+  }
+  const rach = new THREE.CylinderGeometry(0.0009, 0.0011, len, low ? 3 : 4, 1, true).translate(0, len / 2, 0); { const ru = rach.attributes.uv; for (let i = 0; i < ru.count; i++) ru.setX(i, 0.3); } rach.deleteAttribute('normal');
+  const head = setUvY(mergeGeometries([...parts, rach]), len); head.computeVertexNormals();
+  let awn = null; if (awns.length) { awn = mergeGeometries(awns); setUvY(awn, len + sp.awn); }
+  return { head, awn };
+}
+function broadleafGeo() {
+  const pos = [], uv = [], idx = []; const seg = 6;
+  for (let s = 0; s <= seg; s++) { const t = s / seg; const w = Math.sin(Math.PI * Math.min(1, t * 0.95 + 0.05)) * 0.32; const y = 0.18 * t - 0.12 * t * t; for (let k = 0; k < 3; k++) { pos.push(t, y + (k === 1 ? 0.03 : 0), (k - 1) * w); uv.push(t, k / 2); } if (s < seg) { const b = s * 3; idx.push(b, b + 3, b + 1, b + 1, b + 3, b + 4, b + 1, b + 4, b + 2, b + 2, b + 4, b + 5); } }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals(); return g;
+}
+const LEAF_VARIANTS = [[72, 55], [80, 70], [62, 125], [48, 175], [82, 40]];
+const BASEGEO = {
+  leaf: [LEAF_VARIANTS.map(([a, d]) => leafGeo(a, d, 6, 0.6)), LEAF_VARIANTS.map(([a, d]) => leafGeo(a, d, 4, 0.6))],
+  stem: [new THREE.CylinderGeometry(1, 1, 1, 5, 1, true).translate(0, 0.5, 0), new THREE.CylinderGeometry(1, 1, 1, 3, 1, true).translate(0, 0.5, 0)],
+  boot: [new THREE.CylinderGeometry(0.85, 1, 1, 7, 1, false).translate(0, 0.5, 0), new THREE.CylinderGeometry(0.85, 1, 1, 4, 1, true).translate(0, 0.5, 0)],
+  wleaf: broadleafGeo(), wgrass: leafGeo(70, 110, 6, 0.3), wspike: new THREE.CylinderGeometry(0.0022, 0.003, 1, 6, 1, false).translate(0, 0.5, 0)
+};
+const CROPGEO = {};
+function cropGeo(key) { if (!CROPGEO[key]) { const c = S.CROPS[key]; const g0 = headGeos(c, 17, false), g1 = headGeos(c, 17, true); CROPGEO[key] = { head: [g0.head, g1.head], awn: g0.awn }; } return CROPGEO[key]; }
+const PARTS = ['leaf0', 'leaf1', 'leaf2', 'leaf3', 'leaf4', 'stem', 'boot', 'head', 'awn', 'wleaf', 'wgrass', 'wspike'];
+function partSpec(part, cropKey) {
+  const cg = cropGeo(cropKey);
+  if (part.startsWith('leaf')) { const k = +part[4]; return { g0: BASEGEO.leaf[0][k], g1: k === 3 ? null : BASEGEO.leaf[1][k], mat: MAT.leaf, role: 'occ', cast: true }; }
+  switch (part) {
+    case 'stem': return { g0: BASEGEO.stem[0], g1: BASEGEO.stem[1], mat: MAT.stem, role: 'occ', cast: true };
+    case 'boot': return { g0: BASEGEO.boot[0], g1: BASEGEO.boot[1], mat: MAT.stem, role: 'occ', cast: true };
+    case 'head': return { g0: cg.head[0], g1: cg.head[1], mat: MAT.head, role: 'head', cast: true };
+    case 'awn': return cg.awn ? { g0: cg.awn, g1: S.CROPS[cropKey].spike.awn >= 0.05 ? cg.awn : null, mat: MAT.awn, role: 'awn', cast: false } : null;
+    case 'wleaf': return { g0: BASEGEO.wleaf, g1: BASEGEO.wleaf, mat: MAT.leaf, role: 'occ', cast: false };
+    case 'wgrass': return { g0: BASEGEO.wgrass, g1: BASEGEO.wgrass, mat: MAT.leaf, role: 'occ', cast: false };
+    case 'wspike': return { g0: BASEGEO.wspike, g1: BASEGEO.wspike, mat: MAT.head, role: 'occ', cast: false };
+  }
+}
+function shareGeo(base, info) { const g = new THREE.BufferGeometry(); g.index = base.index; for (const k in base.attributes) g.setAttribute(k, base.attributes[k]); g.setAttribute('aInfo', info); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e4); return g; }
+
+// ================================================================ scratch buffers (shared, growable)
+const SCR = {};
+for (const p of PARTS) SCR[p] = { m: new Float32Array(16 * 1024), c: new Float32Array(3 * 1024), i: new Float32Array(4 * 1024), d: new Float32Array(3 * 1024), n: 0, cap: 1024 };
+function grow(s, n) { if (n <= s.cap) return; let c = s.cap; while (c < n) c = Math.ceil(c * 1.6); const nm = new Float32Array(16 * c); nm.set(s.m); s.m = nm; const nc = new Float32Array(3 * c); nc.set(s.c); s.c = nc; const ni = new Float32Array(4 * c); ni.set(s.i); s.i = ni; const nd = new Float32Array(3 * c); nd.set(s.d); s.d = nd; s.cap = c; }
+
+// ================================================================ environment
+const sky = new Sky(); sky.scale.setScalar(5000); scene.add(sky);
+const sunDir = new THREE.Vector3();
+const sun = new THREE.DirectionalLight(0xffffff, 3); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.015; scene.add(sun); scene.add(sun.target);
+const hemi = new THREE.HemisphereLight(0xbfd4ff, 0x5a4a3a, 0.8); scene.add(hemi);
+scene.fog = new THREE.FogExp2(0xc8d2dc, 0.0022);
+const cloudMat = new THREE.ShaderMaterial({
+  side: THREE.BackSide, transparent: true, depthWrite: false, fog: false,
+  uniforms: { uTime: U.uTime, uCover: { value: 0.3 }, uSun: { value: new THREE.Vector3(0, 1, 0) }, uLight: { value: 1 }, uWindDir: U.uWindDir },
+  vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+  fragmentShader: GLSL_NOISE + `
+    uniform float uTime, uCover, uLight; uniform vec3 uSun; uniform vec2 uWindDir; varying vec3 vDir;
+    float fbm(vec2 p){ float s=0.0,a=0.5; for(int i=0;i<5;i++){ s+=a*vn(p); p*=2.03; a*=0.5;} return s; }
+    void main(){
+      if (vDir.y < 0.0) discard;
+      vec2 p = vDir.xz/(vDir.y+0.08)*1.2 + uWindDir*uTime*0.004;
+      float d = fbm(p*1.4);
+      float c = smoothstep(1.0-uCover*1.05-0.12, 1.0-uCover*1.05+0.25, d) * smoothstep(0.0, 0.12, vDir.y);
+      float lit = 0.55 + 0.45*pow(max(dot(vDir,uSun),0.0), 4.0);
+      vec3 col = mix(vec3(0.97), vec3(0.62,0.65,0.70), smoothstep(0.4,1.0,d)*uCover) * lit * uLight;
+      gl_FragColor = vec4(col, c*0.96);
+      #include <colorspace_fragment>
+    }` });
+const clouds = new THREE.Mesh(new THREE.SphereGeometry(3000, 16, 8), cloudMat); clouds.visible = false; // cloud cover still drives lighting; dome not drawn
+
+// ---- realistic, tileable procedural soil (colour + height), 2.5 m per tile
+function phash(i, j, p, s) { return hash2(((i % p) + p) % p, ((j % p) + p) % p, s); }
+function pnoise(x, y, p, s) { const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j; const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy); return lerp(lerp(phash(i, j, p, s), phash(i + 1, j, p, s), u), lerp(phash(i, j + 1, p, s), phash(i + 1, j + 1, p, s), u), v); }
+function pfbm(x, y, p, s, oct = 4) { let a = 0.5, t = 0, n = 0; for (let k = 0; k < oct; k++) { t += a * pnoise(x, y, p, s + k * 17); n += a; x *= 2; y *= 2; p *= 2; a *= 0.5; } return t / n; }
+function worley(x, y, p, s) { // returns [F1, F2, cell hash]
+  const i = Math.floor(x), j = Math.floor(y); let f1 = 9, f2 = 9, h = 0;
+  for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const ci = i + di, cj = j + dj; const px = ci + phash(ci, cj, p, s), py = cj + phash(ci, cj, p, s + 1); const d = Math.hypot(x - px, y - py); if (d < f1) { f2 = f1; f1 = d; h = phash(ci, cj, p, s + 2); } else if (d < f2) f2 = d; }
+  return [f1, f2, h];
+}
+const SOIL_CACHE = new Map();
+function soilTextures(soilKey, dry) {
+  const key = soilKey + (dry ? 'd' : 'w'); if (SOIL_CACHE.has(key)) return SOIL_CACHE.get(key);
+  const N = 1024, base = S.SOILS[soilKey].colour; const sandy = soilKey === 'sand' ? 1 : 0, clay = soilKey === 'clay' ? 1 : 0;
+  const col = document.createElement('canvas'), hc = document.createElement('canvas'); col.width = col.height = hc.width = hc.height = N;
+  const cg = col.getContext('2d'), hg = hc.getContext('2d'); const ci = cg.createImageData(N, N), hi = hg.createImageData(N, N);
+  const r = S.mulberry32(77 + (dry ? 1 : 0));
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const u = x / N, v = y / N;
+    const big = pfbm(u * 4, v * 4, 4, 11, 3);                      // ~60 cm patches
+    const wu = u + (pfbm(u * 6, v * 6, 6, 51, 2) - 0.5) * 0.035, wv = v + (pfbm(u * 6, v * 6, 6, 57, 2) - 0.5) * 0.035;
+    const [c1, c2, ch] = worley(wu * 70, wv * 70, 70, 23);            // clods ~3.5 cm
+    const [k1, , kh] = worley(u * 260, v * 260, 260, 31);           // crumbs ~1 cm
+    const fine = pfbm(u * 300, v * 300, 300, 41, 2);
+    const clodR = 0.35 + 0.45 * ch, clodOn = ch > (sandy ? 0.8 : 0.5) ? 1 : 0.15;
+    const clodH = clodOn * Math.max(0, 1 - c1 / clodR) ** 0.6;
+    const crumbH = Math.max(0, 1 - k1 / (0.45 + 0.3 * kh)) ** 0.8 * (kh > 0.25 ? 1 : 0.3);
+    let h = 0.18 + 0.42 * clodH + 0.25 * crumbH + 0.15 * fine + 0.12 * big;
+    // dry shrink cracks along clod borders (more in clay)
+    const crack = dry ? (1 - sstep(0.0, 0.035 + 0.03 * clay, c2 - c1)) * (0.4 + 0.6 * clay) * (big > 0.45 ? 1 : 0.4) : 0;
+    h -= 0.45 * crack;
+    // colour: crevices dark & moist, aggregate tops lighter and drier
+    let k = 0.62 + 0.62 * h + (big - 0.5) * 0.28 + (fine - 0.5) * 0.12;
+    let cr = base[0] * k, cgc = base[1] * k, cb = base[2] * k;
+    if (dry) { const g_ = (cr + cgc + cb) / 3; cr = lerp(cr, g_ * 1.05, 0.18) * 1.12; cgc = lerp(cgc, g_, 0.18) * 1.12; cb = lerp(cb, g_ * 0.95, 0.18) * 1.1; }
+    const grain = hash2(x, y, 5); // mineral glints / organic specks
+    if (grain > 0.985) { cr += 38; cgc += 34; cb += 28; } else if (grain < 0.02) { cr *= 0.6; cgc *= 0.6; cb *= 0.62; }
+    if (sandy && grain > 0.93) { cr += 20; cgc += 16; cb += 10; }
+    const i = (y * N + x) * 4;
+    ci.data[i] = clamp(cr, 0, 255); ci.data[i + 1] = clamp(cgc, 0, 255); ci.data[i + 2] = clamp(cb, 0, 255); ci.data[i + 3] = 255;
+    const hv = clamp(h, 0, 1) * 255; hi.data[i] = hi.data[i + 1] = hi.data[i + 2] = hv; hi.data[i + 3] = 255;
+  }
+  cg.putImageData(ci, 0, 0); hg.putImageData(hi, 0, 0);
+  // stones (with matching height) and a few weathered residue fragments, wrapped at tile edges
+  const wrapDraw = (fn) => { for (const ox of [-N, 0, N]) for (const oy of [-N, 0, N]) fn(ox, oy); };
+  for (let s = 0; s < 160; s++) {
+    const x = r() * N, y = r() * N, rx = 1.5 + r() * r() * 9, ry = rx * (0.6 + 0.4 * r()), rot = r() * 3, g = 95 + r() * 90, warm = r() * 18;
+    wrapDraw((ox, oy) => {
+      cg.save(); cg.translate(x + ox, y + oy); cg.rotate(rot); const grd = cg.createRadialGradient(-rx * 0.3, -ry * 0.3, 0, 0, 0, rx); grd.addColorStop(0, `rgb(${g + 30 + warm},${g + 26},${g + 20})`); grd.addColorStop(1, `rgb(${g * 0.7 + warm},${g * 0.68},${g * 0.64})`); cg.fillStyle = grd; cg.beginPath(); cg.ellipse(0, 0, rx, ry, 0, 0, TAU); cg.fill(); cg.restore();
+      hg.save(); hg.translate(x + ox, y + oy); hg.rotate(rot); const hgd = hg.createRadialGradient(0, 0, 0, 0, 0, rx); hgd.addColorStop(0, '#fff'); hgd.addColorStop(1, '#999'); hg.fillStyle = hgd; hg.beginPath(); hg.ellipse(0, 0, rx, ry, 0, 0, TAU); hg.fill(); hg.restore();
+    });
+  }
+  for (let s = 0; s < 70; s++) { const x = r() * N, y = r() * N, L = 8 + r() * 26, rot = r() * TAU, w = 0.8 + r() * 1.2, v = 120 + r() * 60, al = 0.25 + r() * 0.35; wrapDraw((ox, oy) => { cg.save(); cg.translate(x + ox, y + oy); cg.rotate(rot); cg.fillStyle = `rgba(${v + 30},${v + 15},${v - 20},${al})`; cg.fillRect(0, 0, L, w); cg.restore(); }); }
+  const mk = (c, srgb) => { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
+  const out = { map: mk(col, true), bump: mk(hc, false) }; SOIL_CACHE.set(key, out); return out;
+}
+const groundMat = new THREE.MeshStandardMaterial({ roughness: 0.97, metalness: 0 });
+groundMat.onBeforeCompile = (sh) => {
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vGW;').replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvGW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vGW;' + GLSL_NOISE)
+    .replace('#include <map_fragment>', `#include <map_fragment>
+    { // break up tiling: second rotated sample + large-scale moisture / organic-matter variation
+      vec2 q = mat2(0.8, -0.6, 0.6, 0.8) * vGW.xz / 7.3 + 0.37;
+      vec3 t2 = texture2D(map, q).rgb;
+      float l1 = dot(diffuseColor.rgb, vec3(0.333)), l2 = dot(t2, vec3(0.333));
+      diffuseColor.rgb *= mix(1.0, l2 / max(l1, 0.02), 0.22);
+      float m = vn(vGW.xz * 0.11) * 0.6 + vn(vGW.xz * 0.37 + 4.0) * 0.4;
+      diffuseColor.rgb *= 0.8 + 0.38 * m;
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.92, 0.95, 1.0), smoothstep(0.55, 0.8, vn(vGW.xz * 0.05 + 9.0)));
+    }`);
+};
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), groundMat); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+let soilTexKey = '';
+function updateSoilTexture(dry) { const d = dry > 0.45; const key = gcfg.soil + (d ? 'd' : 'w'); if (key === soilTexKey) return; soilTexKey = key; const t = soilTextures(gcfg.soil, d); groundMat.map = t.map; groundMat.bumpMap = t.bump; groundMat.bumpScale = 2.2; groundMat.needsUpdate = true; fitGroundUV(); }
+function fitGroundUV() { const sx = ground.scale.x / 2.5, sz = ground.scale.y / 2.5; for (const tx of [groundMat.map, groundMat.bumpMap]) if (tx) tx.repeat.set(sx, sz); }
+// (no tree line / background scenery: the trial is the only thing rendered)
+const RAIN_N = 7000; const rainGeo = new THREE.BufferGeometry(); const rainPos = new Float32Array(RAIN_N * 6); { const rr = S.mulberry32(3); for (let i = 0; i < RAIN_N; i++) { const x = (rr() - 0.5) * 40, y = rr() * 20, z = (rr() - 0.5) * 40; rainPos.set([x, y, z, x + 0.02, y + 0.35, z], i * 6); } }
+rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
+const rain = new THREE.LineSegments(rainGeo, new THREE.LineBasicMaterial({ color: 0xaab4c0, transparent: true, opacity: 0.35 })); rain.frustumCulled = false; scene.add(rain);
+
+// ================================================================ drone pad + drone model
+const pad = (() => {
+  const g = new THREE.Group(); const c = document.createElement('canvas'); c.width = c.height = 512; const x = c.getContext('2d');
+  x.fillStyle = '#2b2d2f'; x.fillRect(0, 0, 512, 512); x.strokeStyle = '#f2c230'; x.lineWidth = 26; x.beginPath(); x.arc(256, 256, 200, 0, TAU); x.stroke();
+  x.fillStyle = '#f4f1e8'; x.font = 'bold 260px Inter, Arial, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('H', 256, 270);
+  x.fillStyle = '#f2c230'; for (let i = 0; i < 4; i++) { x.save(); x.translate(256, 256); x.rotate(i * Math.PI / 2); x.fillRect(-14, -250, 28, 40); x.restore(); }
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+  const top = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.04, 1.6), [new THREE.MeshStandardMaterial({ color: 0x222426 }), new THREE.MeshStandardMaterial({ color: 0x222426 }), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8 }), new THREE.MeshStandardMaterial({ color: 0x222426 }), new THREE.MeshStandardMaterial({ color: 0x222426 }), new THREE.MeshStandardMaterial({ color: 0x222426 })]);
+  top.position.y = 0.02; top.receiveShadow = true; g.add(top);
+  const caseM = new THREE.MeshStandardMaterial({ color: 0x3d4246, roughness: 0.6 }); const box = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.35, 0.35), caseM); box.position.set(1.15, 0.175, 0.4); box.castShadow = true; g.add(box);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.6, 6), new THREE.MeshStandardMaterial({ color: 0x888888 })); pole.position.set(1.15, 0.8, -0.6); g.add(pole);
+  const sock = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.45, 10, 1, true).rotateZ(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xff6a1a, side: THREE.DoubleSide })); sock.position.set(1.15 + 0.24, 1.52, -0.6); g.add(sock); g.userData.sock = sock;
+  scene.add(g); return g;
+})();
+const drone = (() => {
+  const g = new THREE.Group(); const body = new THREE.Group(); g.add(body);
+  const grey = new THREE.MeshStandardMaterial({ color: 0x55595d, roughness: 0.45, metalness: 0.2 }), dark = new THREE.MeshStandardMaterial({ color: 0x202224, roughness: 0.6 }), acc = new THREE.MeshStandardMaterial({ color: 0xf2c230, roughness: 0.4 });
+  const hull = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.07, 0.11), grey); body.add(hull);
+  const top = new THREE.Mesh(new THREE.SphereGeometry(0.06, 16, 8, 0, TAU, 0, Math.PI / 2), grey); top.scale.set(1.5, 0.6, 1); top.position.y = 0.03; body.add(top);
+  const rotors = [];
+  for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.018, 0.022), dark); arm.position.set(sx * 0.1, 0.005, sz * 0.085); arm.rotation.y = -sx * sz * 0.65; body.add(arm);
+    const mot = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.03, 10), dark); mot.position.set(sx * 0.17, 0.02, sz * 0.14); body.add(mot);
+    const rot = new THREE.Group(); rot.position.set(sx * 0.17, 0.04, sz * 0.14); body.add(rot);
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.003, 0.018), dark); rot.add(blade); const b2 = blade.clone(); b2.rotation.y = Math.PI / 2; rot.add(b2);
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(0.1, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x222222, transparent: true, opacity: 0.0, depthWrite: false })); rot.add(disc); rot.userData.disc = disc;
+    rotors.push(rot);
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.07, 5), dark); leg.position.set(sx * 0.07, -0.06, sz * 0.05); body.add(leg);
+  }
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.008, 8, 6), new THREE.MeshBasicMaterial({ color: 0x33ff66 })); led.position.set(-0.1, 0, 0); body.add(led);
+  const gimbal = new THREE.Group(); gimbal.position.set(0.1, -0.045, 0); body.add(gimbal);
+  const camBox = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.035, 0.045), dark); gimbal.add(camBox);
+  const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.01, 12).rotateZ(Math.PI / 2), acc); lens.position.x = 0.024; gimbal.add(lens);
+  g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  scene.add(g); return { g, body, rotors, gimbal, led };
+})();
+const dcam = new THREE.PerspectiveCamera(57, 4 / 3, 0.02, 6000);
+const D = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, mode: 'landed', spin: 0, battery: 100, target: null, hoverT: 0, abort: false, flightT: 0, log: [] };
+const padPos = new THREE.Vector3();
+function placePad() { const fw = fieldW(); padPos.set(-fw / 2 - 3.2, 0, 0); pad.position.copy(padPos); if (D.mode === 'landed') { D.pos.set(padPos.x, 0.11, padPos.z); D.vel.set(0, 0, 0); } }
+
+// mission path display + footprint
+const pathLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xf2c230, transparent: true, opacity: 0.9, depthTest: false })); pathLine.renderOrder = 10; pathLine.frustumCulled = false; scene.add(pathLine);
+const wpPts = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0xffffff, size: 6, sizeAttenuation: false, depthTest: false })); wpPts.renderOrder = 11; wpPts.frustumCulled = false; scene.add(wpPts);
+const footLine = new THREE.LineLoop(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(12), 3)), new THREE.LineBasicMaterial({ color: 0x7fe0ff, depthTest: false, transparent: true, opacity: 0.85 })); footLine.renderOrder = 12; footLine.frustumCulled = false; scene.add(footLine);
+const OVERLAYS = [pathLine, wpPts, footLine];
+
+// ================================================================ field / plots
+const fieldGroup = new THREE.Group(); scene.add(fieldGroup);
+const fieldW = () => view.cols * view.plotX + (view.cols - 1) * view.pathX;
+const fieldD = () => view.rows * view.plotZ + (view.rows - 1) * view.pathZ;
+const N_SPLIT = { tiller: 0.25, gs31: 0.5, flag: 0.25 };
+function nOver(total, soil = 45) { return { soil, sowing: 0, tiller: Math.round(total * N_SPLIT.tiller), gs31: Math.round(total * N_SPLIT.gs31), flag: Math.round(total * N_SPLIT.flag) }; }
+const FUNG = [{ t0: false, t1: false, t2: false, t3: false }, { t0: false, t1: false, t2: true, t3: false }, { t0: false, t1: true, t2: true, t3: false }, { t0: true, t1: true, t2: true, t3: true }];
+function designTrial() {
+  const n = view.rows * view.cols, r = S.mulberry32(view.designSeed * 7 + 3); const out = [];
+  if (view.design === 'diverse') {
+    const crops = []; for (let i = 0; i < n; i++) crops.push(CROP_KEYS[i % CROP_KEYS.length]);
+    for (let i = n - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [crops[i], crops[j]] = [crops[j], crops[i]]; }
+    for (let i = 0; i < n; i++) {
+      const crop = crops[i]; const c = S.CROPS[crop]; const nScale = c.Ntot / 250;
+      const Nt = Math.round([0, 60, 120, 180, 240][Math.floor(r() * 5)] * nScale / 10) * 10;
+      out.push({ crop, seedRate: Math.round(c.seedRate * [0.6, 0.85, 1, 1.2, 1.45][Math.floor(r() * 5)] / 10) * 10, sowDOYshift: Math.round((r() - 0.4) * 24),
+        variety: { height: +(0.85 + r() * 0.3).toFixed(2), resistance: +(0.15 + r() * 0.75).toFixed(2), lodging: +(0.2 + r() * 0.7).toFixed(2), earliness: Math.round((r() - 0.5) * 4) / 2 },
+        N: nOver(Nt, 30 + Math.round(r() * 40)), fung: Object.assign({}, FUNG[Math.floor(r() * 4)]), herb: { autumn: r() < 0.8, spring: r() < 0.3 }, weedSeedbank: Math.round(40 + r() * 220),
+        insecticide: r() < 0.5, pgr: { gs31: r() < 0.6, gs37: r() < 0.25 }, irrigation: { mode: r() < 0.25 ? 'auto' : 'none', trigger: 0.55, amount: 25, from: 30, to: 85 }, tawMul: +(0.8 + r() * 0.4).toFixed(2), initMoist: +(r() * 0.4).toFixed(2) });
+    }
+  } else {
+    const crop = view.design; const c = S.CROPS[crop];
+    for (let i = 0; i < n; i++) { const Nt = [0, 60, 120, 180, 240][i % 5] * c.Ntot / 250; out.push({ crop, seedRate: c.seedRate, sowDOYshift: 0, variety: { height: 1, resistance: 0.5, lodging: 0.5, earliness: 0 }, N: nOver(Math.round(Nt / 10) * 10), fung: Object.assign({}, FUNG[Math.floor(i / 5) % 4]), herb: { autumn: true, spring: false }, weedSeedbank: 120, insecticide: true, pgr: { gs31: true, gs37: false }, irrigation: { mode: 'none', trigger: 0.55, amount: 25, from: 30, to: 85 }, tawMul: +(0.9 + r() * 0.2).toFixed(2), initMoist: 0.15 }); }
+  }
+  return out;
+}
+function Ntotal(o) { return (o.N.sowing || 0) + o.N.tiller + o.N.gs31 + o.N.flag; }
+function fungCode(f) { return (f.t0 ? 1 : 0) + (f.t1 ? 1 : 0) + (f.t2 ? 1 : 0) + (f.t3 ? 1 : 0); }
+function plotLabel(p) { const o = p.over; return `${SHORT[o.crop]} · N${Ntotal(o)} · F${fungCode(o.fung)}${o.irrigation.mode === 'auto' ? ' · irr' : ''}`; }
+
+function makeSign(text) {
+  const c = document.createElement('canvas'); c.width = 128; c.height = 64; const g = c.getContext('2d'); g.fillStyle = '#f4f1e8'; g.fillRect(0, 0, 128, 64); g.fillStyle = '#1b1610'; g.font = 'bold 40px Inter, Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 64, 34);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const grp = new THREE.Group(); const board = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.08), new THREE.MeshStandardMaterial({ map: t, side: THREE.DoubleSide })); board.position.y = 0.32; grp.add(board);
+  const stake = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.3, 0.015), new THREE.MeshStandardMaterial({ color: 0xd9d2c0 })); stake.position.y = 0.15; grp.add(stake); grp.traverse(o => { if (o.isMesh) o.castShadow = true; }); return grp;
+}
+const IMP_VS = `varying vec2 vUv; varying vec3 vWP;
+#include <fog_pars_vertex>
+void main(){ vUv = uv; vec4 wp = modelMatrix * vec4(position,1.0); vWP = wp.xyz; vec4 mvPosition = viewMatrix * wp; gl_Position = projectionMatrix * mvPosition;
+#include <fog_vertex>
+}`;
+const IMP_FS = `uniform sampler2D map; uniform vec3 uSide; varying vec2 vUv; varying vec3 vWP;
+#include <fog_pars_fragment>
+void main(){ vec3 c = texture2D(map, vUv).rgb; vec3 v = normalize(cameraPosition - vWP); float g = pow(1.0 - abs(v.y), 2.0); c = mix(c, uSide*1.2, g*0.35);
+ gl_FragColor = vec4(c, 1.0);
+#include <tonemapping_fragment>
+#include <colorspace_fragment>
+#include <fog_fragment>
+}`;
+const boxGeo = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+function buildField() {
+  for (const p of plots) disposePlot(p); plots.length = 0; fieldGroup.clear();
+  const design = designTrial(); const fw = fieldW(), fd = fieldD();
+  for (let rI = 0; rI < view.rows; rI++) for (let cI = 0; cI < view.cols; cI++) {
+    const idx = rI * view.cols + cI;
+    const cx = -fw / 2 + view.plotX / 2 + cI * (view.plotX + view.pathX), cz = -fd / 2 + view.plotZ / 2 + rI * (view.plotZ + view.pathZ);
+    const p = { idx, name: 'P' + String(idx + 1).padStart(2, '0'), row: rI + 1, col: cI + 1, cx, cz, Lx: view.plotX, Lz: view.plotZ, over: design[idx], sim: null, layout: null, group: new THREE.Group(), mesh: {}, lod: -1, dirty: true, ver: 0, impVer: -1, built: { ears: 0, day: null } };
+    p.rt = new THREE.WebGLRenderTarget(256, Math.max(32, Math.round(256 * p.Lz / p.Lx)), { samples: 0, type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+    p.boxMats = [new THREE.MeshLambertMaterial({ color: 0x445533 }), new THREE.ShaderMaterial({ uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { map: { value: null }, uSide: { value: new THREE.Color(0.1, 0.15, 0.06) } }]), vertexShader: IMP_VS, fragmentShader: IMP_FS, fog: true })];
+    p.boxMats[1].uniforms.map.value = p.rt.texture;
+    p.box = new THREE.Mesh(boxGeo, [p.boxMats[0], p.boxMats[0], p.boxMats[1], p.boxMats[0], p.boxMats[0], p.boxMats[0]]); p.box.position.set(cx, 0, cz); p.box.scale.set(p.Lx, 0.01, p.Lz); p.box.visible = false; p.box.userData.role = 'box';
+    p.group.add(p.box);
+    p.sign = makeSign(p.name); p.sign.position.set(cx - p.Lx / 2 - 0.12, 0, cz + p.Lz / 2 + 0.12); p.sign.rotation.y = -0.4; p.group.add(p.sign);
+    p.pick = new THREE.Mesh(boxGeo, MASK_FLAT); p.pick.position.set(cx, 0, cz); p.pick.scale.set(p.Lx, 0.8, p.Lz); p.pick.visible = false; p.pick.userData.plot = idx; p.group.add(p.pick);
+    fieldGroup.add(p.group); plots.push(p);
+    p.layout = buildLayout(p);
+  }
+  ground.scale.set(fw + 12, fd + 8, 1); ground.position.set(-1.5, 0, 0); fitGroundUV();
+  placePad(); simAll(); sel = Math.min(sel, plots.length - 1);
+  buildPlotList(); markAllDirty();
+}
+function disposePlot(p) { for (const k in p.mesh) { const e = p.mesh[k]; e.im0 && e.im0.dispose(); e.im1 && e.im1.dispose(); } p.rt.dispose(); }
+function buildLayout(p) {
+  const o = p.over, crop = S.CROPS[o.crop]; const rs = crop.rowSp; const r = S.mulberry32((gcfg.seed * 31 + 5) ^ (p.idx * 7919));
+  const seedRate = o.seedRate || crop.seedRate; const Lx = p.Lx, Lz = p.Lz;
+  const nRows = Math.max(1, Math.floor(Lz / rs)); const z0 = -nRows * rs / 2 + rs / 2; const plants = [];
+  for (let j = 0; j < nRows; j++) {
+    const z = z0 + j * rs; const n = Math.round(seedRate * rs * Lx * (0.9 + 0.2 * r()));
+    for (let k = 0; k < n; k++) { const x = -Lx / 2 + 0.05 + r() * (Lx - 0.1), zz = z + (r() - 0.5) * 0.03; const wx = x + p.cx, wz = zz + p.cz;
+      plants.push({ x, z: zz, est: r(), vig: 0.86 + 0.28 * fbm(wx * 0.45, wz * 0.45, gcfg.seed + 1) + (r() - 0.5) * 0.08, az0: r() * TAU, tr: r(), bOff: (r() - 0.5) * 2.2, lean: r(), leanAz: r() * TAU, s: r(), s2: r(), bydvN: fbm(wx * 0.7 + 30, wz * 0.7, gcfg.seed + 3) + r() * 0.06, lodN: fbm(wx * 0.35 + 10, wz * 0.35, gcfg.seed + 4) + r() * 0.05, fhbR: r() }); }
+  }
+  const weeds = []; const nW = Math.round(400 * Lx * Lz / 10 + 60);
+  for (let i = 0; i < nW; i++) weeds.push({ x: (r() - 0.5) * Lx, z: (r() - 0.5) * Lz, grass: r() < 0.4, s: r(), az: r() * TAU });
+  const q = (k) => plants.map(pl => pl[k]).sort((a, b) => a - b);
+  return { plants, weeds, qBydv: q('bydvN'), qLod: q('lodN'), seedRate };
+}
+function plotCfg(p) { const c = S.deepMerge(gcfg, p.over); c.seedRate = p.over.seedRate; return c; }
+function simPlot(p) { p.sim = S.simulate(plotCfg(p), W); p.dirty = true; }
+function simAll() { W = S.seasonWeather(gcfg); for (const p of plots) simPlot(p); $('day').max = W.length - 1; }
+function plotDay(p, g = gIdx) { if (!p.sim) return null; const i = g - p.sim.startGi; if (i < 0) return null; return p.sim.days[Math.min(i, p.sim.days.length - 1)]; }
+function markAllDirty() { for (const p of plots) p.dirty = true; }
+
+// ================================================================ per-plot instance build
+const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), Q2 = new THREE.Quaternion(), Q3 = new THREE.Quaternion(), P = new THREE.Vector3(), SC = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), DIR = new THREE.Vector3(), AX = new THREE.Vector3();
+const E = new THREE.Euler();
+function ensurePart(p, part, n) {
+  let e = p.mesh[part];
+  const spec = partSpec(part, p.over.crop); if (!spec) return null;
+  if (e && e.crop !== p.over.crop) { p.group.remove(e.im0); e.im1 && p.group.remove(e.im1); e.im0.dispose(); e.im1 && e.im1.dispose(); e = null; }
+  if (!e || n > e.cap) {
+    if (e) { p.group.remove(e.im0); e.im1 && p.group.remove(e.im1); e.im0.dispose(); e.im1 && e.im1.dispose(); }
+    const cap = Math.max(32, Math.ceil(n * 1.3));
+    const info = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4); info.setUsage(THREE.DynamicDrawUsage);
+    const im0 = new THREE.InstancedMesh(shareGeo(spec.g0, info), spec.mat, cap);
+    im0.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im0.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3); im0.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    const bs = new THREE.Sphere(new THREE.Vector3(p.cx, 0.8, p.cz), Math.hypot(p.Lx / 2, p.Lz / 2, 0.9) + 0.7); im0.boundingSphere = bs;
+    im0.frustumCulled = true; im0.customDepthMaterial = spec.mat.userData.depth; im0.receiveShadow = true;
+    let im1 = null;
+    if (spec.g1) { im1 = new THREE.InstancedMesh(shareGeo(spec.g1, info), spec.mat, cap); im1.instanceMatrix = im0.instanceMatrix; im1.instanceColor = im0.instanceColor; im1.boundingSphere = bs; im1.frustumCulled = true; im1.customDepthMaterial = spec.mat.userData.depth; im1.receiveShadow = true; }
+    e = { im0, im1, info, ids: new Float32Array(cap * 3), cap, crop: p.over.crop, role: spec.role, cast: spec.cast };
+    for (const im of [im0, im1]) if (im) { im.userData.role = spec.role; im.userData.part = e; p.group.add(im); }
+    p.mesh[part] = e;
+  }
+  return e;
+}
+function buildPlot(p) {
+  const d = plotDay(p); const o = p.over, crop = S.CROPS[o.crop], col = crop.col, L = p.layout;
+  for (const k of PARTS) SCR[k].n = 0;
+  let earsVisible = 0;
+  if (d && d.bbch >= 10) {
+    const leafBase = lin(col.leaf), headG = lin(col.head), ripeC = lin(col.ripe), stemR = lin(col.stemRipe), chlor = lin([150, 160, 72]), droughtC = lin([92, 108, 102]), bydvC = crop.cls === 'barley' ? lin([196, 186, 64]) : lin([170, 120, 70]), midRipe = lin([188, 182, 98]);
+    const nni = d.nni, wS = 1 - d.ksS, b0 = d.bbch, sev = d.sev, Hf = d.Hfinal;
+    const plantsFrac = d.plants / L.seedRate;
+    const peakPP = Math.max(1, d.shoots / Math.max(1, d.plants)), finalPP = Math.max(1, d.spikesFinal / Math.max(1, d.plants));
+    const quant = (arr, f) => arr.length ? arr[Math.min(arr.length - 1, Math.max(0, Math.floor(f * arr.length)))] : 0;
+    const bydvT = quant(L.qBydv, d.bydv), lodT = quant(L.qLod, 1 - d.lodged);
+    const windLean = Math.min(14, d.wind * 0.9) * DEG; const wdir = Math.atan2(U.uWindDir.value.y, U.uWindDir.value.x);
+    const nStress = clamp((1 - Math.min(nni, 1)) * 1.4, 0, 0.75), leafScaleN = 0.72 + 0.28 * Math.min(1, nni), roll = 1 - 0.45 * clamp(wS * 1.4, 0, 1);
+    const gpsScale = clamp(Math.pow(d.gps / crop.gpsPot, 0.5), 0.72, 1.08);
+    const put = (name, pos, quat, scl, c, info) => {
+      const s = SCR[name]; if (s.n >= s.cap) grow(s, s.n + 1); const i = s.n++;
+      M.compose(pos, quat, scl); M.toArray(s.m, i * 16); s.c[i * 3] = c.r; s.c[i * 3 + 1] = c.g; s.c[i * 3 + 2] = c.b;
+      if (info) { s.i[i * 4] = info[0]; s.i[i * 4 + 1] = info[1]; s.i[i * 4 + 2] = info[2]; s.i[i * 4 + 3] = info[3]; } else { s.i[i * 4] = s.i[i * 4 + 1] = s.i[i * 4 + 2] = s.i[i * 4 + 3] = 0; }
+      return i;
+    };
+    const lc = new THREE.Color(), hc = new THREE.Color(), sc = new THREE.Color();
+    const sp = crop.spike; const LL = crop.leaf.len, LW = crop.leaf.w; const hasAwn = sp.awn > 0;
+    const anthersOn = crop.cls !== 'barley' ? sstep(60, 62, b0) * (1 - sstep(67, 71, b0)) : 0;
+    const ox = p.cx, oz = p.cz; const idBase = (p.idx + 1) << 18;
+    for (const pl of L.plants) {
+      if (pl.est > plantsFrac) continue;
+      const bp = b0 + pl.bOff * (b0 < 30 ? 1.2 : 0.6); if (bp < 10) continue;
+      const infected = pl.bydvN < bydvT && d.bydv > 0.002; const lodgedP = pl.lodN > lodT && d.lodged > 0.003;
+      const vig = pl.vig * (infected ? 0.62 : 1); const stressLocal = clamp(wS * (1.35 - pl.vig), 0, 1);
+      const nPeak = clamp(Math.round(peakPP * pl.vig + (pl.tr - 0.5)), 1, 8); const nFinal = clamp(Math.round(finalPP * pl.vig + (pl.tr - 0.5)), 1, nPeak);
+      for (let k = 0; k < nPeak; k++) {
+        const appear = k === 0 ? 10 : 20.5 + (k - 1) * (8 / Math.max(1, nPeak - 1)); if (b0 < appear) break;
+        let abort = 0; if (k >= nFinal) { abort = sstep(31 + (k - nFinal) * 2, 42, b0); if (abort > 0.97) continue; }
+        const lag = k === 0 ? 0 : (1 + k * 0.7) * (b0 < 59 ? 1 : 0.45); const b = Math.max(10, bp - lag);
+        const seed = (pl.s * 997 + k * 131.7) % 1;
+        const hMul = vig * Math.pow(0.975, k) * (0.94 + 0.12 * ((seed * 7.3) % 1)) * (1 - 0.6 * abort);
+        const hFrac = b < 30 ? lerp(0.04, 0.12, sstep(10, 29, b)) : b < 39 ? lerp(0.12, 0.62, (b - 30) / 9) : b < 51 ? lerp(0.62, 0.84, (b - 39) / 12) : lerp(0.84, 1, sstep(51, 65, b));
+        const Htot = Hf * hFrac * hMul;
+        const Lh = sp.len * gpsScale * (0.93 + 0.14 * ((seed * 3.1) % 1)) * Math.pow(0.97, k);
+        const off = k === 0 ? 0 : 0.006 + 0.004 * ((seed * 5.7) % 1); const az = pl.az0 + k * 2.39996;
+        const bx = ox + pl.x + Math.cos(az) * off, bz = oz + pl.z + Math.sin(az) * off;
+        let lean = (3 + 9 * pl.lean * pl.lean + (k ? 5 + k * 2 : 0) + 6 * ((seed * 19.7) % 1)) * DEG;
+        if (b < 31 && k > 0) lean += (crop.winter ? 30 : 16) * DEG * (1 - sstep(28, 33, b));
+        const leanAz = k === 0 ? pl.leanAz : az;
+        let lx = Math.sin(lean) * Math.cos(leanAz) + Math.sin(windLean * Math.min(1, Htot)) * Math.cos(wdir);
+        let lz = Math.sin(lean) * Math.sin(leanAz) + Math.sin(windLean * Math.min(1, Htot)) * Math.sin(wdir);
+        if (lodgedP && b >= 45) { const la = d.lodgeDir + (pl.lodN - 0.5) * 0.9; const ang = (62 + 22 * pl.s2) * DEG; lx = Math.sin(ang) * Math.cos(la); lz = Math.sin(ang) * Math.sin(la); }
+        DIR.set(lx, Math.sqrt(Math.max(0.02, 1 - lx * lx - lz * lz)), lz).normalize(); Q.setFromUnitVectors(UP, DIR);
+        mixC(lc, leafBase, chlor, nStress); mixC(lc, lc, droughtC, stressLocal * 0.55); if (infected) mixC(lc, lc, bydvC, 0.45);
+        lc.multiplyScalar(0.9 + 0.2 * ((seed * 11.3) % 1)); if (abort > 0) mixC(lc, lc, midRipe, abort);
+        const isEar = b >= 41; const e = clamp((b - 51) / 8, 0, 1);
+        const Hc = isEar ? Math.max(0.03, Htot - Lh * (1 + 1.05 * e)) : Math.max(0.01, Htot * (b < 30 ? 0.25 : 0.78));
+        const stemTop = isEar && b >= 51 ? Hc + 1.05 * Lh * e : Hc;
+        mixC(sc, lc, stemR, sstep(73, 90, b)); sc.multiplyScalar(b < 30 ? 0.85 : 1);
+        const sr = crop.stemR * (0.8 + 0.4 * vig) * (b < 30 ? 1.4 : 1);
+        put('stem', P.set(bx, 0, bz), Q, SC.set(sr, stemTop, sr), sc);
+        if (isEar && b < 60) { const bootR = Math.max(sp.w, sp.th) * 0.62; const bt = Math.min(1, (b - 41) / 4); P.set(bx, 0, bz).addScaledVector(DIR, Hc); put('boot', P, Q, SC.set(bootR * bt, Lh * (0.9 + 0.1 * bt), bootR * bt), lc); }
+        if (isEar && (b >= 49.5 || (crop.cls === 'barley' && b >= 47))) {
+          const hb = b >= 51 ? stemTop : Hc; P.set(bx, 0, bz).addScaledVector(DIR, hb);
+          const nodBase = crop.cls === 'barley' ? 25 * sstep(55, 65, b) + 85 * sstep(72, 89, b) : crop.cls === 'rye' ? 12 + 28 * sstep(70, 89, b) : crop.cls === 'triticale' ? 8 + 25 * sstep(70, 89, b) : 6 + 10 * ((seed * 7.7) % 1) + 14 * sstep(75, 90, b);
+          const nod = nodBase * sp.nod * (0.7 + 0.6 * ((seed * 13.1) % 1)) * DEG * (b >= 51 ? 1 : 0.2);
+          const nodAz = Math.atan2(DIR.z, DIR.x) + ((seed * 17.3) % 1 - 0.5) * 1.6; AX.set(-Math.sin(nodAz), 0, Math.cos(nodAz)); Q2.setFromAxisAngle(AX, -nod); Q3.setFromAxisAngle(UP, (seed * 29.1) % 1 * TAU);
+          const qh = Q2.clone().multiply(Q).multiply(Q3);
+          mixC(hc, headG, midRipe, sstep(73, 82, b)); mixC(hc, hc, ripeC, sstep(80, 89, b) * (1 + 0.2 * stressLocal)); if (nStress > 0.3) mixC(hc, hc, chlor, (nStress - 0.3) * 0.5); if (infected) mixC(hc, hc, midRipe, 0.25); hc.multiplyScalar(0.92 + 0.16 * ((seed * 23.7) % 1));
+          const fhbFrac = (d.fhb > 0 && pl.fhbR * 1.6 < d.fhb && b > 66) ? 0.3 + 0.6 * ((seed * 41.3) % 1) : 0;
+          const hs = Lh / sp.len;
+          const id = put('head', P, qh, SC.set(hs, hs, hs), hc, [fhbFrac * sstep(66, 72, b), anthersOn, seed, 0]);
+          const idc = idBase | (id + 1); const sd = SCR.head.d; sd[id * 3] = (idc & 255) / 255; sd[id * 3 + 1] = ((idc >> 8) & 255) / 255; sd[id * 3 + 2] = ((idc >> 16) & 255) / 255;
+          if (hasAwn) { const ai = put('awn', P, qh, SC.set(hs, hs, hs), _c1.copy(hc).multiplyScalar(0.82).lerp(_c2.setRGB(0.62, 0.56, 0.36), 0.1 + 0.3 * sstep(72, 86, b)), [0, 0, seed, 0]); const ad = SCR.awn.d; ad[ai * 3] = sd[id * 3]; ad[ai * 3 + 1] = sd[id * 3 + 1]; ad[ai * 3 + 2] = sd[id * 3 + 2]; }
+          if (b >= 51) earsVisible++;
+        }
+        const nLeafScale = leafScaleN * (0.8 + 0.2 * (1 - stressLocal)) * (0.9 + 0.2 * vig) * (1 - 0.4 * abort);
+        if (b < 30.5) {
+          const nl = k === 0 ? clamp(b - 9, 1, 5.5) : clamp((b0 - appear) * 0.9 + 1, 1, 4); const full = Math.floor(nl), frac = nl - full; const nShow = Math.min(5, Math.ceil(nl));
+          for (let j = 0; j < nShow; j++) {
+            const grow_ = j < full ? 1 : frac; if (grow_ < 0.08) continue; const rankFromTop = nShow - 1 - j;
+            const Ll = LL * (0.28 + 0.13 * (j + (k ? 1 : 0))) * Math.min(1.6, 0.5 + b0 / 40) * grow_ * nLeafScale * (k ? 0.85 : 1);
+            const Wl = LW * (0.55 + 0.1 * j) * roll * nLeafScale;
+            const variant = rankFromTop === 0 ? 1 : (rankFromTop === 1 ? 0 : (crop.winter && b0 < 30 ? 3 : 2));
+            const laz = az + j * Math.PI + (((seed + j * 0.37) * 9.1) % 1 - 0.5) * 0.8;
+            const sen = clamp((rankFromTop >= 3 ? 0.35 * (rankFromTop - 2) : 0) + nStress * 0.6 * (rankFromTop >= 2 ? 1 : 0.2) + stressLocal * 0.3 + (infected ? 0.35 : 0) + abort, 0, 1);
+            Q2.setFromEuler(E.set(0, -laz, (((seed * 3 + j) * 7.7) % 1 - 0.5) * 0.25)); P.set(bx, 0.004 + Math.min(Hc, 0.02) * (j / 5), bz);
+            put('leaf' + variant, P, Q2, SC.set(Ll, Ll, Wl), lc, [sen, clamp(sev * (rankFromTop >= 2 ? 1.6 : 0.6), 0, 1), (seed + j * 0.173) % 1, crop.col.glauc]);
+          }
+        } else {
+          const slots = [0.12, 0.34, 0.58, 1.0]; const flagG = sstep(36.5, 39.5, b);
+          for (let j = 0; j < 4; j++) {
+            if (j === 3 && flagG < 0.05) continue;
+            const hIns = Hc * (j === 3 ? 1 : slots[j] * (b < 37 ? 0.85 : 0.95));
+            const sizeK = j === 3 ? (crop.cls === 'barley' ? 0.5 : crop.cls === 'wheat' ? 0.72 : 0.68) * flagG : [0.85, 1.0, 0.98][j];
+            const Ll = LL * sizeK * nLeafScale * (0.9 + 0.2 * ((seed * (5 + j)) % 1)); if (Ll < 0.01) continue;
+            const Wl = LW * (j === 3 ? 1.05 : 0.9) * roll * nLeafScale;
+            const senStart = ([46, 60, 70, 77][j]) - (crop.cls === 'barley' ? 4 : 0);
+            const sen = clamp(sstep(senStart, senStart + 13, b) + nStress * (j < 2 ? 0.7 : 0.25) + sev * (j < 2 ? 0.9 : j === 2 ? 0.5 : 0.25) + d.leafSenExtra * (j < 3 ? 1.2 : 0.8) + stressLocal * (j < 2 ? 0.4 : 0.15) + (infected ? 0.4 : 0) + abort, 0, 1);
+            if (j < 2 && b > 45 && sen > 0.9 && ((seed * 3.3 + j * 0.41) % 1) < 0.7) continue;
+            const variant = j === 3 ? (crop.cls === 'barley' ? 2 : 4) : (sen > 0.7 ? 3 : j === 0 ? 3 : 2);
+            const laz = az + j * Math.PI + (((seed + j * 0.31) * 13.7) % 1 - 0.5) * 0.9;
+            P.set(bx, 0, bz).addScaledVector(DIR, hIns); Q3.setFromEuler(E.set(0, -laz, (((seed * 5 + j) * 7.1) % 1 - 0.5) * 0.3)); Q2.copy(Q).multiply(Q3);
+            put('leaf' + variant, P, Q2, SC.set(Ll * (1 - 0.25 * sen * sen), Ll, Wl * (1 - 0.55 * sen * sen)), lc, [sen, clamp(sev * [1.8, 1.4, 1.0, 0.65][j], 0, 1), (seed + j * 0.211) % 1, crop.col.glauc]);
+          }
+        }
+      }
+    }
+    // weeds
+    const wsz = sstep(10, 45, b0); const wN = Math.min(L.weeds.length, Math.round(d.weeds * p.Lx * p.Lz));
+    const wc = lin([96, 132, 62]), wg = lin([86, 112, 70]), ws = lin([118, 96, 104]);
+    if (wsz > 0.02) for (let i = 0; i < wN; i++) {
+      const w = L.weeds[i]; const wx = ox + w.x, wz = oz + w.z;
+      if (w.grass) {
+        for (let j = 0; j < 5; j++) { const Ll = (0.06 + 0.16 * wsz) * (0.7 + 0.5 * w.s); Q2.setFromEuler(E.set(0, -(w.az + j * 1.3), 0)); put('wgrass', P.set(wx, 0.003, wz), Q2, SC.set(Ll, Ll, 0.006), wg, [sstep(75, 92, b0), 0, w.s, 0.1]); }
+        if (b0 >= 45) { const h = Hf * (0.7 + 0.25 * w.s) * sstep(45, 58, b0); for (let j = 0; j < 2; j++) { DIR.set(Math.cos(w.az + j * 2) * 0.12, 1, Math.sin(w.az + j * 2) * 0.12).normalize(); Q.setFromUnitVectors(UP, DIR); put('wspike', P.set(wx + j * 0.01, 0, wz), Q, SC.set(1, h, 1), _c1.copy(wg).lerp(ripeC, sstep(70, 88, b0)), null); const hp = P.clone().addScaledVector(DIR, h); put('wspike', hp, Q, SC.set(1.6, 0.07, 1.6), _c1.copy(ws).lerp(ripeC, sstep(70, 86, b0)), null); } }
+      } else { const Ll = (0.02 + 0.06 * wsz) * (0.6 + 0.8 * w.s); for (let j = 0; j < 7; j++) { Q2.setFromEuler(E.set(0, -(w.az + j * 0.9), 0)); put('wleaf', P.set(wx, 0.004 + j * 0.002, wz), Q2, SC.set(Ll * (0.7 + 0.05 * j), Ll, Ll), wc, [sstep(80, 95, b0) * 0.8, 0, (w.s + j * 0.1) % 1, 0]); } }
+    }
+  }
+  // commit scratch -> plot meshes
+  for (const part of PARTS) {
+    const s = SCR[part]; const n = s.n; const e = (n > 0 || p.mesh[part]) ? ensurePart(p, part, n) : null; if (!e) continue;
+    e.im0.instanceMatrix.array.set(s.m.subarray(0, n * 16)); e.im0.instanceColor.array.set(s.c.subarray(0, n * 3)); e.info.array.set(s.i.subarray(0, n * 4)); e.ids.set(s.d.subarray(0, n * 3));
+    e.im0.count = n; if (e.im1) e.im1.count = n;
+    e.im0.instanceMatrix.needsUpdate = true; e.im0.instanceColor.needsUpdate = true; e.info.needsUpdate = true;
+  }
+  // block (L2) height & side colour
+  const Hc = d ? d.Hfinal * (d.bbch < 30 ? 0.06 : d.hFrac) * 0.92 : 0.001;
+  p.box.scale.y = Math.max(0.004, d && d.bbch >= 10 ? Hc : 0.002);
+  p.built = { ears: earsVisible, earsM2: earsVisible / (p.Lx * p.Lz), g: gIdx };
+  p.dirty = false; p.ver++; applyLOD(p, p.lod, true); shadowDirty();
+}
+function applyLOD(p, lod, force) {
+  if (p.lod === lod && !force) return; p.lod = lod; shadowDirty();
+  const sh = view.shadows;
+  for (const k in p.mesh) { const e = p.mesh[k]; e.im0.visible = lod === 0; e.im0.castShadow = sh && e.cast; if (e.im1) { e.im1.visible = lod === 1; e.im1.castShadow = false; } }
+  p.box.visible = lod === 2;
+}
+const impCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 30);
+function captureImpostor(p) {
+  impCam.left = -p.Lx / 2; impCam.right = p.Lx / 2; impCam.top = p.Lz / 2; impCam.bottom = -p.Lz / 2; impCam.position.set(p.cx, 10, p.cz); impCam.up.set(0, 0, -1); impCam.lookAt(p.cx, 0, p.cz); impCam.updateProjectionMatrix();
+  const vis = new Map(); const keep = new Set([fieldGroup, p.group, ground]);
+  scene.children.forEach(o => { vis.set(o, o.visible); if (!keep.has(o) && !o.isLight) o.visible = false; });
+  const gv = fieldGroup.children.map(o => o.visible); fieldGroup.children.forEach(o => o.visible = o === p.group);
+  const lodWas = p.lod; applyLOD(p, 1, true); p.sign.visible = false;
+  const fog = scene.fog; scene.fog = null; renderer.setRenderTarget(p.rt); renderer.render(scene, impCam); renderer.setRenderTarget(null); scene.fog = fog;
+  p.sign.visible = true; applyLOD(p, lodWas, true);
+  fieldGroup.children.forEach((o, i) => o.visible = gv[i]); for (const [o, v] of vis) o.visible = v;
+  const d = plotDay(p); const tint = d ? lin(S.CROPS[p.over.crop].col.leaf).lerp(lin(S.CROPS[p.over.crop].col.ripe), sstep(75, 90, d.bbch)).multiplyScalar(0.55) : lin(S.SOILS[gcfg.soil].colour);
+  p.boxMats[0].color.copy(tint); p.boxMats[1].uniforms.uSide.value.copy(tint); p.impVer = p.ver;
+}
+
+// ================================================================ LOD scheduling
+// LOD: full detail only for plots that are both close and inside the view frustum;
+// plots behind the camera drop to the cheap proxy (or medium detail if close, so shadows stay plausible).
+const _fr = new THREE.Frustum(), _fr2 = new THREE.Frustum(), _pm = new THREE.Matrix4(), _sph = new THREE.Sphere();
+let droneRef = false;
+function plotDist(p, r) { const dx = Math.max(0, Math.abs(r.x - p.cx) - p.Lx / 2), dz = Math.max(0, Math.abs(r.z - p.cz) - p.Lz / 2); return Math.hypot(dx, dz, Math.max(0, r.y - 0.5) * 0.7); }
+function lodFor(p) {
+  if (!p.bb) p.bb = new THREE.Box3(new THREE.Vector3(p.cx - p.Lx / 2 - 0.25, 0, p.cz - p.Lz / 2 - 0.25), new THREE.Vector3(p.cx + p.Lx / 2 + 0.25, 1.6, p.cz + p.Lz / 2 + 0.25));
+  const d = plotDist(p, camera.position); const vis = _fr.intersectsBox(p.bb);
+  let l = vis ? (d < view.lod0 ? 0 : d < view.lod1 ? 1 : 2) : (d < view.lod0 ? 1 : 2);
+  if (droneRef && _fr2.intersectsBox(p.bb)) l = Math.min(l, 1);
+  return l;
+}
+let busyMs = 0;
+function scheduler(budgetMs = 14) {
+  camera.updateMatrixWorld(); _fr.setFromProjectionMatrix(_pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  droneRef = view.pip && D.mode !== 'landed' && view.camMode !== 'drone';
+  if (droneRef) { const c = dcamPose(); _fr2.setFromProjectionMatrix(_pm.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse)); }
+  const t0 = performance.now();
+  for (const p of plots) { const l = lodFor(p); if (!p.dirty) applyLOD(p, l); else p.wantLod = l; }
+  const dirty = plots.filter(p => p.dirty).sort((a, b) => a.wantLod - b.wantLod);
+  for (const p of dirty) { if (performance.now() - t0 > budgetMs) break; p.lod = p.wantLod; buildPlot(p); }
+  for (const p of plots) { if (performance.now() - t0 > budgetMs) break; if (p.lod === 2 && p.impVer !== p.ver && !p.dirty) captureImpostor(p); }
+  busyMs = performance.now() - t0;
+  const pending = plots.filter(p => p.dirty).length; $('busy').textContent = pending ? `Growing ${plots.length - pending}/${plots.length} plots…` : '';
+}
+function flushAll() { for (const p of plots) { p.lod = lodFor(p); if (p.dirty) buildPlot(p); } }
+
+// ================================================================ environment per day
+function solar(lat, doy, hour) { const decl = 23.44 * DEG * Math.sin(TAU * (284 + doy) / 365); const phi = lat * DEG; const h = (hour - 12) * 15 * DEG; const el = Math.asin(Math.sin(phi) * Math.sin(decl) + Math.cos(phi) * Math.cos(decl) * Math.cos(h)); const az = Math.atan2(Math.sin(h), Math.cos(h) * Math.sin(phi) - Math.tan(decl) * Math.cos(phi)); return { el, az }; }
+function wday() { return W[gIdx]; }
+function updateEnvironment() {
+  const w = wday(); const C = S.CLIMATES[gcfg.climate]; const { el, az } = solar(C.lat, w.doy, view.hour);
+  sunDir.set(-Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
+  const cloud = w.cloud; const su = sky.material.uniforms;
+  su.sunPosition.value.copy(sunDir); su.turbidity.value = 2 + 8 * cloud; su.rayleigh.value = 1.2 + 1.6 * cloud; su.mieCoefficient.value = 0.004 + 0.01 * cloud; su.mieDirectionalG.value = 0.8;
+  cloudMat.uniforms.uCover.value = clamp(cloud * 1.05, 0, 1); cloudMat.uniforms.uSun.value.copy(sunDir); cloudMat.uniforms.uLight.value = clamp(0.25 + Math.sin(Math.max(el, 0)) * 1.3, 0.15, 1.05) * (1 - 0.35 * cloud);
+  const day = sstep(-0.05, 0.25, Math.sin(el));
+  sun.intensity = 3.4 * day * (1 - 0.88 * Math.pow(cloud, 1.4)); sun.color.setHSL(0.09, 0.6 * (1 - sstep(0.1, 0.5, Math.sin(el))), 0.5 + 0.45 * sstep(0, 0.5, Math.sin(el)));
+  hemi.intensity = (0.55 + 1.5 * cloud) * (0.15 + 0.85 * day) + 0.05; hemi.color.setRGB(0.72 + 0.2 * cloud, 0.8 + 0.12 * cloud, 0.95);
+  const fogC = new THREE.Color().setRGB(0.7 + 0.08 * cloud, 0.76 + 0.04 * cloud, 0.84 - 0.02 * cloud).multiplyScalar(0.25 + 0.75 * day);
+  scene.fog.color.copy(fogC); scene.fog.density = 0.0018 + 0.004 * cloud + (w.rain > 1 ? 0.006 : 0);
+  renderer.toneMappingExposure = clamp(1.15 / (0.22 + 0.2 * sun.intensity / 3.4 + 0.5 * hemi.intensity / 2.0), 0.6, 3.2);
+  const wd = (w.doy * 0.37 + w.wind) % TAU; U.uWindDir.value.set(Math.cos(wd), Math.sin(wd)); U.uWind.value = w.wind * view.windScale;
+  pad.userData.sock.rotation.y = -wd; pad.userData.sock.rotation.z = -0.5 + Math.min(0.5, w.wind / 16);
+  const sp = plots[sel] && plotDay(plots[sel]); updateSoilTexture(sp ? sp.Dr / sp.TAW : 0.2);
+  const wet = w.rain > 2 ? 1 : sp ? clamp(sp.soilWet, 0, 1) : 0.3; groundMat.color.setScalar(1 - 0.35 * wet); groundMat.roughness = 0.95 - 0.35 * (w.rain > 2 ? 1 : 0);
+  rain.visible = view.precip && w.rain > 1.5; rain.material.opacity = clamp(0.15 + w.rain / 40, 0.15, 0.55);
+  MAT.leaf.roughness = w.rain > 2 ? 0.35 : 0.6; sun.castShadow = view.shadows; shadowDirty();
+}
+const _lastSh = new THREE.Vector3(1e9, 0, 0);
+function updateShadowCam() { const f = view.camMode === 'orbit' ? controls.target : dcamFocus(); if (Math.hypot(f.x - _lastSh.x, f.z - _lastSh.z) < 0.6) return; _lastSh.set(f.x, 0, f.z); shadowDirty(); const half = 7; Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 0.1, far: 80 }); sun.shadow.camera.updateProjectionMatrix(); sun.target.position.set(f.x, 0, f.z); sun.position.copy(sunDir).multiplyScalar(30).add(sun.target.position); }
+
+function setDay(i) { gIdx = clamp(i | 0, 0, W.length - 1); $('day').value = gIdx; markAllDirty(); updateEnvironment(); updateHUD(); drawCharts(); refreshPlotList(); }
+function resimAll(keep = true) { simAll(); markAllDirty(); updateEnvironment(); updateHUD(); drawCharts(); refreshPlotList(); renderEvents(); }
+let simTimer = 0; function scheduleGlobal() { clearTimeout(simTimer); simTimer = setTimeout(() => resimAll(), 160); }
+let pTimer = 0; function schedulePlot() { clearTimeout(pTimer); pTimer = setTimeout(() => { const p = plots[sel]; p.layout = buildLayout(p); simPlot(p); updateHUD(); drawCharts(); refreshPlotList(); renderEvents(); }, 140); }
+
+// ================================================================ drone flight
+function dcamPose(cam = dcam) {
+  const qy = new THREE.Quaternion().setFromAxisAngle(UP, D.yaw);
+  cam.position.copy(D.pos).add(new THREE.Vector3(0.1, -0.06, 0).applyQuaternion(qy));
+  cam.quaternion.setFromEuler(new THREE.Euler(view.gimbal * DEG, D.yaw - Math.PI / 2, 0, 'YXZ'));
+  cam.fov = vfov(); cam.aspect = view.capW / view.capH; cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+  return cam;
+}
+function vfov() { return 2 * Math.atan(Math.tan(view.hfov * DEG / 2) * view.capH / view.capW) / DEG; }
+function footprint(alt) { const w = 2 * alt * Math.tan(view.hfov * DEG / 2); return { w, h: w * view.capH / view.capW }; }
+function dcamFocus() { const p = D.pos.clone(); if (view.gimbal < -60) { p.y = D.pos.y; return p; } const f = new THREE.Vector3(0, 0, -1).applyQuaternion(dcam.quaternion); const t = D.pos.y / Math.max(0.2, -f.y); return D.pos.clone().addScaledVector(f, Math.min(t, 15)).setY(D.pos.y); }
+function minAltAt(x, z) { let h = 0.11; for (const p of plots) if (Math.abs(x - p.cx) < p.Lx / 2 + 0.3 && Math.abs(z - p.cz) < p.Lz / 2 + 0.3) { const d = plotDay(p); if (d) h = Math.max(h, d.height + 0.45); } return h; }
+const keys = {};
+addEventListener('keydown', (e) => { if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return; keys[e.key.toLowerCase()] = true; if (e.key === ' ' && view.camMode === 'orbit') { togglePlay(); e.preventDefault(); } });
+addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+function droneStep(dt) {
+  const flying = D.mode !== 'landed';
+  D.spin = lerp(D.spin, flying ? 1 : 0, Math.min(1, dt * 2));
+  for (const r of drone.rotors) { r.rotation.y += D.spin * dt * 90 * (r.position.x * r.position.z > 0 ? 1 : -1); r.userData.disc.material.opacity = 0.35 * D.spin; }
+  if (!flying) { drone.g.position.copy(D.pos); drone.g.rotation.set(0, D.yaw, 0); return; }
+  D.flightT += dt; D.battery = Math.max(0, D.battery - dt * (100 / (30 * 60)));
+  let tv = new THREE.Vector3(); let yawRate = 0;
+  if (D.target) {
+    const to = D.target.p.clone().sub(D.pos); const dist = to.length();
+    const vmax = D.target.speed; const v = Math.min(vmax, Math.sqrt(2 * 1.6 * dist)); tv = dist > 1e-4 ? to.normalize().multiplyScalar(v) : tv;
+    if (D.target.yaw != null) { let dy = ((D.target.yaw - D.yaw + Math.PI) % TAU + TAU) % TAU - Math.PI; yawRate = clamp(dy * 2.5, -1.2, 1.2); }
+    if (dist < 0.03 && D.vel.length() < 0.08) { const r = D.target.res; D.target = null; D.vel.set(0, 0, 0); r && r(); }
+  } else if (D.mode === 'manual') {
+    const f = (keys.w ? 1 : 0) - (keys.s ? 1 : 0), s = (keys.d ? 1 : 0) - (keys.a ? 1 : 0), u = (keys.r || keys.arrowup ? 1 : 0) - (keys.f || keys.arrowdown ? 1 : 0); yawRate = ((keys.q || keys.arrowleft ? 1 : 0) - (keys.e || keys.arrowright ? 1 : 0)) * 1.1;
+    const sp = (keys.shift ? 2 : 1) * Math.max(0.8, view.speed);
+    const fw = new THREE.Vector3(Math.cos(D.yaw), 0, -Math.sin(D.yaw)), rt = new THREE.Vector3(Math.sin(D.yaw), 0, Math.cos(D.yaw));
+    tv.addScaledVector(fw, f * sp).addScaledVector(rt, s * sp); tv.y = u * 1.5;
+  }
+  D.vel.lerp(tv, Math.min(1, dt * 3)); D.yaw += yawRate * dt;
+  D.pos.addScaledVector(D.vel, dt);
+  const minA = minAltAt(D.pos.x, D.pos.z); if (D.pos.y < minA && !(D.target && D.target.landing)) { D.pos.y = minA; D.vel.y = Math.max(0, D.vel.y); }
+  D.pos.y = Math.min(D.pos.y, 60);
+  drone.g.position.copy(D.pos);
+  const lv = D.vel.clone().applyAxisAngle(UP, -D.yaw);
+  drone.g.rotation.set(0, D.yaw, 0); drone.body.rotation.set(clamp(lv.z * 0.06, -0.3, 0.3), 0, clamp(-lv.x * 0.06, -0.3, 0.3));
+  drone.gimbal.rotation.set(0, 0, view.gimbal * DEG); drone.gimbal.rotation.x = -drone.body.rotation.x;
+  drone.led.material.color.set(Math.sin(D.flightT * 6) > 0 ? 0x33ff66 : 0x113311);
+}
+const flyTo = (p, speed, extra = {}) => new Promise(res => { D.target = Object.assign({ p: p.clone(), speed, res }, extra); });
+const wait = (ms) => new Promise(res => setTimeout(res, ms));
+async function takeoff() { if (D.mode !== 'landed') return; D.mode = 'takeoff'; D.flightT = 0; setDroneUI(); await flyTo(new THREE.Vector3(D.pos.x, 2, D.pos.z), 1.5); if (D.mode === 'takeoff') D.mode = 'manual'; setDroneUI(); }
+async function land() { if (D.mode === 'landed') return; D.mode = 'landing'; setDroneUI(); const onPad = Math.hypot(D.pos.x - padPos.x, D.pos.z - padPos.z) < 1; await flyTo(new THREE.Vector3(D.pos.x, onPad ? 0.11 : minAltAt(D.pos.x, D.pos.z) > 0.2 ? D.pos.y : 0.11, D.pos.z), 0.8, { landing: true }); D.mode = 'landed'; D.vel.set(0, 0, 0); setDroneUI(); }
+async function returnHome() { if (D.mode === 'landed') return; D.mode = 'rth'; setDroneUI(); const alt = Math.max(D.pos.y, 3); await flyTo(new THREE.Vector3(D.pos.x, alt, D.pos.z), 1.5); await flyTo(new THREE.Vector3(padPos.x, alt, padPos.z), Math.max(2, view.speed * 1.5), { yaw: Math.PI }); D.mode = 'landing'; await flyTo(new THREE.Vector3(padPos.x, 0.11, padPos.z), 0.8, { landing: true }); D.mode = 'landed'; setDroneUI(); }
+
+// mission planning: lawnmower over the trial (rows along x)
+function missionArea() { if (view.area === 'sel') { const p = plots[sel]; return { x0: p.cx - p.Lx / 2, x1: p.cx + p.Lx / 2, z0: p.cz - p.Lz / 2, z1: p.cz + p.Lz / 2 }; } const fw = fieldW(), fd = fieldD(); return { x0: -fw / 2, x1: fw / 2, z0: -fd / 2, z1: fd / 2 }; }
+function planMission() {
+  const a = missionArea(); const fp = footprint(view.alt); // image width across-track (z), height along-track (x) with yaw = 0 (drone heads +x)
+  const across = fp.w, along = fp.h; const lineSp = Math.max(0.1, across * (1 - view.overlapS)), shotSp = Math.max(0.1, along * (1 - view.overlapF));
+  const zLen = a.z1 - a.z0, xLen = a.x1 - a.x0; const nL = Math.max(1, Math.ceil((zLen - across * 0.6) / lineSp) + 1); const nS = Math.max(1, Math.ceil((xLen - along * 0.6) / shotSp) + 1);
+  const zc = (a.z0 + a.z1) / 2, xc = (a.x0 + a.x1) / 2; const wps = [];
+  for (let i = 0; i < nL; i++) { const z = zc + (i - (nL - 1) / 2) * lineSp; const row = []; for (let j = 0; j < nS; j++) row.push(new THREE.Vector3(xc + (j - (nS - 1) / 2) * shotSp, view.alt, z)); if (i % 2) row.reverse(); wps.push(...row.map((p, k) => ({ p, yaw: i % 2 ? Math.PI : 0, line: i, shot: k }))); }
+  return { wps, lineSp, shotSp, fp, nL, nS };
+}
+function showMission() {
+  const m = planMission(); const pts = [padPos.clone().setY(0.15), padPos.clone().setY(view.alt), ...m.wps.map(w => w.p), padPos.clone().setY(view.alt)];
+  pathLine.geometry.dispose(); pathLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);
+  wpPts.geometry.dispose(); wpPts.geometry = new THREE.BufferGeometry().setFromPoints(m.wps.map(w => w.p));
+  const gsd = m.fp.w / view.capW * 1000;
+  $('misInfo').textContent = `${m.wps.length} photos · ${m.nL} lines · footprint ${fmt(m.fp.w, 2)} × ${fmt(m.fp.h, 2)} m · GSD ${fmt(gsd, 2)} mm/px · line spacing ${fmt(m.lineSp, 2)} m`;
+  return m;
+}
+async function runMission(opts = {}) {
+  if (D.busy) return; D.busy = true; D.abort = false; setDroneUI();
+  const m = showMission(); const fast = view.fast || opts.fast; const t0 = dataset.length;
+  try {
+    if (fast) { D.mode = 'mission'; }
+    else { if (D.mode === 'landed') { D.mode = 'takeoff'; await flyTo(new THREE.Vector3(D.pos.x, view.alt, D.pos.z), 1.5); } D.mode = 'mission'; setDroneUI(); }
+    for (let k = 0; k < m.wps.length; k++) {
+      if (D.abort) break; const w = m.wps[k];
+      if (fast) { D.pos.copy(w.p); D.yaw = w.yaw; D.vel.set(0, 0, 0); drone.g.position.copy(D.pos); }
+      else { await flyTo(w.p, view.speed, { yaw: w.yaw }); await wait(250); }
+      if (D.abort) break;
+      $('misProg').textContent = `Photo ${k + 1} / ${m.wps.length}${opts.label ? ' · ' + opts.label : ''}`;
+      await capture({ wp: k, line: w.line, shot: w.shot, mission: missionNo });
+      if (fast) await wait(0);
+    }
+  } catch (e) { console.error(e); setStatus('Mission error: ' + e.message); }
+  missionNo++;
+  if (fast) { D.pos.set(padPos.x, 0.11, padPos.z); D.mode = 'landed'; D.vel.set(0, 0, 0); D.yaw = 0; }
+  else await returnHome();
+  D.busy = false; setDroneUI(); $('misProg').textContent = `${D.abort ? 'Aborted' : 'Done'} · ${dataset.length - t0} images added (${dataset.length} total)`;
+}
+let missionNo = 1;
+async function runCampaign() {
+  if (D.busy) return; const from = view.campFrom, to = view.campTo, step = Math.max(1, view.campEvery);
+  const g0 = gIdx; D.campaign = true;
+  for (let g = from; g <= to; g += step) { if (D.abort) break; setDay(g); flushAll(); await runMission({ fast: true, label: dateStr(W[g].date) }); }
+  D.campaign = false; setDay(g0);
+}
+
+// ================================================================ capture (RGB + masks + COCO)
+const dataset = []; // {name, rgb, sem, ins, meta, anns}
+const maskRT = new THREE.WebGLRenderTarget(64, 64, { samples: 0, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false });
+function prepareCapture(cam) {
+  // full detail for every plot the camera can see
+  const fr = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+  const bb = new THREE.Box3();
+  for (const p of plots) { const d = plotDay(p); bb.min.set(p.cx - p.Lx / 2 - 0.3, 0, p.cz - p.Lz / 2 - 0.3); bb.max.set(p.cx + p.Lx / 2 + 0.3, (d ? d.height : 0) + 0.3, p.cz + p.Lz / 2 + 0.3); if (fr.intersectsBox(bb)) { if (p.dirty) { p.lod = 0; buildPlot(p); } applyLOD(p, 0, true); } else if (p.dirty) { p.lod = 1; buildPlot(p); } }
+}
+function hideForCapture() { const hidden = [drone.g, ...OVERLAYS]; const v = hidden.map(o => o.visible); hidden.forEach(o => o.visible = false); for (const p of plots) p.pick.visible = false; return () => hidden.forEach((o, i) => o.visible = v[i]); }
+function renderRGB(cam, Wd, Hd) {
+  const old = new THREE.Vector2(); renderer.getSize(old); const pr = renderer.getPixelRatio();
+  updateShadowCamAt(cam); renderer.setPixelRatio(1); renderer.setSize(Wd, Hd, false); renderer.render(scene, cam);
+  const c = document.createElement('canvas'); c.width = Wd; c.height = Hd; c.getContext('2d').drawImage(renderer.domElement, 0, 0, Wd, Hd);
+  renderer.setPixelRatio(pr); renderer.setSize(old.x, old.y, false); return c;
+}
+function updateShadowCamAt(cam) { shadowDirty(); _lastSh.set(1e9, 0, 0); const f = cam.position; const half = Math.max(4, footprint(Math.max(1, f.y)).w * 0.75); Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half }); sun.shadow.camera.updateProjectionMatrix(); sun.target.position.set(f.x, 0, f.z); sun.position.copy(sunDir).multiplyScalar(30).add(sun.target.position); }
+function renderMaskPixels(cam, Wd, Hd) {
+  maskRT.setSize(Wd, Hd);
+  const saved = [], colBackup = []; const hidden = [sky, clouds, rain, drone.g, ...OVERLAYS]; const hv = hidden.map(o => o.visible);
+  scene.traverse(o => { if (!(o.isMesh || o.isInstancedMesh || o.isLine || o.isPoints)) return; saved.push([o, o.material]);
+    if (o.isInstancedMesh && o.userData.part) { const e = o.userData.part; o.material = MASK_INST; const ic = o.instanceColor; if (!colBackup.find(x => x[0] === ic)) { colBackup.push([ic, ic.array.slice()]); if (e.role === 'head' || (e.role === 'awn' && view.exAwns)) ic.array.set(e.ids.subarray(0, ic.array.length)); else ic.array.fill(0); ic.needsUpdate = true; } }
+    else o.material = MASK_FLAT; });
+  hidden.forEach(o => o.visible = false);
+  const bg = scene.background, fog = scene.fog; scene.background = new THREE.Color(0, 0, 0); scene.fog = null; const sh = renderer.shadowMap.enabled; renderer.shadowMap.enabled = false;
+  renderer.setRenderTarget(maskRT); renderer.setClearColor(0x000000, 1); for (let pass = 0; pass < 2; pass++) { renderer.clear(); renderer.render(scene, cam); } renderer.setRenderTarget(null);
+  const px = new Uint8Array(Wd * Hd * 4); renderer.readRenderTargetPixels(maskRT, 0, 0, Wd, Hd, px);
+  renderer.shadowMap.enabled = sh; scene.background = bg; scene.fog = fog;
+  for (const [o, m] of saved) o.material = m; for (const [ic, arr] of colBackup) { ic.array.set(arr); ic.needsUpdate = true; } hidden.forEach((o, i) => o.visible = hv[i]);
+  const out = new Uint32Array(Wd * Hd); for (let y = 0; y < Hd; y++) { const sy = Hd - 1 - y; for (let x = 0; x < Wd; x++) { const i = (sy * Wd + x) * 4; out[y * Wd + x] = px[i] | (px[i + 1] << 8) | (px[i + 2] << 16); } }
+  return out;
+}
+function analyseIds(ids, Wd, Hd, minPx) {
+  const inst = new Map();
+  for (let y = 0; y < Hd; y++) for (let x = 0; x < Wd; x++) { const v = ids[y * Wd + x]; if (!v) continue; let s = inst.get(v); if (!s) { s = { id: v, x0: x, y0: y, x1: x, y1: y, area: 0 }; inst.set(v, s); } s.area++; if (x < s.x0) s.x0 = x; if (x > s.x1) s.x1 = x; if (y < s.y0) s.y0 = y; if (y > s.y1) s.y1 = y; }
+  const keep = new Map(); for (const [k, s] of inst) if (s.area >= minPx) keep.set(k, s);
+  for (const s of keep.values()) { s.runs = []; s.open = -1; } let prev = 0;
+  for (let x = 0; x < Wd; x++) for (let y = 0; y < Hd; y++) { const k = x * Hd + y; let v = ids[y * Wd + x]; if (!keep.has(v)) v = 0; if (v !== prev) { if (prev) { const s = keep.get(prev); s.runs.push([s.open, k]); } if (v) keep.get(v).open = k; prev = v; } }
+  if (prev) { const s = keep.get(prev); s.runs.push([s.open, Wd * Hd]); }
+  for (const s of keep.values()) { const counts = []; let last = 0; for (const [a, b] of s.runs) { counts.push(a - last, b - a); last = b; } counts.push(Wd * Hd - last); s.rle = counts; delete s.runs; delete s.open; }
+  return keep;
+}
+const plotOfId = (v) => (v >> 18) - 1;
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(buf) { let c = 0xffffffff; for (let i = 0; i < buf.length; i++) c = CRC_T[(c ^ buf[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+async function pngRGB(Wd, Hd, rgb) {
+  const raw = new Uint8Array((Wd * 3 + 1) * Hd); for (let y = 0; y < Hd; y++) raw.set(rgb.subarray(y * Wd * 3, (y + 1) * Wd * 3), y * (Wd * 3 + 1) + 1);
+  let z; if (typeof CompressionStream !== 'undefined') z = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer()); else return null;
+  const chunk = (type, data) => { const b = new Uint8Array(12 + data.length); const dv = new DataView(b.buffer); dv.setUint32(0, data.length); for (let i = 0; i < 4; i++) b[4 + i] = type.charCodeAt(i); b.set(data, 8); dv.setUint32(8 + data.length, crc32(b.subarray(4, 8 + data.length))); return b; };
+  const ihdr = new Uint8Array(13); const dv = new DataView(ihdr.buffer); dv.setUint32(0, Wd); dv.setUint32(4, Hd); ihdr.set([8, 2, 0, 0, 0], 8);
+  return new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', z), chunk('IEND', new Uint8Array(0))], { type: 'image/png' });
+}
+const canvasPng = (c) => new Promise(res => c.toBlob(res, 'image/png'));
+async function encodeRGB(img, x0, y0, Wd, Hd, fullW) { const rgb = new Uint8Array(Wd * Hd * 3); for (let y = 0; y < Hd; y++) for (let x = 0; x < Wd; x++) { const s = ((y0 + y) * fullW + x0 + x) * 4, t = (y * Wd + x) * 3; rgb[t] = img[s]; rgb[t + 1] = img[s + 1]; rgb[t + 2] = img[s + 2]; } return pngRGB(Wd, Hd, rgb); }
+async function capture(extra = {}) {
+  const t0 = performance.now();
+  const Wd = view.capW, Hd = view.capH; const cam = dcamPose(new THREE.PerspectiveCamera());
+  if (view.randHour) { view.hour = 8 + Math.random() * 9; updateEnvironment(); }
+  prepareCapture(cam); const restore = hideForCapture();
+  U.uTime.value += 0.3 + Math.random();
+  const rgbC = renderRGB(cam, Wd, Hd); const ids = renderMaskPixels(cam, Wd, Hd); restore();
+  const img = rgbC.getContext('2d').getImageData(0, 0, Wd, Hd).data;
+  const w = wday(); const base = `${ymd(w.date)}_m${String(extra.mission ?? 0).padStart(2, '0')}_wp${String(extra.wp ?? dataset.length).padStart(3, '0')}`;
+  const tiles = []; const T = view.tile;
+  if (T && T < Wd) { for (let ty = 0; ty + T <= Hd; ty += T) for (let tx = 0; tx + T <= Wd; tx += T) tiles.push([tx, ty, T, T, `${base}_patch_${ty / T}_${tx / T}`]); }
+  else tiles.push([0, 0, Wd, Hd, base]);
+  const fy = Hd / 2 / Math.tan(cam.fov / 2 * DEG); const gsd = footprint(Math.max(0.05, cam.position.y)).w / Wd * 1000;
+  for (const [tx, ty, tw, th, name] of tiles) {
+    const sub = new Uint32Array(tw * th); for (let y = 0; y < th; y++) sub.set(ids.subarray((ty + y) * Wd + tx, (ty + y) * Wd + tx + tw), y * tw);
+    const keep = analyseIds(sub, tw, th, view.exMinPx);
+    const sem = new Uint8Array(tw * th * 3), ins = new Uint8Array(tw * th * 3);
+    for (let q = 0; q < tw * th; q++) { const v = sub[q]; if (v && keep.has(v)) { const pi = plotOfId(v); const cls = LABELS[S.CROPS[plots[pi].over.crop].cls].rgb; sem[q * 3] = cls[0]; sem[q * 3 + 1] = cls[1]; sem[q * 3 + 2] = cls[2]; ins[q * 3] = v & 255; ins[q * 3 + 1] = (v >> 8) & 255; ins[q * 3 + 2] = (v >> 16) & 255; } }
+    const anns = [...keep.values()].map(s => { const pi = plotOfId(s.id); const cls = LABELS[S.CROPS[plots[pi].over.crop].cls]; return { category_id: cls.id, plot: plots[pi].name, instance_color: s.id, bbox: [s.x0, s.y0, s.x1 - s.x0 + 1, s.y1 - s.y0 + 1], area: s.area, iscrowd: 0, segmentation: { size: [th, tw], counts: s.rle } }; });
+    const plotsIn = [...new Set(anns.map(a => a.plot))];
+    const meta = { file: name + '.png', width: tw, height: th, tile: tiles.length > 1 ? { x: tx, y: ty, full_width: Wd, full_height: Hd } : null, date: ymd(w.date), hour: +view.hour.toFixed(2), mission: extra.mission ?? null, waypoint: extra.wp ?? null,
+      drone: { position: D.pos.toArray().map(v => +v.toFixed(3)), yaw_deg: +(D.yaw / DEG).toFixed(2), gimbal_pitch_deg: view.gimbal, altitude_agl_m: +D.pos.y.toFixed(3) },
+      camera: { hfov_deg: view.hfov, vfov_deg: +cam.fov.toFixed(3), fx: +fy.toFixed(3), fy: +fy.toFixed(3), cx: Wd / 2 - tx, cy: Hd / 2 - ty, gsd_ground_mm: +gsd.toFixed(3), position: cam.position.toArray().map(v => +v.toFixed(4)), quaternion: cam.quaternion.toArray().map(v => +v.toFixed(5)) },
+      weather: { T: +w.T.toFixed(1), rain_mm: +w.rain.toFixed(1), wind_ms: +w.wind.toFixed(1), cloud: +w.cloud.toFixed(2) }, ears_in_image: anns.length, plots_in_view: plotsIn };
+    dataset.push({ name, rgb: await encodeRGB(img, tx, ty, tw, th, Wd) || await canvasPng(rgbC), sem: await pngRGB(tw, th, sem), ins: await pngRGB(tw, th, ins), meta, anns, g: gIdx });
+  }
+  snapPlotTruth();
+  flash(); updateDatasetUI(); D.lastCapMs = performance.now() - t0;
+}
+const truth = new Map(); // key date|plot -> row
+function snapPlotTruth() {
+  for (const p of plots) { const d = plotDay(p); const key = gIdx + '|' + p.name; if (truth.has(key)) continue; const o = p.over;
+    truth.set(key, { date: ymd(W[gIdx].date), plot: p.name, row: p.row, col: p.col, crop: o.crop, label: S.CROPS[o.crop].cls, x_m: +p.cx.toFixed(2), z_m: +p.cz.toFixed(2), len_m: p.Lx, width_m: p.Lz, seed_rate: o.seedRate, N_total: Ntotal(o), fungicide_sprays: fungCode(o.fung), irrigated: o.irrigation.mode === 'auto' ? 1 : 0, pgr: (o.pgr.gs31 ? 1 : 0) + (o.pgr.gs37 ? 1 : 0), herbicide: (o.herb.autumn ? 1 : 0) + (o.herb.spring ? 1 : 0), insecticide: o.insecticide ? 1 : 0, var_height: o.variety.height, var_resist: o.variety.resistance,
+      bbch: d ? +d.bbch.toFixed(1) : '', height_m: d ? +d.height.toFixed(3) : '', plants_m2: d ? +d.plants.toFixed(1) : '', ears_m2: d && d.bbch >= 51 ? +d.spikes.toFixed(1) : '', grains_per_ear: d ? +d.gps.toFixed(1) : '', tgw_g: d ? +d.tgw.toFixed(1) : '', nni: d ? +d.nni.toFixed(3) : '', water_ks: d ? +d.ksS.toFixed(3) : '', disease_sev: d ? +d.sev.toFixed(3) : '', fhb: d ? +d.fhb.toFixed(3) : '', lodged: d ? +d.lodged.toFixed(3) : '', weeds_m2: d ? +d.weeds.toFixed(1) : '',
+      yield_t_ha_proj: d ? +d.yield.toFixed(2) : '', yield_t_ha_final: p.sim ? +p.sim.days[p.sim.days.length - 1].yield.toFixed(2) : '' }); }
+}
+function csv(rows) { if (!rows.length) return ''; const h = Object.keys(rows[0]); return h.join(',') + '\n' + rows.map(r => h.map(k => { const v = r[k]; return typeof v === 'string' && /[,"]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(',')).join('\n') + '\n'; }
+let downloads = null;
+(async () => { try { if (window.claude && window.claude.use) downloads = await window.claude.use('downloads'); } catch { downloads = null; } })();
+async function saveFile(name, blob) {
+  if (downloads) { try { await downloads.save({ filename: name, data: blob }); return true; } catch (e) { setStatus(e && e.code === 'declined' ? 'Download declined.' : 'Download failed: ' + (e && (e.message || e.code))); return false; } }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); return true;
+}
+function setStatus(t) { $('exStatus').textContent = t; }
+async function downloadDataset() {
+  if (!dataset.length) { setStatus('No images yet — fly a mission or press Capture.'); return; }
+  $('dlBtn').disabled = true; setStatus('Packing…');
+  try {
+    const zip = new window.JSZip();
+    const coco = { info: { description: 'HarvestHawk — synthetic cereal trial drone survey', date_created: new Date().toISOString() }, categories: Object.values(LABELS).map(l => ({ id: l.id, name: l.name, supercategory: 'ear', color: l.rgb })), images: [], annotations: [] };
+    let aid = 1;
+    dataset.forEach((r, i) => { zip.file(`images/${r.name}.png`, r.rgb); zip.file(`masks/${r.name}.png`, r.sem); zip.file(`instances/${r.name}.png`, r.ins); zip.file(`meta/${r.name}.json`, JSON.stringify(r.meta, null, 1)); coco.images.push({ id: i + 1, file_name: `images/${r.name}.png`, width: r.meta.width, height: r.meta.height, date: r.meta.date }); for (const a of r.anns) coco.annotations.push(Object.assign({ id: aid++, image_id: i + 1 }, a)); });
+    zip.file('annotations_coco.json', JSON.stringify(coco));
+    zip.file('plots.csv', csv([...truth.values()]));
+    zip.file('images.csv', csv(dataset.map(r => ({ file: r.meta.file, date: r.meta.date, mission: r.meta.mission, waypoint: r.meta.waypoint, x: r.meta.drone.position[0], y_alt: r.meta.drone.position[1], z: r.meta.drone.position[2], yaw_deg: r.meta.drone.yaw_deg, gsd_mm: r.meta.camera.gsd_ground_mm, ears: r.meta.ears_in_image, plots: r.meta.plots_in_view.join(' ') }))));
+    zip.file('label_classes.json', JSON.stringify(Object.values(LABELS).map(l => ({ name: l.name, png_index: l.rgb })), null, 1));
+    zip.file('trial_design.json', JSON.stringify({ global: gcfg, field: { rows: view.rows, cols: view.cols, plot_len_m: view.plotX, plot_width_m: view.plotZ, path_x_m: view.pathX, path_z_m: view.pathZ }, plots: plots.map(p => ({ plot: p.name, row: p.row, col: p.col, x: p.cx, z: p.cz, ...p.over })) }, null, 1));
+    zip.file('README.txt', 'HarvestHawk drone survey of a synthetic cereal trial.\nimages/     RGB (PNG)\nmasks/      semantic: ear pixels in class colour on black (wheat F7C703, barley EC7172, rye E043D9, triticale 08EF3B)\ninstances/  24-bit id = R + 256 G + 65536 B; plot index = (id >> 18) - 1\nmeta/       per-image drone pose, camera intrinsics, GSD, weather, plots in view\nannotations_coco.json  boxes + uncompressed column-major RLE, each with its plot\nplots.csv   per-plot ground truth per survey date (BBCH, ears/m2, height, stresses, projected and final yield)\nimages.csv  flight log\nCoordinates: metres, x east, y up, z south; field centred at origin.\nAwns ' + (view.exAwns ? 'included in' : 'excluded from') + ' ear masks; occluded ear parts are not labelled.\n');
+    const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 3 } });
+    const fname = `harvesthawk_${dataset.length}img.zip`; setStatus(`Ready (${(blob.size / 1e6).toFixed(1)} MB) — saving…`);
+    if (await saveFile(fname, blob)) setStatus(`Saved ${fname}`);
+  } catch (e) { console.error(e); setStatus('Packing failed: ' + e.message); }
+  $('dlBtn').disabled = false;
+}
+function updateDatasetUI() { const n = dataset.length, a = dataset.reduce((s, r) => s + r.anns.length, 0); const mb = dataset.reduce((s, r) => s + r.rgb.size + r.sem.size + r.ins.size, 0) / 1e6; $('dsInfo').textContent = n ? `${n} images · ${a.toLocaleString()} ear instances · ${mb.toFixed(1)} MB` : 'No images captured yet'; $('tDs').textContent = n; }
+function flash() { const f = $('flash'); f.classList.remove('on'); void f.offsetWidth; f.classList.add('on'); }
+
+// ================================================================ HUD, plot list, charts
+function meter(id, v, txt, bad) { const el = $(id); el.querySelector('i').style.width = (clamp(v, 0, 1) * 100).toFixed(0) + '%'; el.querySelector('i').style.background = bad ? 'var(--warn)' : 'var(--ok)'; el.querySelector('b').textContent = txt; }
+function updateHUD() {
+  const w = wday(); const p = plots[sel]; const d = plotDay(p);
+  $('hDate').textContent = dateStr(w.date); $('dayLbl').textContent = dateStr(w.date);
+  $('hCrop').textContent = `${p.name} · ${S.CROPS[p.over.crop].name}`; $('hTreat').textContent = plotLabel(p);
+  if (!d) { $('hBbch').textContent = 'not sown'; $('hStage').textContent = 'Sowing ' + dateStr(p.sim.sowDate); $('hDas').textContent = ''; ['mH', 'mPl', 'mSh', 'mG', 'mT', 'mY'].forEach(k => $(k).textContent = '–'); }
+  else {
+    $('hBbch').textContent = 'BBCH ' + Math.floor(d.bbch); $('hStage').textContent = d.stage; $('hDas').textContent = `${d.das} days after sowing · ${fmt(d.tu)} °Cd`;
+    $('mH').textContent = fmt(d.height * 100) + ' cm'; $('mPl').textContent = fmt(d.plants); $('mSh').textContent = fmt(d.bbch < 45 ? d.shoots : d.spikes); $('mShL').textContent = d.bbch < 45 ? 'shoots / m²' : 'ears / m²';
+    $('mG').textContent = fmt(d.gps, 1); $('mT').textContent = fmt(d.tgw, 1); $('mY').textContent = fmt(d.yield, 1);
+    meter('sW', d.ksS, fmt(d.ksS * 100) + '%', d.ksS < 0.7); meter('sN', clamp(d.nni / 1.2, 0, 1), fmt(d.nni, 2), d.nni < 0.85 || d.nni > 1.15); meter('sD', d.sev, fmt(d.sev * 100) + '%', d.sev > 0.1); meter('sL', d.lodged, fmt(d.lodged * 100) + '%', d.lodged > 0.05); meter('sWe', clamp(d.weeds / 150, 0, 1), fmt(d.weeds) + '/m²', d.weeds > 20);
+  }
+  $('wT').textContent = `${fmt(w.T, 1)} °C (${fmt(w.Tmin)}…${fmt(w.Tmax)})`; $('wR').textContent = `${fmt(w.rain, 1)} mm`; $('wW').textContent = `${fmt(w.wind, 1)} m/s, gust ${fmt(w.gust)}`; $('wC').textContent = `${fmt(w.cloud * 100)}%`;
+  const flags = []; if (w.heat) flags.push('heat wave'); if (w.drought) flags.push('drought spell'); if (w.gust > 18) flags.push('storm'); $('wF').textContent = flags.join(' · ');
+}
+const CLS_HEX = { wheat: '#F7C703', barley: '#EC7172', rye: '#E043D9', triticale: '#08EF3B' };
+function buildPlotList() {
+  const ul = $('plotList'); ul.innerHTML = '';
+  plots.forEach((p, i) => { const li = document.createElement('li'); li.tabIndex = 0; li.dataset.i = i; li.innerHTML = '<i></i><b></b><span></span><em></em>'; li.querySelector('i').style.background = CLS_HEX[S.CROPS[p.over.crop].cls]; li.querySelector('b').textContent = p.name; li.querySelector('span').textContent = plotLabel(p); li.onclick = () => selectPlot(i, true); li.onkeydown = (e) => { if (e.key === 'Enter') selectPlot(i, true); }; ul.appendChild(li); });
+  refreshPlotList();
+}
+function refreshPlotList() { document.querySelectorAll('#plotList li').forEach(li => { const p = plots[+li.dataset.i]; if (!p) return; const d = plotDay(p); li.querySelector('em').textContent = d ? 'BBCH ' + Math.floor(d.bbch) : '—'; li.classList.toggle('on', +li.dataset.i === sel); li.querySelector('i').style.background = CLS_HEX[S.CROPS[p.over.crop].cls]; li.querySelector('span').textContent = plotLabel(p); }); }
+function selectPlot(i, focus) {
+  sel = clamp(i, 0, plots.length - 1); ctrlRefresh.forEach(f => f()); refreshPlotList(); updateHUD(); drawCharts(); renderEvents(); updateEnvironment();
+  $('selTitle').textContent = `Selected plot — ${plots[sel].name}`;
+  if (focus && view.camMode === 'orbit') { const p = plots[sel]; const d = new THREE.Vector3().subVectors(camera.position, controls.target); controls.target.set(p.cx, 0.4, p.cz); const len = Math.min(d.length(), 5); camera.position.copy(controls.target).add(d.setLength(len)); }
+  if (view.area === 'sel') showMission();
+}
+function renderEvents() { const ul = $('events'); ul.innerHTML = ''; const p = plots[sel]; if (!p || !p.sim) return; const seen = new Set(); for (const e of p.sim.events) { const key = e.type + e.label; if (['irr', 'storm', 'lodge'].includes(e.type) && seen.has(e.type + e.i)) continue; seen.add(key); const li = document.createElement('li'); li.className = 'ev ' + e.type; const d = p.sim.days[Math.min(e.i, p.sim.days.length - 1)]; li.innerHTML = '<span></span><time></time>'; li.querySelector('span').textContent = e.label; li.querySelector('time').textContent = d ? dateStr(d.date) : ''; li.onclick = () => setDay(p.sim.startGi + e.i); ul.appendChild(li); } }
+const chartC = $('charts');
+const TRACKS = [
+  { key: 'bbch', label: 'BBCH (selected plot)', min: 0, max: 100, col: '#e2c46b' },
+  { key: 'T', label: 'T mean °C · rain mm', min: -10, max: 30, col: '#ef8a5a', bars: 'rain', barMax: 30, barCol: '#6aa5e0', weather: true },
+  { key: 'ksS', label: 'Water (Ks)', min: 0, max: 1, col: '#6aa5e0' },
+  { key: 'nni', label: 'N index', min: 0, max: 1.4, col: '#9fcf6a', ref: 1 },
+  { key: 'sev', label: 'Leaf disease', min: 0, max: 1, col: '#d9764a' },
+  { key: 'yield', label: 'Projected yield t/ha', min: 0, max: 14, col: '#f2e7c4' }
+];
+function drawCharts() {
+  if (!W) return; const dpr = Math.min(2, window.devicePixelRatio || 1); const Wc = chartC.clientWidth, Hc = chartC.clientHeight; if (!Wc || !Hc) return;
+  chartC.width = Wc * dpr; chartC.height = Hc * dpr; const g = chartC.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, Wc, Hc);
+  const n = W.length; const left = 8, right = 8, th = (Hc - 16) / TRACKS.length; const xs = (i) => left + (Wc - left - right) * i / (n - 1);
+  const p = plots[sel]; const sd = p && p.sim; g.font = '11px Inter, system-ui, sans-serif';
+  g.strokeStyle = 'rgba(255,255,255,0.06)'; g.fillStyle = 'rgba(232,234,223,0.45)';
+  W.forEach((d, i) => { if (d.date.getUTCDate() === 1) { g.beginPath(); g.moveTo(xs(i), 0); g.lineTo(xs(i), Hc - 14); g.stroke(); g.fillText(d.date.toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' }), xs(i) + 3, Hc - 3); } });
+  if (sd) { g.fillStyle = 'rgba(226,196,107,0.06)'; g.fillRect(xs(sd.startGi), 0, xs(sd.startGi + sd.days.length - 1) - xs(sd.startGi), Hc - 14); }
+  TRACKS.forEach((t, k) => {
+    const y0 = 2 + k * th, y1 = y0 + th - 4; const ys = (v) => y1 - (y1 - y0) * clamp((v - t.min) / (t.max - t.min), 0, 1);
+    const series = t.weather ? W.map((d, i) => [i, d]) : sd ? sd.days.map((d, i) => [sd.startGi + i, d]) : [];
+    if (t.bars) { g.fillStyle = t.barCol; for (const [i, d] of series) { const v = d[t.bars] + (d.irr || 0); if (v > 0.5) { const h = (y1 - y0) * clamp(v / t.barMax, 0, 1); g.fillRect(xs(i), y1 - h, Math.max(1, xs(1) - xs(0) - 0.3), h); } } }
+    if (t.ref != null) { g.strokeStyle = 'rgba(255,255,255,0.18)'; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(left, ys(t.ref)); g.lineTo(Wc - right, ys(t.ref)); g.stroke(); g.setLineDash([]); }
+    g.strokeStyle = t.col; g.lineWidth = 1.4; g.beginPath(); series.forEach(([i, d], j) => { const v = d[t.key]; j ? g.lineTo(xs(i), ys(v)) : g.moveTo(xs(i), ys(v)); }); g.stroke();
+    g.fillStyle = 'rgba(232,234,223,0.7)'; g.fillText(t.label, left + 2, y0 + 10);
+    const cd = t.weather ? W[gIdx] : plotDay(p); if (cd) { g.fillStyle = t.col; g.textAlign = 'right'; g.fillText(fmt(cd[t.key], t.key === 'bbch' || t.key === 'T' ? 0 : t.key === 'yield' ? 1 : 2), Wc - right - 2, y0 + 10); g.textAlign = 'left'; }
+  });
+  if (sd) for (const e of sd.events) { if (!['N', 'fung', 'herb', 'pgr', 'ins'].includes(e.type)) continue; const x = xs(sd.startGi + e.i); g.fillStyle = { N: '#9fcf6a', fung: '#d9764a', herb: '#b58fd6', pgr: '#e2c46b', ins: '#6ad6c4' }[e.type]; g.beginPath(); g.moveTo(x, 0); g.lineTo(x + 4, 6); g.lineTo(x - 4, 6); g.fill(); }
+  for (const r of dataset) { if (r.g == null) continue; g.fillStyle = '#7fe0ff'; g.fillRect(xs(r.g) - 1, Hc - 18, 2, 4); }
+  const x = xs(gIdx); g.strokeStyle = '#fff'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, Hc - 14); g.stroke();
+}
+chartC.addEventListener('pointerdown', (ev) => { const r = chartC.getBoundingClientRect(); setDay(Math.round((ev.clientX - r.left - 8) / (r.width - 16) * (W.length - 1))); });
+
+// ================================================================ controls
+const MD = (doy) => { const d = new Date(Date.UTC(2025, 0, doy)); return String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0'); };
+const MDinv = (md) => { const [m, d] = md.split('-').map(Number); return Math.round((Date.UTC(2025, m - 1, d) - Date.UTC(2025, 0, 1)) / 864e5) + 1; };
+const mdLabel = (md) => new Date(Date.UTC(2025, +md.slice(0, 2) - 1, +md.slice(3))).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+const G = 'g', PL = 'p', V = 'v';
+const SCHEMA = [
+  ['selPlot', 'Selected plot', [
+    { o: PL, k: 'crop', t: 'select', l: 'Crop', opts: () => Object.entries(S.CROPS).map(([k, v]) => [k, v.name]) },
+    { o: PL, k: 'seedRate', t: 'range', l: 'Seed rate', min: 120, max: 600, step: 10, u: 'seeds/m²' },
+    { o: PL, k: 'sowDOYshift', t: 'range', l: 'Sowing date shift', min: -30, max: 30, step: 1, u: 'd' },
+    { o: PL, k: 'variety.height', t: 'range', l: 'Variety height', min: 0.75, max: 1.25, step: 0.01, u: '×' },
+    { o: PL, k: 'variety.resistance', t: 'range', l: 'Disease resistance', min: 0, max: 1, step: 0.05 },
+    { o: PL, k: 'variety.lodging', t: 'range', l: 'Lodging resistance', min: 0, max: 1, step: 0.05 },
+    { o: PL, k: 'variety.earliness', t: 'range', l: 'Earliness', min: -2, max: 2, step: 0.5 },
+    { o: PL, k: 'N.soil', t: 'range', l: 'Soil mineral N', min: 0, max: 150, step: 5, u: 'kg/ha' },
+    { o: PL, k: 'N.tiller', t: 'range', l: 'N at tillering', min: 0, max: 150, step: 5, u: 'kg/ha' },
+    { o: PL, k: 'N.gs31', t: 'range', l: 'N at stem elongation', min: 0, max: 150, step: 5, u: 'kg/ha' },
+    { o: PL, k: 'N.flag', t: 'range', l: 'N at flag leaf', min: 0, max: 120, step: 5, u: 'kg/ha' },
+    { o: PL, k: 'fung.t1', t: 'check', l: 'Fungicide T1 (BBCH 32)' }, { o: PL, k: 'fung.t2', t: 'check', l: 'Fungicide T2 (BBCH 39)' }, { o: PL, k: 'fung.t3', t: 'check', l: 'Fungicide T3 ear (BBCH 63)' },
+    { o: PL, k: 'herb.autumn', t: 'check', l: 'Herbicide early' }, { o: PL, k: 'herb.spring', t: 'check', l: 'Herbicide spring' },
+    { o: PL, k: 'weedSeedbank', t: 'range', l: 'Weed pressure', min: 0, max: 400, step: 10, u: '/m²' },
+    { o: PL, k: 'insecticide', t: 'check', l: 'Aphid insecticide' }, { o: PL, k: 'pgr.gs31', t: 'check', l: 'Growth regulator BBCH 31' },
+    { o: PL, k: 'irrigation.mode', t: 'select', l: 'Irrigation', opts: () => [['none', 'Rain-fed'], ['auto', 'Automatic (deficit trigger)']] },
+    { o: PL, k: 'tawMul', t: 'range', l: 'Soil water capacity', min: 0.5, max: 1.5, step: 0.05, u: '×' }]],
+  ['weather', 'Season & weather (whole field)', [
+    { o: G, k: 'climate', t: 'select', l: 'Climate', opts: () => Object.entries(S.CLIMATES).map(([k, v]) => [k, v.name]) },
+    { o: G, k: 'year', t: 'range', l: 'Harvest year', min: 2018, max: 2032, step: 1 },
+    { o: G, k: 'seed', t: 'range', l: 'Weather & field seed', min: 1, max: 99, step: 1 },
+    { o: G, k: 'soil', t: 'select', l: 'Soil', opts: () => Object.entries(S.SOILS).map(([k, v]) => [k, v.name]) },
+    { o: G, k: 'tempOffset', t: 'range', l: 'Temperature offset', min: -4, max: 5, step: 0.25, u: '°C' },
+    { o: G, k: 'rainFactor', t: 'range', l: 'Rainfall', min: 0, max: 2, step: 0.05, u: '×' },
+    { o: G, k: 'windMean', t: 'range', l: 'Mean wind', min: 0.5, max: 12, step: 0.5, u: 'm/s', dflt: () => S.CLIMATES[gcfg.climate].wind },
+    { o: G, k: 'cloudBias', t: 'range', l: 'Cloudiness bias', min: -0.5, max: 0.5, step: 0.05 },
+    { o: G, k: 'heatwave.on', t: 'check', l: 'Heat wave' }, { o: G, k: 'heatwave.start', t: 'md', l: '· starts', show: 'heatwave.on' }, { o: G, k: 'heatwave.days', t: 'range', l: '· duration', min: 2, max: 14, step: 1, u: 'd', show: 'heatwave.on' }, { o: G, k: 'heatwave.dT', t: 'range', l: '· intensity', min: 3, max: 14, step: 0.5, u: '°C', show: 'heatwave.on' },
+    { o: G, k: 'drought.on', t: 'check', l: 'Drought spell' }, { o: G, k: 'drought.start', t: 'md', l: '· from', show: 'drought.on' }, { o: G, k: 'drought.end', t: 'md', l: '· to', show: 'drought.on' },
+    { o: G, k: 'storm.on', t: 'check', l: 'Storm event' }, { o: G, k: 'storm.date', t: 'md', l: '· date', show: 'storm.on' }, { o: G, k: 'storm.gust', t: 'range', l: '· gusts', min: 12, max: 34, step: 1, u: 'm/s', show: 'storm.on' }]],
+  ['scene', 'Scene', [
+    { o: V, k: 'hour', t: 'range', l: 'Time of day', min: 4, max: 21, step: 0.25, u: 'h', live: 'env' },
+    { o: V, k: 'windScale', t: 'range', l: 'Wind motion', min: 0, max: 2.5, step: 0.05, u: '×', live: 'env' },
+    { o: V, k: 'precip', t: 'check', l: 'Show rain', live: 'env' }, { o: V, k: 'shadows', t: 'check', l: 'Shadows', live: 'lod' }, { o: V, k: 'dynRes', t: 'check', l: 'Adaptive resolution (keeps it smooth)' },
+    { o: V, k: 'quality', t: 'select', l: 'Render quality', opts: () => [['perf', 'Performance (laptop)'], ['bal', 'Balanced'], ['max', 'Maximum (strong GPU)']], live: 'q' },
+    { o: V, k: 'lod0', t: 'range', l: 'Full-detail radius', min: 2, max: 30, step: 1, u: 'm', live: 'lod' },
+    { o: V, k: 'lod1', t: 'range', l: 'Medium-detail radius', min: 5, max: 60, step: 1, u: 'm', live: 'lod' }]]
+];
+const getO = (o) => o === G ? gcfg : o === PL ? (plots[sel] ? plots[sel].over : null) : view;
+const getP = (o, path) => path.split('.').reduce((a, k) => a == null ? a : a[k], getO(o));
+const setP = (o, path, v) => { const ks = path.split('.'); let a = getO(o); for (let i = 0; i < ks.length - 1; i++) a = a[ks[i]]; a[ks[ks.length - 1]] = v; };
+const ctrlRefresh = [];
+function buildControls() {
+  for (const [hostId, title, items] of SCHEMA) {
+    const host = $(hostId);
+    for (const it of items) {
+      const row = document.createElement('label'); row.className = 'row ' + it.t; const name = document.createElement('span'); name.textContent = it.l; const val = document.createElement('output'); let inp;
+      if (it.t === 'select') { inp = document.createElement('select'); for (const [v, n] of it.opts()) { const o = document.createElement('option'); o.value = v; o.textContent = n; inp.appendChild(o); } }
+      else if (it.t === 'check') { inp = document.createElement('input'); inp.type = 'checkbox'; }
+      else { inp = document.createElement('input'); inp.type = 'range'; if (it.t === 'md') { inp.min = 1; inp.max = 365; inp.step = 1; } else { inp.min = it.min; inp.max = it.max; inp.step = it.step; } }
+      inp.id = 'c_' + it.o + '_' + it.k.replace(/\./g, '_');
+      const refresh = () => { if (!getO(it.o)) return; let v = getP(it.o, it.k); if (v == null && it.dflt) v = it.dflt(); if (it.t === 'check') inp.checked = !!v; else if (it.t === 'md') { inp.value = MDinv(v); val.textContent = mdLabel(v); } else { inp.value = v; if (it.t === 'range') val.textContent = (+v).toFixed(it.step < 0.1 ? 2 : it.step < 1 ? 1 : 0).replace(/\.00?$/, '') + (it.u ? ' ' + it.u : ''); } if (it.show) { const [pk, pv] = it.show.split('='); const sv = getP(it.o, pk); row.hidden = pv ? sv !== pv : !sv; } };
+      const onChange = () => {
+        const v = it.t === 'check' ? inp.checked : it.t === 'select' ? inp.value : it.t === 'md' ? MD(+inp.value) : +inp.value; setP(it.o, it.k, v);
+        if (it.o === PL && it.k === 'crop') { const c = S.CROPS[v]; plots[sel].over.seedRate = c.seedRate; }
+        if (it.o === G && it.k === 'climate') gcfg.windMean = null;
+        ctrlRefresh.forEach(f => f());
+        if (it.o === G) { if (it.k === 'seed') for (const p of plots) p.layout = buildLayout(p); if (it.k === 'soil') soilTexKey = ''; scheduleGlobal(); }
+        else if (it.o === PL) { if (it.k === 'crop') { buildPlotList(); } schedulePlot(); }
+        else if (it.live === 'q') { const Qs = { perf: [3, 12], bal: [5, 28], max: [12, 60] }[v]; view.lod0 = Qs[0]; view.lod1 = Qs[1]; ctrlRefresh.forEach(f => f()); }
+        else if (it.live === 'env') updateEnvironment(); else if (it.live === 'lod') { for (const p of plots) applyLOD(p, p.lod, true); updateEnvironment(); }
+      };
+      inp.addEventListener(it.t === 'range' || it.t === 'md' ? 'input' : 'change', onChange);
+      if (it.t === 'check') { row.classList.add('chk'); row.append(name, inp); } else if (it.t === 'select') row.append(name, inp); else row.append(name, val, inp);
+      host.appendChild(row); ctrlRefresh.push(refresh); refresh();
+    }
+  }
+}
+function bindR(id, key, after, lbl) { const el = $(id); const o = el.parentElement.querySelector('output'); const upd = () => { if (o) o.textContent = lbl ? lbl(view[key]) : view[key]; }; if (el.type === 'checkbox') el.checked = view[key]; else el.value = view[key]; upd(); el.addEventListener(el.tagName === 'SELECT' || el.type === 'checkbox' ? 'change' : 'input', () => { view[key] = el.type === 'checkbox' ? el.checked : el.tagName === 'SELECT' ? (isNaN(+el.value) ? el.value : +el.value) : +el.value; upd(); after && after(); }); }
+function setCamMode(m) {
+  view.camMode = m; controls.enabled = m === 'orbit'; document.querySelectorAll('[data-cam]').forEach(b => b.setAttribute('aria-pressed', b.dataset.cam === m));
+  if (m === 'orbit') { camera.fov = 50; camera.up.set(0, 1, 0); camera.updateProjectionMatrix(); }
+}
+function setDroneUI() {
+  const m = D.mode; $('tMode').textContent = { landed: 'On pad', takeoff: 'Taking off', manual: 'Manual', mission: 'Mission', rth: 'Returning home', landing: 'Landing' }[m] || m;
+  $('btTake').disabled = m !== 'landed' || D.busy; $('btLand').disabled = m === 'landed' || D.busy; $('btHome').disabled = m === 'landed' || D.busy;
+  $('btMis').disabled = D.busy; $('btCamp').disabled = D.busy; $('btAbort').disabled = !D.busy; $('btShot').disabled = m === 'landed' && !view.fast ? false : false;
+}
+function togglePlay() { playing = !playing; $('play').setAttribute('aria-pressed', playing); $('play').textContent = playing ? 'Pause' : 'Play'; }
+function bindUI() {
+  buildControls();
+  $('day').addEventListener('input', (e) => setDay(+e.target.value)); $('play').onclick = togglePlay; $('prev').onclick = () => setDay(gIdx - 1); $('next').onclick = () => setDay(gIdx + 1);
+  document.querySelectorAll('[data-jump]').forEach(b => b.onclick = () => { const p = plots[sel]; const t = +b.dataset.jump; const i = p.sim.days.findIndex(d => d.bbch >= t); if (i >= 0) setDay(p.sim.startGi + i); });
+  document.querySelectorAll('[data-cam]').forEach(b => b.onclick = () => setCamMode(b.dataset.cam));
+  const rebuild = () => { buildField(); showMission(); };
+  bindR('fRows', 'rows', rebuild); bindR('fCols', 'cols', rebuild, v => v + ` (${view.rows * view.cols} plots)`); bindR('fLx', 'plotX', rebuild, v => v + ' m'); bindR('fLz', 'plotZ', rebuild, v => v + ' m');
+  $('fRows').addEventListener('input', () => { $('fCols').dispatchEvent(new Event('input')); });
+  bindR('fDesign', 'design', rebuild); bindR('fSeed', 'designSeed', rebuild);
+  $('btShuffle').onclick = () => { view.designSeed = 1 + Math.floor(Math.random() * 999); $('fSeed').value = view.designSeed; $('fSeed').dispatchEvent(new Event('input')); };
+  const mis = () => showMission();
+  bindR('dAlt', 'alt', mis, v => v.toFixed(1) + ' m'); bindR('dSpeed', 'speed', mis, v => v.toFixed(1) + ' m/s'); bindR('dOvF', 'overlapF', mis, v => Math.round(v * 100) + '%'); bindR('dOvS', 'overlapS', mis, v => Math.round(v * 100) + '%');
+  bindR('dFov', 'hfov', mis, v => v + '°'); bindR('dGim', 'gimbal', null, v => v + '°'); bindR('dArea', 'area', mis); bindR('dFast', 'fast'); bindR('dRandH', 'randHour'); bindR('dAwn', 'exAwns'); bindR('dMinPx', 'exMinPx', null, v => v + ' px');
+  bindR('dRes', 'capW', () => { view.capH = Math.round(view.capW * 0.75); showMission(); }, v => `${v} × ${Math.round(v * 0.75)}`);
+  bindR('dTile', 'tile', null, v => v ? `${v} px patches` : 'full frames');
+  bindR('dPip', 'pip', () => setCamMode(view.camMode));
+  const dl = (v) => W ? dateStr(W[clamp(v, 0, W.length - 1)].date) : '';
+  bindR('cFrom', 'campFrom', null, dl); bindR('cTo', 'campTo', null, dl); bindR('cEvery', 'campEvery', null, v => `every ${v} d`);
+  $('btTake').onclick = takeoff; $('btLand').onclick = land; $('btHome').onclick = returnHome;
+  $('btMis').onclick = () => runMission(); $('btCamp').onclick = runCampaign; $('btAbort').onclick = () => { D.abort = true; };
+  $('btShot').onclick = () => capture({ mission: 0 }); $('dlBtn').onclick = downloadDataset; $('clrBtn').onclick = () => { dataset.length = 0; truth.clear(); updateDatasetUI(); drawCharts(); setStatus('Cleared.'); };
+  $('panelBtn').onclick = () => document.body.classList.toggle('panel-open');
+  $('hudBtn').onclick = () => { const c = document.querySelector('.hud.a').classList.toggle('mini'); $('hudBtn').textContent = c ? 'More' : 'Less'; };
+  canvas.addEventListener('pointerdown', (e) => { canvas._pd = [e.clientX, e.clientY]; });
+  canvas.addEventListener('pointerup', (e) => { if (!canvas._pd || Math.hypot(e.clientX - canvas._pd[0], e.clientY - canvas._pd[1]) > 4 || view.camMode !== 'orbit') return; const r = canvas.getBoundingClientRect(); const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), camera); const hits = ray.intersectObjects(plots.map(p => p.pick)); if (hits.length) selectPlot(hits[0].object.userData.plot, false); });
+}
+
+// ================================================================ PiP (drone camera feed)
+const pipRT = new THREE.WebGLRenderTarget(384, 288, { type: THREE.HalfFloatType, samples: 2 });
+const pipScene = new THREE.Scene(), pipCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+pipScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ map: pipRT.texture, depthTest: false, depthWrite: false })));
+let pipN = 0;
+function renderPip() {
+  // drone feed: re-rendered into a small target every 4th frame, blitted to the corner every frame
+  const r = canvas.getBoundingClientRect(); const pw = Math.min(340, r.width * 0.32), ph = pw * view.capH / view.capW; const pad_ = 12, yb = pad_ + 22;
+  if (pipN++ % 4 === 0) { const cam = dcamPose(); const restore = hideForCapture(); renderer.setRenderTarget(pipRT); renderer.render(scene, cam); renderer.setRenderTarget(null); restore(); }
+  renderer.autoClear = false; renderer.setScissorTest(true); const x = r.width - pw - pad_; renderer.setScissor(x, yb, pw, ph); renderer.setViewport(x, yb, pw, ph); renderer.render(pipScene, pipCam);
+  renderer.setScissorTest(false); renderer.setViewport(0, 0, r.width, r.height); renderer.autoClear = true;
+  const wrap = $('pipWrap'); wrap.style.width = pw + 'px'; wrap.style.height = ph + 'px'; wrap.style.bottom = yb + 'px';
+}
+
+// ================================================================ main loop
+const clock = new THREE.Clock(); let fpsAcc = 0, fpsN = 0, playAcc = 0;
+function resize() { const r = canvas.parentElement.getBoundingClientRect(); renderer.setSize(r.width, r.height, false); camera.aspect = r.width / Math.max(1, r.height); camera.updateProjectionMatrix(); drawCharts(); }
+new ResizeObserver(resize).observe(canvas.parentElement);
+function updateTelemetry() { const fp = footprint(Math.max(0.1, D.pos.y)); $('tAlt').textContent = fmt(D.pos.y, 1) + ' m'; $('tSpd').textContent = fmt(D.vel.length(), 1) + ' m/s'; $('tBat').textContent = fmt(D.battery) + '%'; $('tGsd').textContent = fmt(fp.w / view.capW * 1000, 2) + ' mm/px'; }
+function updateFootprint() { const cam = dcamPose(); const ndc = [[-1, -1], [1, -1], [1, 1], [-1, 1]]; const a = footLine.geometry.attributes.position.array; const ray = new THREE.Ray(); ndc.forEach(([x, y], i) => { const v = new THREE.Vector3(x, y, 0.5).unproject(cam); ray.set(cam.position, v.sub(cam.position).normalize()); const t = ray.direction.y < -1e-3 ? (0.02 - ray.origin.y) / ray.direction.y : 30; const pt = ray.at(Math.min(t, 40), new THREE.Vector3()); a.set([pt.x, 0.03, pt.z], i * 3); }); footLine.geometry.attributes.position.needsUpdate = true; footLine.visible = D.mode !== 'landed'; }
+function loop() {
+  const dt = Math.min(0.1, clock.getDelta());
+  if (!window.__pause) frame(dt);
+  requestAnimationFrame(loop);
+}
+function frame(dt) {
+  {
+    U.uTime.value += dt; droneStep(dt); updateFootprint();
+    if (view.camMode === 'drone') { dcamPose(camera); camera.aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight); camera.fov = vfov(); camera.updateProjectionMatrix(); }
+    else if (view.camMode === 'chase') { const back = new THREE.Vector3(-Math.cos(D.yaw), 0, Math.sin(D.yaw)); const want = D.pos.clone().addScaledVector(back, 2.2).add(new THREE.Vector3(0, 1.1, 0)); camera.position.lerp(want, Math.min(1, dt * 3)); camera.up.set(0, 1, 0); camera.lookAt(D.pos); camera.fov = 55; camera.updateProjectionMatrix(); }
+    else controls.update();
+    if (playing && !D.busy) { playAcc += dt; if (playAcc > 0.25 && !plots.some(p => p.dirty && p.lod < 2)) { playAcc = 0; if (gIdx >= W.length - 1) togglePlay(); else setDay(gIdx + 1); } }
+    scheduler(D.busy ? 4 : 8); updateShadowCam();
+    if (rain.visible) { const a = rain.geometry.attributes.position.array; for (let i = 0; i < RAIN_N; i++) { let y = a[i * 6 + 1] - dt * 9; if (y < 0) y += 20; a[i * 6 + 1] = y; a[i * 6 + 4] = y + 0.35; } rain.geometry.attributes.position.needsUpdate = true; rain.position.set(camera.position.x, 0, camera.position.z); }
+    drone.g.visible = view.camMode !== 'drone';
+    renderer.render(scene, camera);
+    const tris = renderer.info.render.triangles;
+    const pipOn = view.pip && view.camMode !== 'drone' && D.mode !== 'landed'; $('pipWrap').hidden = !pipOn; if (pipOn) renderPip();
+    fpsAcc += dt; fpsN++;
+    if (fpsAcc > 1) {
+      const fps = fpsN / fpsAcc; updateTelemetry();
+      // dynamic resolution: keep the view smooth on weaker GPUs
+      if (view.dynRes) { const target = fps < 35 ? prNow * 0.85 : fps > 55 ? prNow * 1.1 : prNow; const nr = clamp(target, 0.5, PR_MAX); if (Math.abs(nr - prNow) > 0.02) { prNow = nr; renderer.setPixelRatio(prNow); resize(); } }
+      $('fps').textContent = `${Math.round(fps)} fps · ${(tris / 1e6).toFixed(1)} M tris · ${Math.round(prNow * 100)}% res`; fpsAcc = 0; fpsN = 0;
+    }
+  }
+}
+
+// ================================================================ boot
+bindUI();
+buildField();
+{ const i = W.findIndex(d => d.date.getUTCMonth() === 5 && d.date.getUTCDate() === 20); gIdx = i > 0 ? i : 300; view.campFrom = W.findIndex(d => d.date.getUTCMonth() === 4 && d.date.getUTCDate() === 25); view.campTo = W.findIndex(d => d.date.getUTCMonth() === 7 && d.date.getUTCDate() === 5); ['cFrom', 'cTo'].forEach(id => { $(id).max = W.length - 1; }); $('cFrom').value = view.campFrom; $('cTo').value = view.campTo; $('cFrom').dispatchEvent(new Event('input')); $('cTo').dispatchEvent(new Event('input')); }
+if (innerWidth < 600) { document.querySelector('.hud.a').classList.add('mini'); $('hudBtn').textContent = 'More'; }
+selectPlot(7, false); setDay(gIdx); renderEvents(); setCamMode('orbit'); setDroneUI(); showMission(); updateDatasetUI(); resize(); loop();
+window.__fs = { captureImpostor, frame, dcamPose, showMission, view, gcfg, plots, D, camera, renderer, scene, setDay, setCamMode, selectPlot, runMission, capture, flushAll, buildField, dataset, takeoff, downloadDataset, renderOnce: () => { scheduler(1e9); updateShadowCam(); renderer.render(scene, camera); }, get gIdx() { return gIdx; }, controls };
+
+</script>
+</body>
+</html>
