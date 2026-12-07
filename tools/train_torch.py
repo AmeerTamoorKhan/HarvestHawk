@@ -15,7 +15,7 @@ Usage:
 
 Options mirror the Train & test tab; see the Docs tab ("Train & test -> Python trainer").
 """
-import argparse, io, json, math, os, random, time, zipfile
+import argparse, inspect, io, json, math, os, platform, random, time, zipfile
 import numpy as np
 import torch, torch.nn as nn, torch.nn.functional as F
 from PIL import Image
@@ -204,7 +204,9 @@ def main():
     ap.add_argument('--workers', type=int, default=min(8, os.cpu_count() or 2))
     A = ap.parse_args()
     random.seed(A.seed); np.random.seed(A.seed); torch.manual_seed(A.seed)
-    dev = A.device if A.device != 'auto' else ('cuda' if torch.cuda.is_available() else 'mps' if torch.backends.mps.is_available() else 'cpu')
+    apple_mps = torch.backends.mps.is_available() and platform.machine() == 'arm64'  # MPS on Intel-Mac AMD GPUs is unreliable: opt in with --device mps
+    dev = A.device if A.device != 'auto' else ('cuda' if torch.cuda.is_available() else 'mps' if apple_mps else 'cpu')
+    if dev == 'cpu': torch.set_num_threads(os.cpu_count() or 4)
 
     data = [s for z in A.zips for s in read_zip(z)]
     if not data: raise SystemExit('No images/ + instances/ pairs found — pass HarvestHawk dataset .zip files.')
@@ -250,7 +252,8 @@ def main():
     try:
         op = os.path.join(A.out, 'ear_unet.onnx')
         torch.onnx.export(model, torch.zeros(1, 3, 256, 256), op, input_names=['rgb'], output_names=['ear_fg_boundary'],
-                          dynamic_axes={'rgb': {2: 'h', 3: 'w'}, 'ear_fg_boundary': {2: 'h', 3: 'w'}}, opset_version=17, dynamo=False)
+                          dynamic_axes={'rgb': {2: 'h', 3: 'w'}, 'ear_fg_boundary': {2: 'h', 3: 'w'}}, opset_version=17,
+                          **({'dynamo': False} if 'dynamo' in inspect.signature(torch.onnx.export).parameters else {}))
         print('wrote', op, '(input NCHW RGB in [0,1], H and W divisible by 8)')
     except Exception as e:
         print('ONNX export skipped:', e)
