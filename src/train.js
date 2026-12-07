@@ -274,7 +274,7 @@ async function agFetch(path, opt = {}) {
   try { const r = await fetch(AGENT + path, { ...opt, signal: ctl.signal, headers: { ...(opt.headers || {}), 'X-HH-Key': $('rgKey').value } }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.status); return j; }
   finally { clearTimeout(t); }
 }
-const AG_HELP = 'One-time setup on this computer: <code>uv tool install google-colab-cli</code>, <code>colab sessions</code> (sign in), then in the HarvestHawk folder <code>python3 tools/hh_gpu.py install --site ' + location.origin + '</code>. Use Chrome and allow “local network access” if asked. <a href="#docs">Details</a>';
+const AG_HELP = 'One-time setup on this computer: <code>uv tool install google-colab-cli</code>, <code>colab sessions</code> (sign in), then in the HarvestHawk folder <code>python3 tools/hh_gpu.py install --site ' + location.origin + '</code>. Use Chrome and allow “local network access” if asked. <a href="#doc-gpu" onclick="event.preventDefault();document.getElementById(\'rgGuide\').click()">Setup guide</a>';
 async function agCheck() {
   try { const h = await agFetch('/hello'); AG.ok = true; $('agInfo').textContent = h.colab ? 'GPU helper ready on this computer.' : 'GPU helper running, but the Colab CLI is missing: uv tool install google-colab-cli'; const st = await agFetch('/state'); agShow(st); if (st.state === 'starting') agPoll(); }
   catch (e) { AG.ok = false; $('agInfo').innerHTML = /claude\.ai|claudeusercontent/.test(location.host) ? 'The claude.ai preview cannot reach this computer — open your deployed HarvestHawk site to use the GPU.' : (/not allowed/.test(e.message) ? e.message + '. ' : 'GPU helper not found. ') + AG_HELP; }
@@ -363,6 +363,7 @@ function bind() {
   const hg = /[#&]gpu=(https:\/\/[a-z0-9.-]+\.trycloudflare\.com)/i.exec('#' + (window.__hhGpu || '') + location.hash); // from tools/hh_gpu.py --site
   if (hg) { RG.url = hg[1]; try { localStorage.setItem('hh_rg_url', RG.url); } catch { } setTimeout(() => $('rgKey').focus(), 300); status('rgInfo', 'GPU address received from hh_gpu.py — enter the password and click Connect.'); setTimeout(() => { const d = $('rgUrl').closest('details'); if (d) d.open = true; }, 0); }
   $('rgUrl').value = RG.url; $('rgConnect').onclick = rgConnect; $('rgKey').onkeydown = (e) => { if (e.key === 'Enter') (AG.ok ? agStart() : rgConnect()); };
+  $('rgGuide').onclick = (e) => { e.preventDefault(); HH.setTab('docs'); setTimeout(() => { const d = document.getElementById('doc-gpu'); if (d) d.scrollIntoView({ block: 'start' }); }, 80); };
   $('agStart').onclick = agStart; $('agStop').onclick = agStop; agCheck();
   $('rgTrain').onclick = rgTrain; $('rgStop').onclick = async () => { try { await rgFetch('/stop', { method: 'POST' }); status('rgInfo', 'Stopping after the current step — the best weights so far will be downloaded…'); } catch (e) { status('rgInfo', e.message); } };
   rgUI();

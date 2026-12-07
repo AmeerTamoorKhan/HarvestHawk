@@ -115,6 +115,43 @@
       ['Train / Stop', '—', 'Stop keeps the best weights found so far.'],
       ['Remote GPU (Google Colab)', 'address · password', 'Trains on a Colab GPU instead of this computer. <b>From the site (recommended):</b> once, on this computer, install Google’s Colab CLI (<code>uv tool install google-colab-cli</code>), sign in with <code>colab sessions</code>, and run <code>python3 tools/hh_gpu.py install --site &lt;your HarvestHawk address&gt;</code> in the HarvestHawk folder. This adds a small helper that runs in the background (macOS login item, only reachable from this computer and only from that site). Then: enter the password, pick the GPU, <b>Start Colab GPU</b> (about 1–2 min), <b>Train on remote GPU</b>, and <b>Release GPU</b> when done so no compute units are wasted. Remove the helper with <code>hh_gpu.py uninstall</code>. Use Chrome and allow local-network access if asked. <b>From a terminal:</b> install Google’s Colab CLI (<code>uv tool install google-colab-cli</code>, Linux/macOS), sign in once with <code>colab sessions</code>, then run <code>python3 tools/hh_gpu.py up --site &lt;your HarvestHawk address&gt;</code> (<code>--gpu L4|A100|H100</code> with the matching Colab plan). It provisions the GPU, installs the server, opens the tunnel and opens HarvestHawk with the address filled in; keep it running while training and press Ctrl-C (or <code>hh_gpu.py down</code>) to release the GPU. <b>Or from the browser:</b> open <code>tools/colab_gpu.ipynb</code> in Colab (the link in the panel) with the Google account that has the GPU quota, choose Runtime → Change runtime type → GPU, store the password as the Colab secret <code>HH_PASSWORD</code> (or type it when asked) and Run all. The last cell prints a <code>https://….trycloudflare.com</code> address. Paste it here, enter the same password and click Connect; the panel shows the GPU. <b>Train on remote GPU</b> uploads the loaded dataset .zip (or this session’s captures) in 48 MB parts, trains with the settings above (at least 300 steps per epoch and batch 16 on the GPU), shows progress in the chart and loads the finished model automatically. Stop keeps the best weights. Every request carries the password and wrong ones are delayed and locked out after 10 tries. The password is never stored in the site, the repository or the notebook; the browser keeps only the address. The address changes each time the notebook restarts. Use the deployed site, because the claude.ai preview blocks connections to other servers.'],
       ['Chart', '—', 'Orange: training loss (scaled). Blue: validation pixel IoU. Green: validation instance F1. Gold: panoptic quality.']] },
+    { id: 'gpu', title: 'Train & test · Set up your own Colab GPU', text: `
+<p>Anyone with a Google account can train HarvestHawk models on their own Colab GPU. Training runs on Google's machine and uses that account's Colab plan and compute units. Your data, settings, progress chart and the finished model stay in this page. You choose your own password. It protects your GPU server and is never stored in this site or its code.</p>
+<h3>Option A · Start the GPU from this page (macOS or Linux, recommended)</h3>
+<p><b>One-time setup</b>, in Terminal:</p>
+<ol class="flow">
+<li>Install <a href="https://docs.astral.sh/uv/" target="_blank" rel="noopener">uv</a> if you do not have it: <code>curl -LsSf https://astral.sh/uv/install.sh | sh</code>, then open a new Terminal window.</li>
+<li>Install Google's Colab CLI: <code>uv tool install google-colab-cli</code></li>
+<li>Sign in once: <code>colab sessions</code>. Open the link it prints, sign in with the Google account whose Colab plan you want to use, allow access and paste the code back.</li>
+<li>Download HarvestHawk to your home folder (not a synced cloud folder): <code>git clone https://github.com/AmeerTamoorKhan/HarvestHawk ~/HarvestHawk</code></li>
+<li>Install the helper: <code>cd ~/HarvestHawk && python3 tools/hh_gpu.py install</code>. On macOS it runs in the background and starts at login. On Linux, run <code>python3 tools/hh_gpu.py agent</code> instead, for example as a systemd user service. If you use HarvestHawk at another address, add <code>--site https://that-address</code>.</li>
+</ol>
+<p><b>Every time you train</b>, in Chrome:</p>
+<ol class="flow">
+<li>Open Train &amp; test and load your data (step 1). The Remote GPU panel should say <i>GPU helper ready on this computer</i>.</li>
+<li>Type a password of your choice (8+ characters) and pick a GPU. T4 uses the fewest compute units; L4 is a good default on Colab Pro; A100/H100 cost much more and are rarely needed for this small model.</li>
+<li>Click <b>Start Colab GPU</b>. It takes 1–3 minutes. Allow local-network access if Chrome asks. The panel shows the GPU name when connected.</li>
+<li>Click <b>Train on remote GPU</b>. Progress appears in step 3 and the finished model loads automatically.</li>
+<li>Test in step 4, save in step 5, then click <b>Release GPU</b> so you stop using compute units.</li>
+</ol>
+<h3>Option B · Colab notebook (any computer, including Windows)</h3>
+<ol class="flow">
+<li>Open <a href="https://colab.research.google.com/github/AmeerTamoorKhan/HarvestHawk/blob/main/tools/colab_gpu.ipynb" target="_blank" rel="noopener">the HarvestHawk Colab notebook</a> while signed in to your Google account.</li>
+<li>Runtime → Change runtime type → GPU.</li>
+<li>Optional: in 🔑 Secrets, add <code>HH_PASSWORD</code> with your password and allow notebook access. Otherwise the notebook asks for it.</li>
+<li>Runtime → Run all. The last cell prints a <code>https://….trycloudflare.com</code> address. Keep the tab open.</li>
+<li>Here, open <i>Connect manually</i> in the Remote GPU panel, paste the address, type the same password and click <b>Connect</b>, then <b>Train on remote GPU</b>.</li>
+</ol>
+<h3>Troubleshooting</h3>
+<ul>
+<li><b>“GPU helper not found”</b> — the helper is not running: repeat <code>python3 tools/hh_gpu.py install</code>. Log: <code>~/Library/Logs/harvesthawk-gpu.log</code> (macOS).</li>
+<li><b>“Waiting for the tunnel” for minutes</b> — your computer may have cached the new address as missing. On macOS run <code>sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder</code> (asks for your Mac login password), then click <b>Reconnect</b>.</li>
+<li><b>Wrong GPU type</b> — an already running session is reused. Click <b>Release GPU</b>, choose the GPU, then <b>Start Colab GPU</b>.</li>
+<li><b>Session ended</b> — Colab stops idle or very long sessions. Click <b>Start Colab GPU</b> again.</li>
+<li><b>Update HarvestHawk</b> — <code>cd ~/HarvestHawk && git pull && python3 tools/hh_gpu.py install</code>.</li>
+<li><b>Remove everything</b> — <code>python3 tools/hh_gpu.py uninstall</code>, then delete <code>~/HarvestHawk</code>.</li>
+<li>Only Chrome or Edge can reach the helper from this site, and the claude.ai preview of HarvestHawk cannot. Use the deployed site.</li>
+</ul>` },
     { id: 'post', title: 'Train & test · Decoding and testing', rows: [
       ['Ear threshold', '0.1–0.9 · default 0.5', 'Probability above which a pixel counts as ear. Lower = more recall, more false positives.'],
       ['Boundary threshold', '0.1–0.9 · default 0.5', 'Boundary probability above which a pixel splits ears. Lower = more splitting of touching ears.'],
