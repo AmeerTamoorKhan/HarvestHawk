@@ -150,7 +150,8 @@
 <li><b>“Waiting for the tunnel” for minutes</b> — your computer may have cached the new address as missing. On macOS run <code>sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder</code> (asks for your Mac login password), then click <b>Reconnect</b>.</li>
 <li><b>Wrong GPU type</b> — an already running session is reused. Click <b>Release GPU</b>, choose the GPU, then <b>Start Colab GPU</b>.</li>
 <li><b>“CUDA out of memory”</b> — YOLO keeps all ear masks of a batch on the GPU; if memory runs out it restarts automatically with half the batch size. You can also lower <i>Batch size</i> or use YOLO26-seg size n.</li>
-<li><b>Session ended</b> — Colab stops idle or very long sessions. Click <b>Start Colab GPU</b> again.</li>
+<li><b>Long training runs</b> — while the GPU is up, the helper keeps the Colab kernel active (Colab reclaims idle runtimes) and replaces the web tunnel if it drops; the page follows the job to the new address by itself and keeps retrying for 15 minutes. Keep the Mac awake (System Settings → Battery/Energy → prevent sleeping) during long runs, because the helper runs on it.</li>
+<li><b>Session ended</b> — Colab still ends runtimes at its plan’s maximum session length or when no GPU time is left; the run in progress is then lost. Click <b>Start Colab GPU</b> again.</li>
 <li><b>Update HarvestHawk</b> — <code>cd ~/HarvestHawk && git pull && python3 tools/hh_gpu.py install</code>.</li>
 <li><b>Remove everything</b> — <code>python3 tools/hh_gpu.py uninstall</code>, then delete <code>~/HarvestHawk</code>.</li>
 <li>Only Chrome or Edge can reach the helper from this site, and the claude.ai preview of HarvestHawk cannot. Use the deployed site.</li>

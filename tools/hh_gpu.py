@@ -64,7 +64,10 @@ def _alive(u):
         return e.code in (401, 429)   # the server answered through the tunnel
     except Exception:
         return False
-if not g.get('_hh_url') or g['_hh_tun'].poll() is not None or not _alive(g['_hh_url']):
+def _hh_ensure_tunnel():
+    """(re)open the Cloudflare tunnel if it is missing, dead or unreachable; returns a status word"""
+    g = globals()
+    if g.get('_hh_url') and g['_hh_tun'].poll() is None and _alive(g['_hh_url']): return 'ok'
     if g.get('_hh_tun') and g['_hh_tun'].poll() is None: g['_hh_tun'].kill()
     tun = subprocess.Popen(['cloudflared', 'tunnel', '--no-autoupdate', '--url', 'http://localhost:8765'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     url = None; reg = False; t0 = time.time()
@@ -75,14 +78,29 @@ if not g.get('_hh_url') or g['_hh_tun'].poll() is not None or not _alive(g['_hh_
         if (url and reg) or time.time() - t0 > 60: break
     threading.Thread(target=lambda: [None for _ in tun.stdout], daemon=True).start()  # keep draining the pipe
     g['_hh_tun'], g['_hh_url'] = tun, url
-    ok = False
     for _ in range(10):   # short end-to-end check (about 30 s at most)
-        if url and _alive(url): ok = True; break
+        if url and _alive(url): return 'ok (new address)'
         time.sleep(2)
-    print('HH_TUNNEL', 'ok' if ok else ('registered' if reg else 'not registered'))
+    return 'registered' if reg else 'not registered'
+print('HH_TUNNEL', _hh_ensure_tunnel())
 print('HH_GPU', gpu_server.gpu_info()['name'])
 print('HH_URL', g['_hh_url'])
 '''
+
+
+KEEP = r"""
+import sys, time
+gs = sys.modules.get('gpu_server')
+st = '?'
+if '_hh_ensure_tunnel' in globals():
+    st = _hh_ensure_tunnel()
+print('HH_URL', globals().get('_hh_url'))
+print('HH_TUNNEL', st)
+t0 = time.time()
+while gs is not None and gs.STATE['state'] == 'running' and time.time() - t0 < 170:
+    time.sleep(5)
+print('HH_STATE', gs.STATE['state'] if gs else 'none')
+"""
 
 
 def colab(*args, stdin=None, check=True):
@@ -218,11 +236,26 @@ def agent_job(gpu_type, key):
 
 
 def keepalive():
+    """while a runtime is up: keep its kernel active (busy-waits in 3-min cells during training,
+    a short cell every 2 min otherwise) and repair / re-learn the tunnel address"""
     while True:
-        time.sleep(240)
-        if AG['state'] == 'up':
-            if not have_session():
-                with AG_LOCK: AG.update(state='off', url=None, gpu=None, msg='The Colab runtime ended (idle limit or session cap).')
+        time.sleep(5 if AG['state'] == 'up' else 30)
+        if AG['state'] != 'up': continue
+        try:
+            r = subprocess.run(['colab', 'exec', '-s', SESSION], input=KEEP, text=True, capture_output=True, timeout=400)
+            out = r.stdout + r.stderr
+            u = re.search(r'HH_URL (https://\S+)', out); st = re.search(r'HH_STATE (\S+)', out)
+            if u and u.group(1) != AG['url']:
+                with AG_LOCK: AG['url'] = u.group(1)
+                print(time.strftime('%H:%M:%S'), 'tunnel replaced:', u.group(1), flush=True)
+            if r.returncode and not have_session():
+                with AG_LOCK: AG.update(state='off', url=None, gpu=None, msg='The Colab runtime ended (Colab session limit or it was released).')
+                print(time.strftime('%H:%M:%S'), 'runtime ended', flush=True); continue
+            if not (st and st.group(1) == 'running'): time.sleep(115)   # idle: light keep-alive every ~2 min
+        except subprocess.TimeoutExpired:
+            pass
+        except Exception as e:
+            print(time.strftime('%H:%M:%S'), 'keepalive error', e, flush=True); time.sleep(60)
 
 
 def agent(a):

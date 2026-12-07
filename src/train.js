@@ -355,12 +355,19 @@ async function rgPoll() {
   while (RG.polling) {
     await sleep(3000);
     try {
-      const j = await (await rgFetch('/status?since=' + RG.logLen)).json(); errs = 0;
+      const j = await (await rgFetch('/status?since=' + RG.logLen, { signal: AbortSignal.timeout(20000) })).json(); errs = 0;
       RG.logLen = j.logLen; const last = j.log.at(-1); if (last) status('trStatus', 'Remote GPU · ' + last.slice(9));
       S_.hist = j.hist.filter(h => h.epoch <= h.epochs).map(h => ({ loss: h.loss, iou: h.iou, F1: h.F1, PQ: h.PQ })); drawTrainChart();
       if (j.state === 'done') { status('rgInfo', 'Finished — downloading the model…'); const b = await (await rgFetch('/model')).blob(); RG.polling = false; S_.busy = false; await loadModel(new File([b], T.model === 'yolo' ? 'harvesthawk_model_yolo.zip' : 'harvesthawk_model_torch.zip')); status('rgInfo', `Done in ${(j.elapsed / 60).toFixed(1)} min · model loaded — test it in step 4, save it in step 5.`); break; }
       if (j.state === 'error' || j.state === 'idle') { status('rgInfo', j.state === 'error' ? 'Remote training failed: ' + j.error : 'The server has no running job.'); break; }
-    } catch (e) { if (++errs >= 5) { status('rgInfo', 'Lost the GPU server: ' + e.message); break; } }
+    } catch (e) {
+      // training keeps running on Colab; the tunnel may have been replaced — ask the helper for the current address and keep trying for 15 min
+      errs++; let moved = false;
+      if (AG.ok) { try { const st = await agFetch('/state'); if (st.state === 'up' && st.url && st.url !== RG.url) { RG.url = st.url; $('rgUrl').value = st.url; try { localStorage.setItem('hh_rg_url', RG.url); } catch { } moved = true; } else if (st.state === 'off') { status('rgInfo', 'The Colab runtime ended: ' + (st.msg || '') + ' Start the GPU again and retrain (the run was lost with the runtime).'); break; } } catch { } }
+      status('rgInfo', moved ? 'Tunnel replaced — reconnected to the running job…' : `Connection to the GPU interrupted — retrying (${Math.round(errs * 3 / 60 * 10) / 10} min); training continues on Colab…`);
+      if (moved) errs = 0;
+      if (errs * 3 > 900) { status('rgInfo', 'Lost the GPU server for 15 minutes: ' + e.message + ' — click Start Colab GPU to reconnect; a finished model can still be downloaded.'); break; }
+    }
   }
   RG.polling = false; S_.busy = false; setBusyUI(false); rgUI();
 }
