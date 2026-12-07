@@ -44,13 +44,18 @@ sh('pip -q install scipy pillow onnx')
 if not os.path.exists('/usr/local/bin/cloudflared'):
     sh('wget -q -O /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 && chmod +x /usr/local/bin/cloudflared')
 sys.path.insert(0, '/content/HarvestHawk/tools')
-import importlib, gpu_server
-gpu_server = importlib.reload(gpu_server)
+import importlib
 g = globals()
-if not g.get('_hh_httpd'):
-    g['_hh_httpd'] = gpu_server.serve(8765, password={pw!r}, background=True)
+old = sys.modules.get('gpu_server')   # reload() keeps the module object, so this is what a running server uses
+if old is not None and old.STATE['state'] == 'running':
+    old.PASSWORD = {pw!r}                       # a job is running: keep that server and its code
 else:
-    gpu_server.PASSWORD = {pw!r}
+    if g.get('_hh_httpd'):
+        g['_hh_httpd'].shutdown(); g['_hh_httpd'].server_close()
+    import train_torch, gpu_server
+    importlib.reload(train_torch); gpu_server = importlib.reload(gpu_server)   # pick up the code just pulled
+    g['_hh_httpd'] = gpu_server.serve(8765, password={pw!r}, background=True)
+import gpu_server
 import urllib.request, urllib.error
 def _alive(u):
     try:

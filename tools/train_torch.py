@@ -120,6 +120,71 @@ class Crops(torch.utils.data.IterableDataset):
         while True: yield sample(s.tr[rng.randrange(len(s.tr))], s.C, s.aug, s.jit, s.eb, rng)
 
 
+class GPUBatcher:
+    """Builds augmented training batches directly on the training device (GPU): all images live
+    in device memory, crops/zoom/flip/rotation are one grid_sample call, colour jitter, blur,
+    noise and targets are tensor ops. Matches sample() / the browser augmentation."""
+    def __init__(s, tr, C, aug, jit, ear_bias, dev, seed=1):
+        s.C, s.aug, s.jit, s.eb, s.dev = C, aug, jit, ear_bias, dev
+        s.g = torch.Generator(device='cpu').manual_seed(seed)
+        Hm = max(t['ids'].shape[0] for t in tr); Wm = max(t['ids'].shape[1] for t in tr); N = len(tr)
+        img = torch.zeros(N, 4, Hm, Wm, dtype=torch.uint8); ids = torch.zeros(N, 1, Hm, Wm, dtype=torch.float32)
+        fg_idx, fg_off = [], [0]
+        for i, t in enumerate(tr):
+            H, W = t['ids'].shape
+            img[i, :3, :H, :W] = torch.from_numpy(np.ascontiguousarray(t['rgb'].transpose(2, 0, 1))); img[i, 3, :H, :W] = 255
+            ids[i, 0, :H, :W] = torch.from_numpy(t['ids'].astype(np.float32))  # ids < 2^24 are exact in float32
+            f = np.flatnonzero(t['ids']); fg_idx.append(torch.from_numpy(f)); fg_off.append(fg_off[-1] + len(f))
+        s.img, s.ids = img.to(dev), ids.to(dev)
+        s.WH = torch.tensor([[t['ids'].shape[1], t['ids'].shape[0]] for t in tr], dtype=torch.float32)
+        s.fg_idx = torch.cat(fg_idx) if fg_idx else torch.zeros(0, dtype=torch.long); s.fg_off = torch.tensor(fg_off)
+        s.N, s.Hm, s.Wm = N, Hm, Wm
+        u = torch.arange(C, dtype=torch.float32, device=dev) + 0.5
+        s.u = u
+
+    def rand(s, *shape): return torch.rand(*shape, generator=s.g)
+
+    @torch.no_grad()
+    def __call__(s, B):
+        C, a, dev = s.C, s.aug, s.dev
+        b = torch.randint(0, s.N, (B,), generator=s.g); W, H = s.WH[b, 0], s.WH[b, 1]
+        z = torch.exp((s.rand(B) * 2 - 1) * math.log(1 + s.jit)); span = C * z
+        cx, cy = s.rand(B) * W, s.rand(B) * H
+        n_fg = s.fg_off[b + 1] - s.fg_off[b]; use = (s.rand(B) < s.eb) & (n_fg > 0)
+        if use.any():
+            k = s.fg_off[b] + (s.rand(B) * n_fg.clamp(min=1)).long().clamp(max=(n_fg - 1).clamp(min=0))
+            p = s.fg_idx[k.clamp(max=max(0, len(s.fg_idx) - 1))].float() if len(s.fg_idx) else torch.zeros(B)
+            cx = torch.where(use, p % W, cx); cy = torch.where(use, torch.div(p, W, rounding_mode='floor'), cy)
+        x0 = (cx - span / 2 + (s.rand(B) - .5) * span * .6).clamp(min=0); x0 = torch.minimum(x0, (W - span).clamp(min=0))
+        y0 = (cy - span / 2 + (s.rand(B) - .5) * span * .6).clamp(min=0); y0 = torch.minimum(y0, (H - span).clamp(min=0))
+        # sampling grid in source pixels, then flips / transpose per sample
+        uu = s.u.view(1, 1, C).expand(B, C, C); vv = s.u.view(1, C, 1).expand(B, C, C)
+        rot = (s.rand(B) < .5).to(dev).view(B, 1, 1); fx_ = (s.rand(B) < .5).to(dev).view(B, 1, 1); fy_ = (s.rand(B) < .5).to(dev).view(B, 1, 1)
+        uu, vv = torch.where(rot, vv, uu), torch.where(rot, uu, vv)
+        uu = torch.where(fx_, C - uu, uu); vv = torch.where(fy_, C - vv, vv)
+        zd, x0d, y0d = z.to(dev).view(B, 1, 1), x0.to(dev).view(B, 1, 1), y0.to(dev).view(B, 1, 1)
+        sx, sy = x0d + uu * zd, y0d + vv * zd                      # continuous source coordinates (pixel edges)
+        grid = torch.stack([sx / s.Wm * 2 - 1, sy / s.Hm * 2 - 1], -1)
+        bd = b.to(dev)
+        im = F.grid_sample(s.img[bd].float() / 255, grid, mode='bilinear', padding_mode='zeros', align_corners=False)
+        idm = F.grid_sample(s.ids[bd], grid, mode='nearest', padding_mode='zeros', align_corners=False)[:, 0]
+        valid = (im[:, 3:4] > .5).float(); x = im[:, :3] * valid + .3 * (1 - valid)
+        # photometric augmentation
+        r = lambda k: (1 + (s.rand(B) - .5) * k * a).to(dev).view(B, 1, 1, 1)
+        blur = (s.rand(B) < .35 * a).to(dev).view(B, 1, 1, 1)
+        x = torch.where(blur, F.avg_pool2d(x, 3, 1, 1, count_include_pad=False), x)
+        L = (x * torch.tensor([.299, .587, .114], device=dev).view(1, 3, 1, 1)).sum(1, keepdim=True)
+        x = L + (x - L) * r(.8)
+        tint = (1 + (s.rand(B, 3) - .5) * .2 * a).to(dev).view(B, 3, 1, 1)
+        x = ((x * tint - .5) * r(.6) + .5) * r(.6)
+        x = x + (torch.rand(x.shape, device=dev) - .5) * (.04 * a * s.rand(B)).to(dev).view(B, 1, 1, 1)
+        x = x.clamp(0, 1) ** torch.exp((s.rand(B) - .5) * .5 * a).to(dev).view(B, 1, 1, 1)
+        # targets: ear foreground + 4-neighbour instance boundary
+        fg = idm > 0; pad = F.pad(idm.unsqueeze(1), (1, 1, 1, 1), mode='replicate')[:, 0]
+        bnd = fg & ((pad[:, 1:-1, :-2] != idm) | (pad[:, 1:-1, 2:] != idm) | (pad[:, :-2, 1:-1] != idm) | (pad[:, 2:, 1:-1] != idm))
+        return x.contiguous(), torch.stack([fg, bnd], 1).float()
+
+
 # ---------------------------------------------------------------- model (mirrors buildModel() in the app, layer for layer)
 class CBR(nn.Module):
     def __init__(s, i, o, stride=1):
@@ -202,6 +267,8 @@ def build_parser():
     ap.add_argument('--ear-bias', type=float, default=0.7); ap.add_argument('--val', type=float, default=0.15)
     ap.add_argument('--label', default='wheat'); ap.add_argument('--device', default='auto'); ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--workers', type=int, default=min(8, os.cpu_count() or 2))
+    ap.add_argument('--loader', default='auto', choices=['auto', 'gpu', 'cpu'], help='where training batches are built: gpu = on the training device (fastest on a GPU), cpu = worker processes; auto picks gpu whenever training on a GPU')
+    ap.add_argument('--no-amp', action='store_true', help='disable float16 mixed precision on CUDA')
     return ap
 
 
@@ -223,7 +290,14 @@ def run(A, log=print, stop=lambda: False, on_epoch=None):
     log(f'{len(data)} images ({len(tr)} train / {len(val)} val) · scale x{scale:.2f} · median ear {ear_px:.1f} px · device {dev}')
 
     C = min(A.crop, *[max(s['ids'].shape) for s in tr]) & ~7
-    dl = iter(torch.utils.data.DataLoader(Crops(tr, C, A.aug, A.scale_jit, A.ear_bias, A.seed), batch_size=A.batch, num_workers=A.workers, pin_memory=dev == 'cuda', persistent_workers=A.workers > 0))
+    if A.loader == 'gpu' or (A.loader == 'auto' and dev != 'cpu'):
+        batcher = GPUBatcher(tr, C, A.aug, A.scale_jit, A.ear_bias, dev, A.seed); next_batch = lambda: batcher(A.batch)
+        log(f'augmentation on {dev} ({batcher.img.numel() / 1e6:.0f} M bytes of images in device memory)')
+    else:
+        dl = iter(torch.utils.data.DataLoader(Crops(tr, C, A.aug, A.scale_jit, A.ear_bias, A.seed), batch_size=A.batch, num_workers=A.workers, pin_memory=dev == 'cuda', persistent_workers=A.workers > 0))
+        next_batch = lambda: [t.to(dev, non_blocking=True) for t in next(dl)]
+    amp = dev == 'cuda' and not A.no_amp
+    scaler = torch.amp.GradScaler('cuda') if amp else None
 
     model = EarUNet(A.width).to(dev)
     log(f'{sum(p.numel() for p in model.parameters()):,} parameters')
@@ -236,8 +310,15 @@ def run(A, log=print, stop=lambda: False, on_epoch=None):
         model.train(); ls = 0
         for st in range(A.steps):
             if stop(): break
-            x, y = next(dl); x, y = x.to(dev, non_blocking=True), y.to(dev, non_blocking=True)
-            loss = loss_fn(model(x), y); opt.zero_grad(set_to_none=True); loss.backward(); opt.step(); sched.step(); ls += loss.item()
+            x, y = next_batch()
+            opt.zero_grad(set_to_none=True)
+            if amp:
+                with torch.autocast('cuda', dtype=torch.float16):
+                    out = model(x)
+                loss = loss_fn(out.float(), y); scaler.scale(loss).backward(); scaler.step(opt); scaler.update()
+            else:
+                loss = loss_fn(model(x), y); loss.backward(); opt.step()
+            sched.step(); ls += loss.detach()
         model.eval(); inter = uni = 0; cerr = []
         with torch.no_grad():
             for s in val:
@@ -247,6 +328,7 @@ def run(A, log=print, stop=lambda: False, on_epoch=None):
                 inter += (fg & gt).sum(); uni += (fg | gt).sum()
                 cerr.append(abs(decode_count(p) - len(np.unique(s['ids'][gt]))))
         iou = inter / max(1, uni); el = time.time() - t0
+        ls = float(ls)
         if on_epoch: on_epoch(dict(epoch=ep + 1, epochs=A.epochs, loss=ls / A.steps, iou=float(iou), mae=float(np.mean(cerr)), minutes=el / 60, left=el / (ep + 1) * (A.epochs - ep - 1) / 60))
         log(f'epoch {ep + 1}/{A.epochs} · loss {ls / A.steps:.3f} · val IoU {iou * 100:.1f} % · count MAE {np.mean(cerr):.1f} · {el / 60:.1f} min, ~{el / (ep + 1) * (A.epochs - ep - 1) / 60:.1f} min left')
         if iou > best: best, best_state = iou, {k: v.detach().clone() for k, v in model.state_dict().items()}
