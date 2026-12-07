@@ -86,7 +86,7 @@ Connect the repository and use these settings:
 |---|---|
 | Framework preset | None |
 | Build command | *(empty)* — `dist/index.html` is committed, or use `python3 build.py` |
-| Build output directory | `dist` |
+| Build output directory | `dist` (includes favicon.ico, favicon.svg, apple-touch-icon.png, site.webmanifest) |
 
 ## Project layout
 
