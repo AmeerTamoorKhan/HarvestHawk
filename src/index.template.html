@@ -106,7 +106,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
 #exStatus{font-size:12px;color:var(--mute);min-height:1.4em}
 #cfgBox{width:100%;height:120px;background:var(--panel2);border:1px solid var(--line);color:var(--ink);font:11px ui-monospace,monospace}
 .note{font-size:11.5px;color:var(--mute);margin:0}
-.rgbox{margin-top:10px;padding:10px 12px;border:1px solid rgba(255,255,255,.1);border-radius:10px;display:grid;gap:8px}.rgbox h4{margin:0;font-size:13px}.rgbox input[type=url],.rgbox input[type=password]{width:100%;box-sizing:border-box;padding:7px 9px;border-radius:7px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.25);color:inherit;font:inherit}
+.rgbox{margin-top:10px;padding:10px 12px;border:1px solid rgba(255,255,255,.1);border-radius:10px;display:grid;gap:8px}.rgbox h4{margin:0;font-size:13px}.rgbox details{display:grid;gap:6px}.rgbox summary{cursor:pointer}.rgbox input[type=url],.rgbox input[type=password]{width:100%;box-sizing:border-box;padding:7px 9px;border-radius:7px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.25);color:inherit;font:inherit}
 .warnbox{margin:8px 0 0;padding:8px 12px;border:1px solid #c9683f;background:rgba(201,104,63,.12);border-radius:8px;font-size:12.5px;color:var(--ink,#eee)}.warnbox[hidden]{display:none}.warnline{color:#e8935f}
 #events{list-style:none;margin:0;padding:0 10px 10px;display:grid;gap:2px;font-size:12px}
 .ev{display:flex;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:6px;cursor:pointer;border-left:3px solid var(--line)}
@@ -315,11 +315,17 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       <p class="note" id="modelInfo"></p>
       <div class="rgbox">
        <h4><span id="rgLock" aria-hidden="true">🔒</span> Remote GPU (Google Colab)</h4>
-       <p class="note">Train on a Colab GPU instead of this computer. From a terminal (Colab CLI, no notebook tab): <code>python3 tools/hh_gpu.py up --site &lt;this page’s address&gt;</code> — the address is filled in for you. Or open <a href="https://colab.research.google.com/github/AmeerTamoorKhan/HarvestHawk/blob/main/tools/colab_gpu.ipynb" target="_blank" rel="noopener">the Colab notebook</a>, run all cells and paste the address it prints.</p>
-       <label class="row select"><span>Server address</span><input id="rgUrl" type="url" placeholder="https://….trycloudflare.com" autocomplete="off" spellcheck="false"></label>
+       <p class="note" id="agInfo">Checking for the HarvestHawk GPU helper on this computer…</p>
        <label class="row select"><span>GPU password</span><input id="rgKey" type="password" autocomplete="current-password"></label>
-       <div class="btns"><button class="btn ghost" id="rgConnect">Connect</button><button class="btn" id="rgTrain" disabled>Train on remote GPU</button><button class="btn ghost" id="rgStop" disabled>Stop</button></div>
+       <label class="row select"><span>Colab GPU</span><select id="agGpu"><option value="T4">T4 · 16 GB (free tier)</option><option value="L4">L4 · 24 GB (Colab Pro)</option><option value="A100">A100 · 40 GB (Colab Pro)</option><option value="H100">H100 · 80 GB (Pro+)</option></select></label>
+       <div class="btns"><button class="btn" id="agStart" disabled>Start Colab GPU</button><button class="btn ghost" id="agStop" disabled>Release GPU</button></div>
+       <div class="btns"><button class="btn" id="rgTrain" disabled>Train on remote GPU</button><button class="btn ghost" id="rgStop" disabled>Stop training</button></div>
        <p class="note" id="rgInfo" role="status">Not connected.</p>
+       <details class="note"><summary>Connect manually (Colab notebook or another GPU server)</summary>
+        <p>Open <a href="https://colab.research.google.com/github/AmeerTamoorKhan/HarvestHawk/blob/main/tools/colab_gpu.ipynb" target="_blank" rel="noopener">the Colab notebook</a>, run all cells, then paste the address it prints — or the address of any machine running <code>tools/gpu_server.py</code>.</p>
+        <label class="row select"><span>Server address</span><input id="rgUrl" type="url" placeholder="https://….trycloudflare.com" autocomplete="off" spellcheck="false"></label>
+        <div class="btns"><button class="btn ghost" id="rgConnect">Connect</button></div>
+       </details>
       </div>
      </div>
      <div class="stepc wide">

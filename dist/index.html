@@ -106,7 +106,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
 #exStatus{font-size:12px;color:var(--mute);min-height:1.4em}
 #cfgBox{width:100%;height:120px;background:var(--panel2);border:1px solid var(--line);color:var(--ink);font:11px ui-monospace,monospace}
 .note{font-size:11.5px;color:var(--mute);margin:0}
-.rgbox{margin-top:10px;padding:10px 12px;border:1px solid rgba(255,255,255,.1);border-radius:10px;display:grid;gap:8px}.rgbox h4{margin:0;font-size:13px}.rgbox input[type=url],.rgbox input[type=password]{width:100%;box-sizing:border-box;padding:7px 9px;border-radius:7px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.25);color:inherit;font:inherit}
+.rgbox{margin-top:10px;padding:10px 12px;border:1px solid rgba(255,255,255,.1);border-radius:10px;display:grid;gap:8px}.rgbox h4{margin:0;font-size:13px}.rgbox details{display:grid;gap:6px}.rgbox summary{cursor:pointer}.rgbox input[type=url],.rgbox input[type=password]{width:100%;box-sizing:border-box;padding:7px 9px;border-radius:7px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.25);color:inherit;font:inherit}
 .warnbox{margin:8px 0 0;padding:8px 12px;border:1px solid #c9683f;background:rgba(201,104,63,.12);border-radius:8px;font-size:12.5px;color:var(--ink,#eee)}.warnbox[hidden]{display:none}.warnline{color:#e8935f}
 #events{list-style:none;margin:0;padding:0 10px 10px;display:grid;gap:2px;font-size:12px}
 .ev{display:flex;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:6px;cursor:pointer;border-left:3px solid var(--line)}
@@ -315,11 +315,17 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       <p class="note" id="modelInfo"></p>
       <div class="rgbox">
        <h4><span id="rgLock" aria-hidden="true">🔒</span> Remote GPU (Google Colab)</h4>
-       <p class="note">Train on a Colab GPU instead of this computer. From a terminal (Colab CLI, no notebook tab): <code>python3 tools/hh_gpu.py up --site &lt;this page’s address&gt;</code> — the address is filled in for you. Or open <a href="https://colab.research.google.com/github/AmeerTamoorKhan/HarvestHawk/blob/main/tools/colab_gpu.ipynb" target="_blank" rel="noopener">the Colab notebook</a>, run all cells and paste the address it prints.</p>
-       <label class="row select"><span>Server address</span><input id="rgUrl" type="url" placeholder="https://….trycloudflare.com" autocomplete="off" spellcheck="false"></label>
+       <p class="note" id="agInfo">Checking for the HarvestHawk GPU helper on this computer…</p>
        <label class="row select"><span>GPU password</span><input id="rgKey" type="password" autocomplete="current-password"></label>
-       <div class="btns"><button class="btn ghost" id="rgConnect">Connect</button><button class="btn" id="rgTrain" disabled>Train on remote GPU</button><button class="btn ghost" id="rgStop" disabled>Stop</button></div>
+       <label class="row select"><span>Colab GPU</span><select id="agGpu"><option value="T4">T4 · 16 GB (free tier)</option><option value="L4">L4 · 24 GB (Colab Pro)</option><option value="A100">A100 · 40 GB (Colab Pro)</option><option value="H100">H100 · 80 GB (Pro+)</option></select></label>
+       <div class="btns"><button class="btn" id="agStart" disabled>Start Colab GPU</button><button class="btn ghost" id="agStop" disabled>Release GPU</button></div>
+       <div class="btns"><button class="btn" id="rgTrain" disabled>Train on remote GPU</button><button class="btn ghost" id="rgStop" disabled>Stop training</button></div>
        <p class="note" id="rgInfo" role="status">Not connected.</p>
+       <details class="note"><summary>Connect manually (Colab notebook or another GPU server)</summary>
+        <p>Open <a href="https://colab.research.google.com/github/AmeerTamoorKhan/HarvestHawk/blob/main/tools/colab_gpu.ipynb" target="_blank" rel="noopener">the Colab notebook</a>, run all cells, then paste the address it prints — or the address of any machine running <code>tools/gpu_server.py</code>.</p>
+        <label class="row select"><span>Server address</span><input id="rgUrl" type="url" placeholder="https://….trycloudflare.com" autocomplete="off" spellcheck="false"></label>
+        <div class="btns"><button class="btn ghost" id="rgConnect">Connect</button></div>
+       </details>
       </div>
      </div>
      <div class="stepc wide">
@@ -844,7 +850,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       ['Start from scratch', 'on/off', 'On: new model. Off: continue training the current (or loaded) model, e.g. fine-tune on new data.'],
       ['Backend', 'auto · webgpu · webgl · cpu · default auto', 'Auto tries WebGPU (fastest; recent Chrome/Edge), then WebGL (graphics card), then CPU. The active backend is shown at the top of the page; on CPU a warning appears, because training is 10–50× slower (hours instead of minutes). Training always runs in a background worker, so the page stays responsive; the first step can take a few seconds while the GPU programs compile. For large datasets, the Python trainer (Model export below) is the fastest option.'],
       ['Train / Stop', '—', 'Stop keeps the best weights found so far.'],
-      ['Remote GPU (Google Colab)', 'address · password', 'Trains on a Colab GPU instead of this computer. <b>From a terminal (no notebook tab):</b> install Google’s Colab CLI (<code>uv tool install google-colab-cli</code>, Linux/macOS), sign in once with <code>colab sessions</code>, then run <code>python3 tools/hh_gpu.py up --site &lt;your HarvestHawk address&gt;</code> (<code>--gpu L4|A100|H100</code> with the matching Colab plan). It provisions the GPU, installs the server, opens the tunnel and opens HarvestHawk with the address filled in; keep it running while training and press Ctrl-C (or <code>hh_gpu.py down</code>) to release the GPU. <b>Or from the browser:</b> open <code>tools/colab_gpu.ipynb</code> in Colab (the link in the panel) with the Google account that has the GPU quota, choose Runtime → Change runtime type → GPU, store the password as the Colab secret <code>HH_PASSWORD</code> (or type it when asked) and Run all. The last cell prints a <code>https://….trycloudflare.com</code> address. Paste it here, enter the same password and click Connect; the panel shows the GPU. <b>Train on remote GPU</b> uploads the loaded dataset .zip (or this session’s captures) in 48 MB parts, trains with the settings above (at least 300 steps per epoch and batch 16 on the GPU), shows progress in the chart and loads the finished model automatically. Stop keeps the best weights. Every request carries the password and wrong ones are delayed and locked out after 10 tries. The password is never stored in the site, the repository or the notebook; the browser keeps only the address. The address changes each time the notebook restarts. Use the deployed site, because the claude.ai preview blocks connections to other servers.'],
+      ['Remote GPU (Google Colab)', 'address · password', 'Trains on a Colab GPU instead of this computer. <b>From the site (recommended):</b> once, on this computer, install Google’s Colab CLI (<code>uv tool install google-colab-cli</code>), sign in with <code>colab sessions</code>, and run <code>python3 tools/hh_gpu.py install --site &lt;your HarvestHawk address&gt;</code> in the HarvestHawk folder. This adds a small helper that runs in the background (macOS login item, only reachable from this computer and only from that site). Then: enter the password, pick the GPU, <b>Start Colab GPU</b> (about 1–2 min), <b>Train on remote GPU</b>, and <b>Release GPU</b> when done so no compute units are wasted. Remove the helper with <code>hh_gpu.py uninstall</code>. Use Chrome and allow local-network access if asked. <b>From a terminal:</b> install Google’s Colab CLI (<code>uv tool install google-colab-cli</code>, Linux/macOS), sign in once with <code>colab sessions</code>, then run <code>python3 tools/hh_gpu.py up --site &lt;your HarvestHawk address&gt;</code> (<code>--gpu L4|A100|H100</code> with the matching Colab plan). It provisions the GPU, installs the server, opens the tunnel and opens HarvestHawk with the address filled in; keep it running while training and press Ctrl-C (or <code>hh_gpu.py down</code>) to release the GPU. <b>Or from the browser:</b> open <code>tools/colab_gpu.ipynb</code> in Colab (the link in the panel) with the Google account that has the GPU quota, choose Runtime → Change runtime type → GPU, store the password as the Colab secret <code>HH_PASSWORD</code> (or type it when asked) and Run all. The last cell prints a <code>https://….trycloudflare.com</code> address. Paste it here, enter the same password and click Connect; the panel shows the GPU. <b>Train on remote GPU</b> uploads the loaded dataset .zip (or this session’s captures) in 48 MB parts, trains with the settings above (at least 300 steps per epoch and batch 16 on the GPU), shows progress in the chart and loads the finished model automatically. Stop keeps the best weights. Every request carries the password and wrong ones are delayed and locked out after 10 tries. The password is never stored in the site, the repository or the notebook; the browser keeps only the address. The address changes each time the notebook restarts. Use the deployed site, because the claude.ai preview blocks connections to other servers.'],
       ['Chart', '—', 'Orange: training loss (scaled). Blue: validation pixel IoU. Green: validation instance F1. Gold: panoptic quality.']] },
     { id: 'post', title: 'Train & test · Decoding and testing', rows: [
       ['Ear threshold', '0.1–0.9 · default 0.5', 'Probability above which a pixel counts as ear. Lower = more recall, more false positives.'],
@@ -2742,7 +2748,42 @@ async function rgFetch(path, opt = {}) {
   if (!r.ok) { let m = r.status + ''; try { m = (await r.json()).error || m; } catch { } throw new Error(m); }
   return r;
 }
-function rgUI() { $('rgTrain').disabled = !RG.ok || S_.busy; $('rgStop').disabled = !RG.ok || !RG.polling; $('rgLock').textContent = RG.ok ? '🔓' : '🔒'; }
+// local helper (tools/hh_gpu.py install) that starts/stops the Colab runtime via Google's Colab CLI
+const AGENT = 'http://127.0.0.1:8767'; const AG = { ok: false, state: 'off', polling: false };
+async function agFetch(path, opt = {}) {
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 4000);
+  try { const r = await fetch(AGENT + path, { ...opt, signal: ctl.signal, headers: { ...(opt.headers || {}), 'X-HH-Key': $('rgKey').value } }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.status); return j; }
+  finally { clearTimeout(t); }
+}
+const AG_HELP = 'One-time setup on this computer: <code>uv tool install google-colab-cli</code>, <code>colab sessions</code> (sign in), then in the HarvestHawk folder <code>python3 tools/hh_gpu.py install --site ' + location.origin + '</code>. Use Chrome and allow “local network access” if asked. <a href="#docs">Details</a>';
+async function agCheck() {
+  try { const h = await agFetch('/hello'); AG.ok = true; $('agInfo').textContent = h.colab ? 'GPU helper ready on this computer.' : 'GPU helper running, but the Colab CLI is missing: uv tool install google-colab-cli'; const st = await agFetch('/state'); agShow(st); if (st.state === 'starting') agPoll(); }
+  catch (e) { AG.ok = false; $('agInfo').innerHTML = /claude\.ai|claudeusercontent/.test(location.host) ? 'The claude.ai preview cannot reach this computer — open your deployed HarvestHawk site to use the GPU.' : (/not allowed/.test(e.message) ? e.message + '. ' : 'GPU helper not found. ') + AG_HELP; }
+  agUI();
+}
+function agShow(st) { AG.state = st.state; if (st.msg) status('rgInfo', st.msg); agUI(); }
+function agUI() { $('agStart').disabled = !AG.ok || AG.state === 'starting' || (AG.state === 'up' && RG.ok); $('agStart').textContent = AG.state === 'up' && !RG.ok ? 'Reconnect' : 'Start Colab GPU'; $('agStop').disabled = !AG.ok || AG.state === 'off'; }
+async function agStart() {
+  if ($('rgKey').value.length < 8) { status('rgInfo', 'Enter the GPU password (at least 8 characters) first.'); $('rgKey').focus(); return; }
+  try { await agFetch('/up', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gpu: $('agGpu').value }) }); AG.state = 'starting'; agUI(); agPoll(); }
+  catch (e) { status('rgInfo', 'Could not start: ' + e.message); }
+}
+async function agPoll() {
+  if (AG.polling) return; AG.polling = true; const t0 = Date.now();
+  while (AG.polling) {
+    await sleep(3000); let st; try { st = await agFetch('/state'); } catch (e) { status('rgInfo', 'Lost the GPU helper: ' + e.message); break; }
+    if (st.state === 'starting') { status('rgInfo', `${st.msg} (${Math.round((Date.now() - t0) / 1000)} s)`); continue; }
+    agShow(st);
+    if (st.state === 'up' && st.url) { $('rgUrl').value = st.url; for (let k = 0; k < 8 && !RG.ok && AG.state === 'up'; k++) { await rgConnect(); if (!RG.ok && AG.state === 'up') { status('rgInfo', 'Waiting for the tunnel to come online…'); await sleep(4000); } } }
+    break;
+  }
+  AG.polling = false; agUI();
+}
+async function agStop() {
+  if (RG.polling && !confirm('Training is running on the GPU. Release it anyway? The model will be lost.')) return;
+  try { AG.state = 'off'; AG.polling = false; await agFetch('/down', { method: 'POST' }); RG.ok = false; RG.polling = false; AG.state = 'off'; status('rgInfo', 'GPU released — no more Colab compute used.'); rgUI(); agUI(); } catch (e) { status('rgInfo', e.message); }
+}
+function rgUI() { $('rgTrain').disabled = !RG.ok || S_.busy; $('rgStop').disabled = !RG.ok || !RG.polling; $('rgLock').textContent = RG.ok ? '🔓' : '🔒'; if (AG) agUI(); }
 async function rgConnect() {
   RG.url = $('rgUrl').value.trim().replace(/\/+$/, ''); RG.key = $('rgKey').value; RG.ok = false; rgUI();
   if (!/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)[:/])/.test(RG.url + '/')) { status('rgInfo', 'Paste the https://….trycloudflare.com address printed by the Colab notebook.'); return; }
@@ -2800,8 +2841,9 @@ function bind() {
   $('teMasks').onchange = (e) => { for (const f of e.target.files) testFiles.masks.set(baseName(f.name), f); e.target.value = ''; status('teCount', `${testFiles.imgs.length} image(s) · ${testFiles.masks.size} mask(s)`); };
   $('teClear').onclick = () => { testFiles.imgs = []; testFiles.masks.clear(); $('teGallery').innerHTML = ''; $('teTable').innerHTML = ''; status('teCount', 'No test images'); };
   const hg = /[#&]gpu=(https:\/\/[a-z0-9.-]+\.trycloudflare\.com)/i.exec('#' + (window.__hhGpu || '') + location.hash); // from tools/hh_gpu.py --site
-  if (hg) { RG.url = hg[1]; try { localStorage.setItem('hh_rg_url', RG.url); } catch { } setTimeout(() => $('rgKey').focus(), 300); status('rgInfo', 'GPU address received from hh_gpu.py — enter the password and click Connect.'); }
-  $('rgUrl').value = RG.url; $('rgConnect').onclick = rgConnect; $('rgKey').onkeydown = (e) => { if (e.key === 'Enter') rgConnect(); };
+  if (hg) { RG.url = hg[1]; try { localStorage.setItem('hh_rg_url', RG.url); } catch { } setTimeout(() => $('rgKey').focus(), 300); status('rgInfo', 'GPU address received from hh_gpu.py — enter the password and click Connect.'); setTimeout(() => { const d = $('rgUrl').closest('details'); if (d) d.open = true; }, 0); }
+  $('rgUrl').value = RG.url; $('rgConnect').onclick = rgConnect; $('rgKey').onkeydown = (e) => { if (e.key === 'Enter') (AG.ok ? agStart() : rgConnect()); };
+  $('agStart').onclick = agStart; $('agStop').onclick = agStop; agCheck();
   $('rgTrain').onclick = rgTrain; $('rgStop').onclick = async () => { try { await rgFetch('/stop', { method: 'POST' }); status('rgInfo', 'Stopping after the current step — the best weights so far will be downloaded…'); } catch (e) { status('rgInfo', e.message); } };
   rgUI();
   $('teRun').onclick = runTest; $('teSave').onclick = savePredictions; $('mdSave').onclick = saveModel; $('mdBench').onclick = benchmark;

@@ -10,6 +10,13 @@ Uses Google's official Colab CLI (google-colab-cli, Linux + macOS):
   python3 tools/hh_gpu.py status
   python3 tools/hh_gpu.py down          # release the GPU (stops compute-unit use)
 
+Or control everything from the website: install a background helper once (macOS login item)
+
+  python3 tools/hh_gpu.py install --site https://<your HarvestHawk address>
+
+then use Start Colab GPU / Train on remote GPU / Release GPU in Train & test.
+  python3 tools/hh_gpu.py uninstall     # remove the helper
+
 `up` provisions the runtime, installs the HarvestHawk GPU server on it, opens a Cloudflare
 HTTPS tunnel and prints its address. With --site (or HH_SITE) it opens HarvestHawk with the
 address already filled in; type the password and click Connect. Keep `up` running while you
@@ -19,7 +26,7 @@ the GPU.
 The password comes from HH_PASSWORD or is asked for (hidden); it is sent to the runtime over
 the CLI's authenticated channel and never written to disk or the repository.
 """
-import argparse, getpass, json, os, re, shutil, subprocess, sys, time, urllib.request, webbrowser
+import argparse, getpass, hmac, json, threading, os, re, shutil, subprocess, sys, time, urllib.request, webbrowser
 
 SESSION = 'harvesthawk'
 REPO = 'https://github.com/AmeerTamoorKhan/HarvestHawk'
@@ -74,23 +81,35 @@ def get(url, key, path):
     with urllib.request.urlopen(req, timeout=20) as r: return json.loads(r.read())
 
 
-def up(a):
+class Fail(Exception): pass
+
+
+def provision(gpu_type, pw, log=print):
+    """start (or reuse) the Colab runtime, install the server, open the tunnel -> (gpu name, https url)"""
     if not shutil.which('colab'):
-        sys.exit('Colab CLI not found. Install it:  uv tool install google-colab-cli   (or: pip install google-colab-cli)')
+        raise Fail('Colab CLI not found. Install it:  uv tool install google-colab-cli')
+    if have_session():
+        log(f'Reusing Colab session "{SESSION}".')
+    else:
+        log(f'Provisioning a {gpu_type} runtime on Colab (can take a minute)…')
+        r = subprocess.run(['colab', 'new', '-s', SESSION, '--gpu', gpu_type], text=True, capture_output=True)
+        if r.returncode: raise Fail('Colab could not start the runtime: ' + (r.stderr or r.stdout).strip()[-600:])
+    log('Installing the HarvestHawk GPU server and opening the tunnel…')
+    r = subprocess.run(['colab', 'exec', '-s', SESSION], input=REMOTE.format(repo=REPO, pw=pw), text=True, capture_output=True)
+    out = r.stdout + r.stderr
+    gpu = re.search(r'HH_GPU (.+)', out); url = re.search(r'HH_URL (https://\S+)', out)
+    if not url: raise Fail('Could not open the tunnel. Runtime output: ' + out[-800:])
+    return (gpu.group(1).strip() if gpu else '?'), url.group(1)
+
+
+def up(a):
     pw = os.environ.get('HH_PASSWORD') or getpass.getpass('HarvestHawk GPU password: ')
     if len(pw) < 8: sys.exit('Use a password of at least 8 characters.')
-    if have_session():
-        print(f'Reusing Colab session "{SESSION}".')
-    else:
-        print(f'Provisioning a {a.gpu} runtime on Colab (can take a minute)…', flush=True)
-        colab('new', '-s', SESSION, '--gpu', a.gpu)
-    print('Installing the HarvestHawk GPU server and opening the tunnel…', flush=True)
-    out = colab('exec', '-s', SESSION, stdin=REMOTE.format(repo=REPO, pw=pw))
-    gpu = re.search(r'HH_GPU (.+)', out); url = re.search(r'HH_URL (https://\S+)', out)
-    if not url:
-        colab_hint = out[-1500:]
-        sys.exit('Could not open the tunnel. Runtime output:\n' + colab_hint)
-    url = url.group(1)
+    try:
+        gname, url = provision(a.gpu, pw, log=lambda m: print(m, flush=True))
+    except Fail as e:
+        sys.exit(str(e))
+    gpu = re.match('(.*)', gname)
     print('\n' + '=' * 64)
     print(f'GPU:     {gpu.group(1) if gpu else "?"}')
     print(f'Address: {url}')
@@ -130,13 +149,130 @@ def down(a):
     print(colab('stop', '-s', SESSION, check=False).strip() or 'stopped'); print('GPU released.')
 
 
+# ------------------------------------------------------------------ local helper for the website
+AGENT_PORT = 8767
+AG = dict(state='off', gpu=None, url=None, msg='', key=None)
+AG_LOCK = threading.Lock()
+
+
+def agent_job(gpu_type, key):
+    def log(m):
+        with AG_LOCK: AG['msg'] = m
+    try:
+        name, url = provision(gpu_type, key, log)
+        with AG_LOCK: AG.update(state='up', gpu=name, url=url, msg=f'{name} ready', key=key)
+    except Exception as e:
+        with AG_LOCK: AG.update(state='error', msg=str(e))
+
+
+def keepalive():
+    while True:
+        time.sleep(240)
+        if AG['state'] == 'up':
+            if not have_session():
+                with AG_LOCK: AG.update(state='off', url=None, gpu=None, msg='The Colab runtime ended (idle limit or session cap).')
+
+
+def agent(a):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    allowed = {o.rstrip('/') for o in (a.site or os.environ.get('HH_SITE') or '').split(',') if o}
+    allowed = {re.match(r'https?://[^/]+', o).group(0) for o in allowed if re.match(r'https?://[^/]+', o)}
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *x): pass
+        def origin_ok(self):
+            o = self.headers.get('Origin')
+            return o is None or o == 'null' or o in allowed or re.match(r'https?://(localhost|127\.0\.0\.1)(:\d+)?$', o or '')
+        def head(self, code, body=b'', ctype='application/json'):
+            self.send_response(code)
+            o = self.headers.get('Origin')
+            if o and self.origin_ok():
+                self.send_header('Access-Control-Allow-Origin', o); self.send_header('Vary', 'Origin')
+                self.send_header('Access-Control-Allow-Headers', 'X-HH-Key, Content-Type'); self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+                self.send_header('Access-Control-Allow-Private-Network', 'true')
+            self.send_header('Content-Type', ctype); self.send_header('Content-Length', str(len(body))); self.send_header('Cache-Control', 'no-store')
+            self.end_headers(); self.wfile.write(body)
+        def js(self, code, obj): self.head(code, json.dumps(obj).encode())
+        def do_OPTIONS(self): self.head(204 if self.origin_ok() else 403)
+        def do_GET(self):
+            if not self.origin_ok(): return self.js(403, dict(error='this site is not allowed — reinstall the helper with --site <its address>'))
+            if self.path == '/hello': return self.js(200, dict(ok=True, colab=bool(shutil.which('colab')), version=1))
+            if self.path == '/state':
+                with AG_LOCK: d = {k: v for k, v in AG.items() if k != 'key'}
+                return self.js(200, d)
+            self.js(404, dict(error='not found'))
+        def do_POST(self):
+            if not self.origin_ok(): return self.js(403, dict(error='site not allowed'))
+            n = int(self.headers.get('Content-Length') or 0); body = json.loads(self.rfile.read(n) or b'{}') if n else {}
+            key = self.headers.get('X-HH-Key', '')
+            if self.path == '/up':
+                if len(key) < 8: return self.js(400, dict(error='password must have at least 8 characters'))
+                with AG_LOCK:
+                    if AG['state'] == 'starting': return self.js(200, dict(ok=True))
+                    if AG['state'] == 'up' and AG['key'] and not hmac.compare_digest(AG['key'], key): return self.js(401, dict(error='wrong password'))
+                    AG.update(state='starting', msg='Starting…', url=None)
+                threading.Thread(target=agent_job, args=(body.get('gpu', 'T4'), key), daemon=True).start()
+                return self.js(200, dict(ok=True))
+            if self.path == '/down':
+                with AG_LOCK:
+                    if AG['state'] == 'up' and AG['key'] and not hmac.compare_digest(AG['key'], key): return self.js(401, dict(error='wrong password'))
+                subprocess.run(['colab', 'stop', '-s', SESSION], capture_output=True)
+                with AG_LOCK: AG.update(state='off', url=None, gpu=None, msg='GPU released.', key=None)
+                return self.js(200, dict(ok=True))
+            self.js(404, dict(error='not found'))
+
+    if have_session_safe():
+        AG.update(state='off', msg='A HarvestHawk Colab session exists — press Start to reconnect it.')
+    threading.Thread(target=keepalive, daemon=True).start()
+    print(f'HarvestHawk GPU helper on http://127.0.0.1:{AGENT_PORT} · allowed sites: {", ".join(sorted(allowed)) or "(localhost only)"}', flush=True)
+    ThreadingHTTPServer(('127.0.0.1', AGENT_PORT), H).serve_forever()
+
+
+def have_session_safe():
+    try: return shutil.which('colab') and have_session()
+    except Exception: return False
+
+
+PLIST = os.path.expanduser('~/Library/LaunchAgents/com.harvesthawk.gpu.plist')
+
+
+def install(a):
+    site = a.site or os.environ.get('HH_SITE')
+    if not site: sys.exit('Give your HarvestHawk address:  hh_gpu.py install --site https://…')
+    if sys.platform != 'darwin': sys.exit('install sets up a macOS login item; on Linux run  hh_gpu.py agent --site …  (e.g. as a systemd user service).')
+    col = shutil.which('colab')
+    if not col: sys.exit('Install the Colab CLI first:  uv tool install google-colab-cli   then sign in once with  colab sessions')
+    path = ':'.join(dict.fromkeys([os.path.dirname(col), os.path.dirname(sys.executable), '/usr/local/bin', '/opt/homebrew/bin', '/usr/bin', '/bin']))
+    me = os.path.abspath(__file__); logf = os.path.expanduser('~/Library/Logs/harvesthawk-gpu.log')
+    plist = f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+ <key>Label</key><string>com.harvesthawk.gpu</string>
+ <key>ProgramArguments</key><array><string>{sys.executable}</string><string>{me}</string><string>agent</string><string>--site</string><string>{site}</string></array>
+ <key>EnvironmentVariables</key><dict><key>PATH</key><string>{path}</string></dict>
+ <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
+ <key>StandardOutPath</key><string>{logf}</string><key>StandardErrorPath</key><string>{logf}</string>
+</dict></plist>"""
+    os.makedirs(os.path.dirname(PLIST), exist_ok=True)
+    subprocess.run(['launchctl', 'unload', PLIST], capture_output=True)
+    with open(PLIST, 'w') as f: f.write(plist)
+    subprocess.run(['launchctl', 'load', PLIST], check=True)
+    print(f'Installed. The helper now runs in the background and starts at login.\nOpen {site} → Train & test → Remote GPU → Start Colab GPU.\nLog: {logf}')
+
+
+def uninstall(a):
+    subprocess.run(['launchctl', 'unload', PLIST], capture_output=True)
+    if os.path.exists(PLIST): os.remove(PLIST)
+    print('Helper removed.')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('cmd', choices=['up', 'status', 'down'])
+    ap.add_argument('cmd', choices=['up', 'status', 'down', 'agent', 'install', 'uninstall'])
     ap.add_argument('--gpu', default='T4', choices=['T4', 'L4', 'G4', 'A100', 'H100'])
     ap.add_argument('--site', default=None, help='your HarvestHawk URL; opens it with the GPU address pre-filled')
     a = ap.parse_args()
-    {'up': up, 'status': status, 'down': down}[a.cmd](a)
+    {'up': up, 'status': status, 'down': down, 'agent': agent, 'install': install, 'uninstall': uninstall}[a.cmd](a)
 
 
 if __name__ == '__main__':

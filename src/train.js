@@ -267,7 +267,42 @@ async function rgFetch(path, opt = {}) {
   if (!r.ok) { let m = r.status + ''; try { m = (await r.json()).error || m; } catch { } throw new Error(m); }
   return r;
 }
-function rgUI() { $('rgTrain').disabled = !RG.ok || S_.busy; $('rgStop').disabled = !RG.ok || !RG.polling; $('rgLock').textContent = RG.ok ? '🔓' : '🔒'; }
+// local helper (tools/hh_gpu.py install) that starts/stops the Colab runtime via Google's Colab CLI
+const AGENT = 'http://127.0.0.1:8767'; const AG = { ok: false, state: 'off', polling: false };
+async function agFetch(path, opt = {}) {
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 4000);
+  try { const r = await fetch(AGENT + path, { ...opt, signal: ctl.signal, headers: { ...(opt.headers || {}), 'X-HH-Key': $('rgKey').value } }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.status); return j; }
+  finally { clearTimeout(t); }
+}
+const AG_HELP = 'One-time setup on this computer: <code>uv tool install google-colab-cli</code>, <code>colab sessions</code> (sign in), then in the HarvestHawk folder <code>python3 tools/hh_gpu.py install --site ' + location.origin + '</code>. Use Chrome and allow “local network access” if asked. <a href="#docs">Details</a>';
+async function agCheck() {
+  try { const h = await agFetch('/hello'); AG.ok = true; $('agInfo').textContent = h.colab ? 'GPU helper ready on this computer.' : 'GPU helper running, but the Colab CLI is missing: uv tool install google-colab-cli'; const st = await agFetch('/state'); agShow(st); if (st.state === 'starting') agPoll(); }
+  catch (e) { AG.ok = false; $('agInfo').innerHTML = /claude\.ai|claudeusercontent/.test(location.host) ? 'The claude.ai preview cannot reach this computer — open your deployed HarvestHawk site to use the GPU.' : (/not allowed/.test(e.message) ? e.message + '. ' : 'GPU helper not found. ') + AG_HELP; }
+  agUI();
+}
+function agShow(st) { AG.state = st.state; if (st.msg) status('rgInfo', st.msg); agUI(); }
+function agUI() { $('agStart').disabled = !AG.ok || AG.state === 'starting' || (AG.state === 'up' && RG.ok); $('agStart').textContent = AG.state === 'up' && !RG.ok ? 'Reconnect' : 'Start Colab GPU'; $('agStop').disabled = !AG.ok || AG.state === 'off'; }
+async function agStart() {
+  if ($('rgKey').value.length < 8) { status('rgInfo', 'Enter the GPU password (at least 8 characters) first.'); $('rgKey').focus(); return; }
+  try { await agFetch('/up', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gpu: $('agGpu').value }) }); AG.state = 'starting'; agUI(); agPoll(); }
+  catch (e) { status('rgInfo', 'Could not start: ' + e.message); }
+}
+async function agPoll() {
+  if (AG.polling) return; AG.polling = true; const t0 = Date.now();
+  while (AG.polling) {
+    await sleep(3000); let st; try { st = await agFetch('/state'); } catch (e) { status('rgInfo', 'Lost the GPU helper: ' + e.message); break; }
+    if (st.state === 'starting') { status('rgInfo', `${st.msg} (${Math.round((Date.now() - t0) / 1000)} s)`); continue; }
+    agShow(st);
+    if (st.state === 'up' && st.url) { $('rgUrl').value = st.url; for (let k = 0; k < 8 && !RG.ok && AG.state === 'up'; k++) { await rgConnect(); if (!RG.ok && AG.state === 'up') { status('rgInfo', 'Waiting for the tunnel to come online…'); await sleep(4000); } } }
+    break;
+  }
+  AG.polling = false; agUI();
+}
+async function agStop() {
+  if (RG.polling && !confirm('Training is running on the GPU. Release it anyway? The model will be lost.')) return;
+  try { AG.state = 'off'; AG.polling = false; await agFetch('/down', { method: 'POST' }); RG.ok = false; RG.polling = false; AG.state = 'off'; status('rgInfo', 'GPU released — no more Colab compute used.'); rgUI(); agUI(); } catch (e) { status('rgInfo', e.message); }
+}
+function rgUI() { $('rgTrain').disabled = !RG.ok || S_.busy; $('rgStop').disabled = !RG.ok || !RG.polling; $('rgLock').textContent = RG.ok ? '🔓' : '🔒'; if (AG) agUI(); }
 async function rgConnect() {
   RG.url = $('rgUrl').value.trim().replace(/\/+$/, ''); RG.key = $('rgKey').value; RG.ok = false; rgUI();
   if (!/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)[:/])/.test(RG.url + '/')) { status('rgInfo', 'Paste the https://….trycloudflare.com address printed by the Colab notebook.'); return; }
@@ -325,8 +360,9 @@ function bind() {
   $('teMasks').onchange = (e) => { for (const f of e.target.files) testFiles.masks.set(baseName(f.name), f); e.target.value = ''; status('teCount', `${testFiles.imgs.length} image(s) · ${testFiles.masks.size} mask(s)`); };
   $('teClear').onclick = () => { testFiles.imgs = []; testFiles.masks.clear(); $('teGallery').innerHTML = ''; $('teTable').innerHTML = ''; status('teCount', 'No test images'); };
   const hg = /[#&]gpu=(https:\/\/[a-z0-9.-]+\.trycloudflare\.com)/i.exec('#' + (window.__hhGpu || '') + location.hash); // from tools/hh_gpu.py --site
-  if (hg) { RG.url = hg[1]; try { localStorage.setItem('hh_rg_url', RG.url); } catch { } setTimeout(() => $('rgKey').focus(), 300); status('rgInfo', 'GPU address received from hh_gpu.py — enter the password and click Connect.'); }
-  $('rgUrl').value = RG.url; $('rgConnect').onclick = rgConnect; $('rgKey').onkeydown = (e) => { if (e.key === 'Enter') rgConnect(); };
+  if (hg) { RG.url = hg[1]; try { localStorage.setItem('hh_rg_url', RG.url); } catch { } setTimeout(() => $('rgKey').focus(), 300); status('rgInfo', 'GPU address received from hh_gpu.py — enter the password and click Connect.'); setTimeout(() => { const d = $('rgUrl').closest('details'); if (d) d.open = true; }, 0); }
+  $('rgUrl').value = RG.url; $('rgConnect').onclick = rgConnect; $('rgKey').onkeydown = (e) => { if (e.key === 'Enter') (AG.ok ? agStart() : rgConnect()); };
+  $('agStart').onclick = agStart; $('agStop').onclick = agStop; agCheck();
   $('rgTrain').onclick = rgTrain; $('rgStop').onclick = async () => { try { await rgFetch('/stop', { method: 'POST' }); status('rgInfo', 'Stopping after the current step — the best weights so far will be downloaded…'); } catch (e) { status('rgInfo', e.message); } };
   rgUI();
   $('teRun').onclick = runTest; $('teSave').onclick = savePredictions; $('mdSave').onclick = saveModel; $('mdBench').onclick = benchmark;
