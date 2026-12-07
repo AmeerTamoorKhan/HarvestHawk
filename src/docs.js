@@ -107,7 +107,7 @@
       ['Augmentation strength', '0–100 % · default 60 %', 'Random brightness, contrast, saturation, colour tint and noise, plus flips and 90° rotations on every crop. Higher = more robust to real-camera differences.'],
       ['Ear-centred crops', '0–100 % · default 70 %', 'Share of crops centred on an ear, so the model sees enough positives.'],
       ['Start from scratch', 'on/off', 'On: new model. Off: continue training the current (or loaded) model, e.g. fine-tune on new data.'],
-      ['Backend', 'webgl · cpu', 'WebGL uses the graphics card (much faster). CPU works everywhere.'],
+      ['Backend', 'webgl · cpu', 'WebGL uses the graphics card (much faster). CPU works everywhere. Training always runs in a background worker, so the page stays responsive; the first WebGL step can take a few seconds while the GPU programs compile. If the browser cannot use WebGL in a worker it falls back to CPU automatically.'],
       ['Train / Stop', '—', 'Stop keeps the best weights found so far.'],
       ['Chart', '—', 'Orange: training loss (scaled). Blue: validation pixel IoU. Green: validation instance F1. Gold: panoptic quality.']] },
     { id: 'post', title: 'Train & test · Decoding and testing', rows: [

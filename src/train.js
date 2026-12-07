@@ -5,8 +5,8 @@
 const HH = window.HH;
 const $ = (id) => document.getElementById(id);
 const TF_URL = 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js';
-const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
-let tf = null;
+let tf = null; // only a flag on the page: TensorFlow.js runs in the worker
+/*SEGCOMMON*/
 
 const T = { // training / test settings (all documented in the Docs tab)
   source: 'session', valFrac: 0.15, scale: 0.5, crop: 256, width: 16, epochs: 20, batch: 8, lr: 0.002, aug: 0.6, earBias: 0.7,
@@ -15,18 +15,36 @@ const T = { // training / test settings (all documented in the Docs tab)
 const S_ = { samples: [], train: [], val: [], model: null, cfg: null, hist: [], stop: false, busy: false, tests: [], trainGsd: null, cls: 'wheat' };
 
 // ------------------------------------------------------------ utilities
-function rng(a) { return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 function status(id, t) { const el = $(id); if (el) el.textContent = t; }
 function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Could not load ' + src)); document.head.appendChild(s); }); }
+// ------------------------------------------------------------ training worker
+let worker = null, wReady = null, wSeq = 0; const wWait = new Map();
+function workerSrc() { return document.getElementById('hhWorkerSrc').textContent; }
+function onWorker(e) {
+  const m = e.data;
+  if (m.id != null && wWait.has(m.id)) { const { res, rej } = wWait.get(m.id); wWait.delete(m.id); m.type === 'error' ? rej(new Error(m.message)) : res(m); return; }
+  switch (m.type) {
+    case 'status': status('trStatus', m.text); break;
+    case 'params': status('modelInfo', `${m.params.toLocaleString()} parameters · ${(m.params * 4 / 1024).toFixed(0)} KiB (float32)`); break;
+    case 'epoch': S_.hist = m.hist; drawTrainChart(); renderValTable(); break;
+    case 'ready': $('tfInfo').textContent = `TensorFlow.js ${m.version} · ${m.backend} backend, running in a background worker`; $('trBackend').value = m.backend === 'cpu' ? 'cpu' : 'webgl'; status('trStatus', `Ready (${m.backend} backend).`); break;
+    case 'done': onTrainDone(m); break;
+    case 'error': status(m.cmd === 'train' ? 'trStatus' : 'teStatus', `${m.cmd === 'train' ? 'Training' : 'Worker'} failed: ${m.message}`); if (m.cmd === 'train') { S_.busy = false; setBusyUI(false); } break;
+  }
+}
+function call(msg, transfer) { const id = ++wSeq; return new Promise((res, rej) => { wWait.set(id, { res, rej }); worker.postMessage({ ...msg, id }, transfer || []); }); }
 async function ensureTF() {
-  if (tf) return tf;
-  status('trStatus', 'Loading TensorFlow.js…');
-  if (!window.tf) await loadScript(TF_URL);
-  tf = window.tf;
-  try { await tf.setBackend(T.backend); } catch { await tf.setBackend('cpu'); }
-  await tf.ready(); status('trStatus', `TensorFlow.js ready (${tf.getBackend()} backend).`); $('tfInfo').textContent = `TensorFlow.js ${tf.version.tfjs} · ${tf.getBackend()}`;
-  return tf;
+  if (wReady) return wReady;
+  status('trStatus', 'Starting the training worker and loading TensorFlow.js…');
+  worker = new Worker(URL.createObjectURL(new Blob([workerSrc()], { type: 'text/javascript' })));
+  worker.onmessage = onWorker; worker.onerror = (e) => status('trStatus', 'Worker error: ' + (e.message || 'could not start'));
+  wReady = new Promise((res, rej) => {
+    const h = (e) => { if (e.data.type === 'ready') { worker.removeEventListener('message', h); tf = e.data; res(e.data); } else if (e.data.type === 'error' && e.data.cmd === 'init') { worker.removeEventListener('message', h); wReady = null; rej(new Error(e.data.message)); } };
+    worker.addEventListener('message', h); worker.postMessage({ cmd: 'init', url: TF_URL, backend: T.backend });
+  });
+  const r = await wReady; $('tfInfo').textContent = `TensorFlow.js ${r.version} · ${r.backend} backend, running in a background worker`; $('trBackend').value = r.backend === 'cpu' ? 'cpu' : 'webgl';
+  status('trStatus', `Ready (${r.backend} backend, background worker).`); return r;
 }
 async function blobToBitmap(b) { return await createImageBitmap(b); }
 function bitmapRGB(bmp, W, H, smooth = true) { const c = new OffscreenCanvas(W, H); const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingEnabled = smooth; g.imageSmoothingQuality = 'high'; g.drawImage(bmp, 0, 0, W, H); return g.getImageData(0, 0, W, H).data; }
@@ -77,7 +95,7 @@ function splitData() {
   const g = S_.samples.map(s => s.gsd).filter(x => x).sort((a, b) => a - b); S_.trainGsd = g.length ? g[g.length >> 1] : null;
   const ears = S_.samples.reduce((s, x) => s + x.ears, 0);
   status('dataStatus', `${S_.samples.length} images (${S_.train.length} train / ${S_.val.length} validation) · ${ears.toLocaleString()} ears · working size ${S_.samples[0].W}×${S_.samples[0].H} px${S_.trainGsd ? ` · ground resolution ${(S_.trainGsd / T.scale).toFixed(2)} mm/px after scaling` : ''}`);
-  drawDataPreview();
+  drawDataPreview(); dataSent = false;
 }
 function drawDataPreview() {
   const c = $('dataPrev'); const g = c.getContext('2d'); const n = Math.min(6, S_.samples.length); const side = 120; c.width = side * n; c.height = side; g.clearRect(0, 0, c.width, c.height);
@@ -85,165 +103,25 @@ function drawDataPreview() {
 }
 
 // ------------------------------------------------------------ targets & augmentation
-function targetsFor(ids, W, H) { // [fg, boundary]
-  const t = new Float32Array(W * H * 2);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const i = y * W + x, v = ids[i]; if (!v) continue; t[i * 2] = 1;
-    if ((x > 0 && ids[i - 1] !== v) || (x < W - 1 && ids[i + 1] !== v) || (y > 0 && ids[i - W] !== v) || (y < H - 1 && ids[i + W] !== v)) t[i * 2 + 1] = 1;
-  }
-  return t;
-}
-function makeBatch(r, n, C) {
-  const X = new Float32Array(n * C * C * 3), Y = new Float32Array(n * C * C * 2); const a = T.aug;
-  for (let b = 0; b < n; b++) {
-    const s = S_.train[Math.floor(r() * S_.train.length)];
-    let cx, cy; // crop centre: biased towards ears so the model sees enough positives
-    if (r() < T.earBias && s.ears) { for (let tries = 0; tries < 20; tries++) { const p = Math.floor(r() * s.ids.length); if (s.ids[p]) { cx = p % s.W; cy = (p / s.W) | 0; break; } } }
-    if (cx == null) { cx = Math.floor(r() * s.W); cy = Math.floor(r() * s.H); }
-    const x0 = clamp(cx - (C >> 1) + Math.round((r() - 0.5) * C * 0.6), 0, Math.max(0, s.W - C)), y0 = clamp(cy - (C >> 1) + Math.round((r() - 0.5) * C * 0.6), 0, Math.max(0, s.H - C));
-    const flipX = r() < 0.5, flipY = r() < 0.5, rot = r() < 0.5;
-    const br = 1 + (r() - 0.5) * 0.5 * a, ct = 1 + (r() - 0.5) * 0.5 * a, sat = 1 + (r() - 0.5) * 0.6 * a, tint = [1 + (r() - 0.5) * 0.12 * a, 1 + (r() - 0.5) * 0.12 * a, 1 + (r() - 0.5) * 0.12 * a], noise = 0.03 * a * r();
-    const sub = new Uint32Array(C * C); const tgt0 = new Uint32Array(C * C);
-    for (let y = 0; y < C; y++) for (let x = 0; x < C; x++) {
-      let u = x, v = y; if (rot) [u, v] = [v, u]; if (flipX) u = C - 1 - u; if (flipY) v = C - 1 - v;
-      const sx = x0 + u, sy = y0 + v; const o = (b * C * C + y * C + x);
-      if (sx >= s.W || sy >= s.H) { tgt0[y * C + x] = 0; continue; }
-      const si = sy * s.W + sx; let R = s.rgb[si * 3] / 255, G = s.rgb[si * 3 + 1] / 255, B = s.rgb[si * 3 + 2] / 255;
-      const L = 0.299 * R + 0.587 * G + 0.114 * B; R = L + (R - L) * sat; G = L + (G - L) * sat; B = L + (B - L) * sat;
-      R = ((R * tint[0] - 0.5) * ct + 0.5) * br; G = ((G * tint[1] - 0.5) * ct + 0.5) * br; B = ((B * tint[2] - 0.5) * ct + 0.5) * br;
-      if (noise) { R += (r() - 0.5) * noise; G += (r() - 0.5) * noise; B += (r() - 0.5) * noise; }
-      X[o * 3] = clamp(R, 0, 1); X[o * 3 + 1] = clamp(G, 0, 1); X[o * 3 + 2] = clamp(B, 0, 1); tgt0[y * C + x] = s.ids[si];
-    }
-    const t = targetsFor(tgt0, C, C); Y.set(t, b * C * C * 2);
-  }
-  return { x: tf.tensor4d(X, [n, C, C, 3]), y: tf.tensor4d(Y, [n, C, C, 2]) };
-}
-
-// ------------------------------------------------------------ model
-function buildModel(w) {
-  const L = tf.layers; const inp = tf.input({ shape: [null, null, 3] });
-  const bn = () => L.batchNormalization({ momentum: 0.9 });
-  const cbr = (x, f, s = 1) => L.reLU().apply(bn().apply(L.conv2d({ filters: f, kernelSize: 3, strides: s, padding: 'same', useBias: false }).apply(x)));
-  const sep = (x, f) => L.reLU().apply(bn().apply(L.separableConv2d({ filters: f, kernelSize: 3, padding: 'same', useBias: false }).apply(x)));
-  const up = (x) => L.upSampling2d({ size: [2, 2], interpolation: 'bilinear' }).apply(x);
-  const f1 = w, f2 = Math.round(w * 1.5), f3 = w * 2, f4 = w * 3;
-  const e1 = sep(cbr(inp, f1), f1);
-  const e2 = sep(cbr(e1, f2, 2), f2);
-  const e3 = sep(cbr(e2, f3, 2), f3);
-  const e4 = sep(sep(cbr(e3, f4, 2), f4), f4);
-  const d3 = sep(L.concatenate().apply([up(e4), e3]), f3);
-  const d2 = sep(L.concatenate().apply([up(d3), e2]), f2);
-  const d1 = sep(L.concatenate().apply([up(d2), e1]), f1);
-  const out = L.conv2d({ filters: 2, kernelSize: 1, activation: 'sigmoid', biasInitializer: tf.initializers.constant({ value: -2 }), name: 'ear_fg_boundary' }).apply(d1); // prior ≈ 12 % ear pixels
-  return tf.model({ inputs: inp, outputs: out, name: 'harvesthawk_ear_unet' });
-}
-function lossFn(yt, yp) {
-  return tf.tidy(() => {
-    const eps = 1e-6; const p = yp.clipByValue(eps, 1 - eps);
-    const [tF, tB] = tf.split(yt, 2, 3); const [pF, pB] = tf.split(p, 2, 3);
-    const bceF = tF.mul(pF.log()).add(tf.scalar(1).sub(tF).mul(tf.scalar(1).sub(pF).log())).neg().mean();
-    const inter = tF.mul(pF).sum([1, 2, 3]), den = tF.sum([1, 2, 3]).add(pF.sum([1, 2, 3]));
-    const dice = tf.scalar(1).sub(inter.mul(2).add(1).div(den.add(1))).mean();
-    const bceB = tB.mul(pB.log()).mul(4).add(tf.scalar(1).sub(tB).mul(tf.scalar(1).sub(pB).log())).neg().mean();
-    return bceF.add(dice).add(bceB.mul(0.5));
-  });
-}
-function paramCount(m) { return m.countParams(); }
-
 // ------------------------------------------------------------ inference & decoding
-function components(mask, W, H, conn = 4) { // connected components labelling (iterative flood fill)
-  const lab = new Int32Array(W * H); let n = 0; const st = new Int32Array(W * H);
-  for (let i = 0; i < mask.length; i++) {
-    if (!mask[i] || lab[i]) continue; n++; let sp = 0; st[sp++] = i; lab[i] = n;
-    while (sp) { const p = st[--sp]; const x = p % W, y = (p / W) | 0;
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { if (!dx && !dy) continue; if (conn === 4 && dx && dy) continue; const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue; const q = ny * W + nx; if (mask[q] && !lab[q]) { lab[q] = n; st[sp++] = q; } } }
-  }
-  return { lab, n };
-}
-function decode(prob, W, H) {
-  const fg = new Uint8Array(W * H), core = new Uint8Array(W * H);
-  for (let i = 0; i < W * H; i++) { const f = prob[i * 2] > T.thrFg; fg[i] = f; core[i] = f && prob[i * 2 + 1] < T.thrB; }
-  const { lab, n } = components(core, W, H, 4);
-  const area = new Int32Array(n + 1); for (const v of lab) if (v) area[v]++;
-  for (let i = 0; i < lab.length; i++) if (lab[i] && area[lab[i]] < Math.max(2, T.minArea * 0.4)) lab[i] = 0;
-  // grow cores over the foreground (multi-source BFS)
-  let q = []; for (let i = 0; i < lab.length; i++) if (lab[i]) q.push(i);
-  for (let it = 0; it < 6 && q.length; it++) { const nq = []; for (const p of q) { const x = p % W, y = (p / W) | 0; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue; const r = ny * W + nx; if (fg[r] && !lab[r]) { lab[r] = lab[p]; nq.push(r); } } } q = nq; }
-  // leftover foreground blobs become their own instances
-  const rest = new Uint8Array(W * H); let any = false; for (let i = 0; i < W * H; i++) if (fg[i] && !lab[i]) { rest[i] = 1; any = true; }
-  let next = n; if (any) { const c2 = components(rest, W, H, 4); for (let i = 0; i < W * H; i++) if (c2.lab[i]) lab[i] = n + c2.lab[i]; next = n + c2.n; }
-  // relabel compactly and drop tiny instances
-  const a2 = new Int32Array(next + 1); for (const v of lab) if (v) a2[v]++; const map = new Int32Array(next + 1); let k = 0; for (let v = 1; v <= next; v++) if (a2[v] >= T.minArea) map[v] = ++k;
-  for (let i = 0; i < lab.length; i++) lab[i] = lab[i] ? map[lab[i]] : 0;
-  return { lab, n: k };
-}
-async function predict(model, rgb, W, H) {
-  const Wp = Math.ceil(W / 8) * 8, Hp = Math.ceil(H / 8) * 8; const x = new Float32Array(Wp * Hp * 3);
-  for (let y = 0; y < H; y++) for (let xx = 0; xx < W; xx++) { const s = (y * W + xx) * 3, d = (y * Wp + xx) * 3; x[d] = rgb[s] / 255; x[d + 1] = rgb[s + 1] / 255; x[d + 2] = rgb[s + 2] / 255; }
-  const t0 = performance.now();
-  const out = tf.tidy(() => model.predict(tf.tensor4d(x, [1, Hp, Wp, 3])));
-  const data = await out.data(); out.dispose(); const ms = performance.now() - t0;
-  const prob = new Float32Array(W * H * 2); for (let y = 0; y < H; y++) for (let xx = 0; xx < W; xx++) { const s = (y * Wp + xx) * 2, d = (y * W + xx) * 2; prob[d] = data[s]; prob[d + 1] = data[s + 1]; }
-  return { prob, ms };
-}
-
-// ------------------------------------------------------------ metrics
-function metrics(predLab, nPred, gtIds, W, H) {
-  // pixel-level
-  let tp = 0, fp = 0, fn = 0; for (let i = 0; i < W * H; i++) { const p = predLab[i] > 0, g = gtIds[i] > 0; if (p && g) tp++; else if (p) fp++; else if (g) fn++; }
-  const empty = tp + fp + fn === 0; // no ears in truth or prediction: scores undefined (not 0)
-  const iou = empty ? NaN : tp / (tp + fp + fn), dice = empty ? NaN : 2 * tp / (2 * tp + fp + fn);
-  // instance-level: IoU >= 0.5 matching (unique by construction)
-  const gMap = new Map(); let gi = 0; const gl = new Int32Array(W * H); for (let i = 0; i < W * H; i++) { const v = gtIds[i]; if (!v) continue; let k = gMap.get(v); if (!k) { k = ++gi; gMap.set(v, k); } gl[i] = k; }
-  const gA = new Int32Array(gi + 1), pA = new Int32Array(nPred + 1); const inter = new Map();
-  for (let i = 0; i < W * H; i++) { const g = gl[i], p = predLab[i]; if (g) gA[g]++; if (p) pA[p]++; if (g && p) { const key = p * 100003 + g; inter.set(key, (inter.get(key) || 0) + 1); } }
-  let TP = 0, sumIoU = 0; for (const [key, n] of inter) { const p = Math.floor(key / 100003), g = key % 100003; const u = n / (pA[p] + gA[g] - n); if (u >= 0.5) { TP++; sumIoU += u; } }
-  const FP = nPred - TP, FN = gi - TP; const P = nPred ? TP / nPred : NaN, R = gi ? TP / gi : NaN, F1 = (nPred + gi) ? 2 * TP / (nPred + gi) : NaN;
-  const SQ = TP ? sumIoU / TP : 0, RQ = (nPred + gi) ? TP / (TP + 0.5 * FP + 0.5 * FN) : NaN;
-  return { iou, dice, P, R, F1, PQ: SQ * RQ, nPred, nGt: gi, countErr: nPred - gi };
-}
-function aggregate(list) {
-  const m = (k) => { const v = list.map(x => x[k]).filter(x => !isNaN(x)); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : NaN; };
-  const mae = list.reduce((s, x) => s + Math.abs(x.countErr), 0) / Math.max(1, list.length), rmse = Math.sqrt(list.reduce((s, x) => s + x.countErr ** 2, 0) / Math.max(1, list.length));
-  const gts = list.map(x => x.nGt), mean = gts.reduce((s, x) => s + x, 0) / Math.max(1, gts.length); const ssr = list.reduce((s, x) => s + x.countErr ** 2, 0), sst = gts.reduce((s, x) => s + (x - mean) ** 2, 0);
-  return { iou: m('iou'), dice: m('dice'), P: m('P'), R: m('R'), F1: m('F1'), PQ: m('PQ'), mae, rmse, r2: sst > 0 ? 1 - ssr / sst : NaN, n: list.length };
-}
-async function validate(model, max = 16) {
-  const list = []; const vs = S_.val.slice(0, max);
-  for (const s of vs) { const { prob } = await predict(model, s.rgb, s.W, s.H); const { lab, n } = decode(prob, s.W, s.H); list.push(metrics(lab, n, s.ids, s.W, s.H)); }
-  return aggregate(list);
-}
-
 // ------------------------------------------------------------ training
+let dataSent = false;
 async function train() {
   if (S_.busy) return; if (!S_.samples.length) { status('trStatus', 'Load training data first (step 1).'); return; }
-  await ensureTF(); S_.busy = true; S_.stop = false; setBusyUI(true);
-  try {
-    if (!S_.model || $('trFresh').checked) { S_.model && S_.model.dispose(); S_.model = buildModel(T.width); S_.hist = []; }
-    const model = S_.model; const opt = tf.train.adam(T.lr); model.compile({ optimizer: opt, loss: lossFn });
-    status('modelInfo', `${paramCount(model).toLocaleString()} parameters · ${(paramCount(model) * 4 / 1024).toFixed(0)} KiB (float32)`);
-    const r = rng(T.seed * 131 + S_.hist.length); const C = Math.min(T.crop, ...S_.train.map(s => Math.max(s.W, s.H))) & ~7;
-    const steps = Math.max(8, Math.round(S_.train.length * Math.max(1, (S_.train[0].W * S_.train[0].H) / (C * C)) / T.batch));
-    let best = -1, bestW = null; const ep0 = S_.hist.length;
-    for (let ep = 0; ep < T.epochs && !S_.stop; ep++) {
-      const lr = T.lr * 0.5 * (1 + Math.cos(Math.PI * ep / T.epochs)); opt.learningRate = lr; let lsum = 0; const t0 = performance.now();
-      for (let st = 0; st < steps && !S_.stop; st++) {
-        const { x, y } = makeBatch(r, T.batch, C); const l = await model.trainOnBatch(x, y); x.dispose(); y.dispose(); lsum += l;
-        status('trStatus', `Epoch ${ep0 + ep + 1} · step ${st + 1}/${steps} · loss ${(lsum / (st + 1)).toFixed(3)} · ${((performance.now() - t0) / (st + 1)).toFixed(0)} ms/step · ${tf.getBackend()}`);
-        if (st % 2 === 0) await tf.nextFrame();
-      }
-      const v = await validate(model); S_.hist.push({ loss: lsum / steps, ...v, lr });
-      if ((v.F1 || 0) + (v.iou || 0) > best) { best = (v.F1 || 0) + (v.iou || 0); bestW && bestW.forEach(t => t.dispose()); bestW = model.getWeights().map(t => t.clone()); }
-      drawTrainChart(); renderValTable();
-    }
-    if (bestW) { model.setWeights(bestW); bestW.forEach(t => t.dispose()); }
-    S_.cfg = { inputScale: T.scale, trainGsdMM: S_.trainGsd, crop: C, width: T.width, thrFg: T.thrFg, thrB: T.thrB, minArea: T.minArea, labelClass: S_.cls, params: paramCount(model), created: new Date().toISOString(), val: S_.hist.at(-1) };
-    status('trStatus', S_.stop ? 'Stopped — best weights so far kept.' : `Done. Best validation weights restored (F1 ${(S_.hist.reduce((m, h) => Math.max(m, h.F1 || 0), 0) * 100).toFixed(1)} %).`);
-    await renderValSamples();
-  } catch (e) { console.error(e); status('trStatus', 'Training failed: ' + e.message); }
+  try { await ensureTF(); } catch (e) { status('trStatus', 'Could not start TensorFlow.js: ' + e.message); return; }
+  S_.busy = true; S_.stop = false; setBusyUI(true);
+  if (!dataSent) { status('trStatus', 'Sending data to the training worker…'); const strip = (s) => ({ name: s.name, W: s.W, H: s.H, rgb: s.rgb, ids: s.ids, ears: s.ears }); worker.postMessage({ cmd: 'data', train: S_.train.map(strip), val: S_.val.map(strip) }); dataSent = true; }
+  const fresh = $('trFresh').checked; if (fresh) { S_.hist = []; drawTrainChart(); }
+  worker.postMessage({ cmd: 'train', T: { ...T }, fresh });
+}
+async function onTrainDone(m) {
+  S_.hasModel = true; S_.cfg = { ...m.cfg, trainGsdMM: S_.trainGsd, labelClass: S_.cls }; S_.hist = m.hist; drawTrainChart(); renderValTable();
+  status('trStatus', m.stopped ? 'Stopped — best weights so far kept.' : `Done. Best validation weights restored (F1 ${(S_.hist.reduce((a, h) => Math.max(a, h.F1 || 0), 0) * 100).toFixed(1)} %).`);
+  const host = $('valGallery'); host.innerHTML = '';
+  for (const p of m.valPreds) { const s = S_.val.find(v => v.name === p.name); if (s) host.appendChild(card(overlay(s.rgb, s.W, s.H, p.lab, p.n, s.ids), s.name, `${p.n} predicted · ${p.m.nGt} true · F1 ${pct(p.m.F1)}`)); }
   S_.busy = false; setBusyUI(false);
 }
-function setBusyUI(b) { $('trRun').disabled = b; $('trStop').disabled = !b; $('teRun').disabled = b || !S_.model; $('mdSave').disabled = b || !S_.model; $('mdBench').disabled = b || !S_.model; }
+function setBusyUI(b) { $('trRun').disabled = b; $('trStop').disabled = !b; $('teRun').disabled = b || !S_.hasModel; $('mdSave').disabled = b || !S_.hasModel; $('mdBench').disabled = b || !S_.hasModel; }
 function drawTrainChart() {
   const c = $('trChart'); const dpr = Math.min(2, devicePixelRatio || 1); const W = c.clientWidth, H = c.clientHeight; c.width = W * dpr; c.height = H * dpr; const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
   const h = S_.hist; g.font = '11px Inter, system-ui, sans-serif'; g.fillStyle = 'rgba(232,234,223,.6)';
@@ -269,25 +147,22 @@ function overlay(rgb, W, H, lab, n, gt) { // instance colours + outlines (+ gree
   }
   const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').putImageData(img, 0, 0); return c;
 }
-async function renderValSamples() {
-  const host = $('valGallery'); host.innerHTML = ''; if (!S_.model) return;
-  for (const s of S_.val.slice(0, 4)) { const { prob } = await predict(S_.model, s.rgb, s.W, s.H); const { lab, n } = decode(prob, s.W, s.H); const m = metrics(lab, n, s.ids, s.W, s.H); host.appendChild(card(overlay(s.rgb, s.W, s.H, lab, n, s.ids), s.name, `${n} predicted · ${m.nGt} true · F1 ${pct(m.F1)}`)); }
-}
 function card(canvas, title, sub) { const f = document.createElement('figure'); f.className = 'res'; canvas.className = 'resimg'; const c = document.createElement('figcaption'); const b = document.createElement('b'); b.textContent = title; const s = document.createElement('span'); s.textContent = sub; c.append(b, s); f.append(canvas, c); return f; }
 
 // ------------------------------------------------------------ testing on real images
 const testFiles = { imgs: [], masks: new Map() };
 const baseName = (n) => n.replace(/\.[^.]+$/, '');
 async function runTest() {
-  if (!S_.model) { status('teStatus', 'Train or load a model first.'); return; } if (!testFiles.imgs.length) { status('teStatus', 'Add test images first.'); return; }
+  if (!S_.hasModel) { status('teStatus', 'Train or load a model first.'); return; } if (!testFiles.imgs.length) { status('teStatus', 'Add test images first.'); return; }
   await ensureTF(); S_.busy = true; setBusyUI(true); const host = $('teGallery'); host.innerHTML = ''; S_.tests = [];
   const cfg = S_.cfg || {}; const scale = (cfg.inputScale || T.scale) * (cfg.trainGsdMM ? T.testGsd / cfg.trainGsdMM : 1);
   try {
     for (let i = 0; i < testFiles.imgs.length; i++) {
-      const f = testFiles.imgs[i]; status('teStatus', `Predicting ${i + 1} / ${testFiles.imgs.length} (scale ${scale.toFixed(2)})…`); await tf.nextFrame();
+      const f = testFiles.imgs[i]; status('teStatus', `Predicting ${i + 1} / ${testFiles.imgs.length} (scale ${scale.toFixed(2)})…`); await new Promise(r => setTimeout(r, 0));
       const bmp = await createImageBitmap(f); const W = Math.max(16, Math.round(bmp.width * scale)), H = Math.max(16, Math.round(bmp.height * scale));
-      const rgb = rgbaToRGB(bitmapRGB(bmp, W, H, true)); const { prob, ms } = await predict(S_.model, rgb, W, H); const { lab, n } = decode(prob, W, H);
-      let gt = null, m = null; const mf = testFiles.masks.get(baseName(f.name)); if (mf) { const mb = await createImageBitmap(mf); const g = gtFromMask(mb, W, H); gt = g.ids; m = metrics(lab, n, gt, W, H); m.semantic = g.semantic; }
+      const rgb = rgbaToRGB(bitmapRGB(bmp, W, H, true));
+      let gt = null, sem = false; const mf = testFiles.masks.get(baseName(f.name)); if (mf) { const mb = await createImageBitmap(mf); const g = gtFromMask(mb, W, H); gt = g.ids; sem = g.semantic; }
+      const r = await call({ cmd: 'predict', rgb, W, H, gt, T: { thrFg: T.thrFg, thrB: T.thrB, minArea: T.minArea } }); const lab = r.lab, n = r.n, ms = r.ms; const m = r.m; if (m) m.semantic = sem;
       const rec = { name: f.name, W, H, w0: bmp.width, h0: bmp.height, lab, n, ms, m }; S_.tests.push(rec);
       host.appendChild(card(overlay(rgb, W, H, lab, n, gt), f.name, `${n} ears${m ? ` · ${m.nGt} true · F1 ${pct(m.F1)} · IoU ${pct(m.iou)}` : ''} · ${ms.toFixed(0)} ms`));
     }
@@ -315,27 +190,22 @@ async function savePredictions() {
 
 // ------------------------------------------------------------ export / import / benchmark
 async function saveModel() {
-  if (!S_.model) return; const zip = new window.JSZip();
-  await S_.model.save(tf.io.withSaveHandler(async (art) => {
-    zip.file('model.json', JSON.stringify({ format: 'layers-model', generatedBy: 'HarvestHawk', convertedBy: null, modelTopology: art.modelTopology, weightsManifest: [{ paths: ['weights.bin'], weights: art.weightSpecs }] }));
-    zip.file('weights.bin', art.weightData); return { modelArtifactsInfo: { dateSaved: new Date(), modelTopologyType: 'JSON' } };
-  }));
-  zip.file('harvesthawk_model.json', JSON.stringify(S_.cfg || {}, null, 1));
+  if (!S_.hasModel) return; const r = await call({ cmd: 'save' }); const zip = new window.JSZip();
+  zip.file('model.json', JSON.stringify({ format: 'layers-model', generatedBy: 'HarvestHawk', convertedBy: null, modelTopology: r.topology, weightsManifest: [{ paths: ['weights.bin'], weights: r.weightSpecs }] }));
+  zip.file('weights.bin', r.weightData); zip.file('harvesthawk_model.json', JSON.stringify(S_.cfg || {}, null, 1));
   zip.file('README_inference.md', `# HarvestHawk ear-segmentation model\n\nTensorFlow.js layers model (\`model.json\` + \`weights.bin\`). Input: RGB in [0,1], any size divisible by 8, resized by \`inputScale\` × (your_gsd_mm / trainGsdMM) — see harvesthawk_model.json. Output: 2 channels (ear foreground, ear boundary), sigmoid.\n\nDecoding: core = (fg > thrFg) & (boundary < thrB); connected components (4-neighbour) on core; grow each component over fg for up to 6 px; leftover fg blobs become instances; drop instances smaller than minArea px.\n\n## Python / CPU deployment\n\n\`\`\`bash\npip install tensorflowjs tf2onnx onnxruntime\ntensorflowjs_converter --input_format=tfjs_layers_model --output_format=keras model.json ear_unet.h5\npython -m tf2onnx.convert --keras ear_unet.h5 --output ear_unet.onnx --opset 17\n\`\`\`\n\nThen run \`ear_unet.onnx\` with onnxruntime (CPUExecutionProvider), input NHWC float32.\n`);
   const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' }); await HH.saveFile('harvesthawk_model.zip', blob);
 }
 async function loadModel(file) {
   await ensureTF(); const zip = await window.JSZip.loadAsync(file); const mj = JSON.parse(await zip.file('model.json').async('string')); const w = await zip.file('weights.bin').async('arraybuffer');
-  S_.model && S_.model.dispose(); S_.model = await tf.loadLayersModel(tf.io.fromMemory(mj.modelTopology, mj.weightsManifest[0].weights, w));
-  const cf = zip.file('harvesthawk_model.json'); S_.cfg = cf ? JSON.parse(await cf.async('string')) : { inputScale: T.scale };
+  const r = await call({ cmd: 'load', topology: mj.modelTopology, weightSpecs: mj.weightsManifest[0].weights, weightData: w }, [w]);
+  S_.hasModel = true; const cf = zip.file('harvesthawk_model.json'); S_.cfg = cf ? JSON.parse(await cf.async('string')) : { inputScale: T.scale };
   if (S_.cfg.thrFg != null) { T.thrFg = S_.cfg.thrFg; T.thrB = S_.cfg.thrB; T.minArea = S_.cfg.minArea; T.scale = S_.cfg.inputScale; syncInputs(); }
-  status('modelInfo', `Loaded model · ${S_.model.countParams().toLocaleString()} parameters`); setBusyUI(false);
+  status('modelInfo', `Loaded model · ${r.params.toLocaleString()} parameters`); setBusyUI(false);
 }
 async function benchmark() {
-  if (!S_.model) return; const prev = tf.getBackend(); const size = 512; status('benchOut', 'Benchmarking on CPU…');
-  try { await tf.setBackend('cpu'); const x = tf.zeros([1, size, size, 3]); S_.model.predict(x).dispose(); const t0 = performance.now(); for (let i = 0; i < 3; i++) { const y = S_.model.predict(x); await y.data(); y.dispose(); } x.dispose(); const ms = (performance.now() - t0) / 3; status('benchOut', `CPU (TF.js, single thread): ${ms.toFixed(0)} ms per ${size}×${size} image. Native ONNX Runtime is typically several times faster.`); }
-  catch (e) { status('benchOut', 'Benchmark failed: ' + e.message); }
-  await tf.setBackend(prev);
+  if (!S_.hasModel) return; status('benchOut', 'Benchmarking on CPU…');
+  try { const r = await call({ cmd: 'bench' }); status('benchOut', `CPU (TF.js, single thread): ${r.ms.toFixed(0)} ms per 512×512 image. Native ONNX Runtime is typically several times faster.`); } catch (e) { status('benchOut', 'Benchmark failed: ' + e.message); }
 }
 
 // ------------------------------------------------------------ UI wiring
@@ -344,11 +214,11 @@ const BIND = [['trValFrac', 'valFrac'], ['trScale', 'scale'], ['trCrop', 'crop']
 const FMT = { valFrac: v => Math.round(v * 100) + ' %', scale: v => '×' + (+v).toFixed(2), crop: v => v + ' px', width: v => v + ' base filters', epochs: v => v, batch: v => v, lr: v => (+v).toExponential(1), aug: v => Math.round(v * 100) + ' %', earBias: v => Math.round(v * 100) + ' %', thrFg: v => (+v).toFixed(2), thrB: v => (+v).toFixed(2), minArea: v => v + ' px', testGsd: v => (+v).toFixed(1) + ' mm/px', backend: v => v };
 function bind() {
   for (const [id, key] of BIND) { const el = $(id); if (!el) continue; const out = el.parentElement.querySelector('output'); el.value = T[key]; const upd = () => { const v = el.tagName === 'SELECT' ? el.value : +el.value; T[key] = v; if (out) out.textContent = FMT[key](v); }; upd(); el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', upd); }
-  $('trBackend').addEventListener('change', async () => { if (tf) { try { await tf.setBackend(T.backend); } catch { } $('tfInfo').textContent = `TensorFlow.js ${tf.version.tfjs} · ${tf.getBackend()}`; } });
+  $('trBackend').addEventListener('change', async () => { if (!worker || S_.busy) return; worker.postMessage({ cmd: 'backend', url: TF_URL, backend: T.backend }); });
   const lab = $('trClass'); for (const [k, l] of Object.entries(HH.LABELS)) { const o = document.createElement('option'); o.value = k; o.textContent = l.name; lab.appendChild(o); } lab.onchange = () => { S_.cls = lab.value; };
   $('dataSession').onclick = async () => { try { S_.samples = await loadSessionData(); splitData(); } catch (e) { status('dataStatus', e.message); } };
   $('dataZip').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { S_.samples = await loadZipData(f); splitData(); } catch (err) { status('dataStatus', 'Could not read zip: ' + err.message); } };
-  $('trRun').onclick = train; $('trStop').onclick = () => { S_.stop = true; };
+  $('trRun').onclick = train; $('trStop').onclick = () => { if (worker) worker.postMessage({ cmd: 'stop' }); status('trStatus', 'Stopping after the current step…'); };
   $('teImgs').onchange = (e) => { testFiles.imgs.push(...[...e.target.files].filter(f => f.type.startsWith('image/'))); e.target.value = ''; status('teCount', `${testFiles.imgs.length} image(s) · ${testFiles.masks.size} mask(s)`); };
   $('teMasks').onchange = (e) => { for (const f of e.target.files) testFiles.masks.set(baseName(f.name), f); e.target.value = ''; status('teCount', `${testFiles.imgs.length} image(s) · ${testFiles.masks.size} mask(s)`); };
   $('teClear').onclick = () => { testFiles.imgs = []; testFiles.masks.clear(); $('teGallery').innerHTML = ''; $('teTable').innerHTML = ''; status('teCount', 'No test images'); };
@@ -359,4 +229,4 @@ function bind() {
   HH.onTab = (t) => { if (t === 'train') { ensureTF().catch(e => status('trStatus', e.message)); if (HH.dataset.length && !S_.samples.length) status('dataStatus', `${HH.dataset.length} images captured in this session — click “Use this session's captures”.`); } };
 }
 bind();
-window.__train = { T, S_, train, runTest, loadSessionData, splitData, decode, metrics };
+window.__train = { T, S_, train, runTest, loadSessionData, splitData, ensureTF };

@@ -41,7 +41,7 @@ It simulates wheat, barley, rye and triticale plot by plant, using a daily proce
   - rebuilds the trial as all-matched-crop plots with varied treatments and sowing dates, then sets a survey campaign over the estimated stage window
 
   A side-by-side image and a statistics table show how close the match is.
-- **Train & test tab (in the browser, no install).** Trains a CPU-friendly instance-segmentation model on the captured data or a dataset .zip. The model is a depthwise-separable U-Net with about 10–250 k parameters, under 1 MB, built with TensorFlow.js on WebGL.
+- **Train & test tab (in the browser, no install).** Trains a CPU-friendly instance-segmentation model on the captured data or a dataset .zip. The model is a depthwise-separable U-Net with about 10–250 k parameters, under 1 MB, built with TensorFlow.js on WebGL. Training runs in a background Web Worker, so the page stays responsive.
   - It predicts two maps, ear foreground and ear boundary. Instances are decoded bottom-up: (ear − boundary) cores, then connected components grown back over the ear map.
   - Training uses augmentation, ear-centred crops, a cosine learning-rate schedule and best-checkpoint selection.
   - A live chart shows loss plus validation pixel IoU, instance F1 (IoU ≥ 0.5), panoptic quality and count MAE.
@@ -93,7 +93,9 @@ python3 -m http.server -d dist 8080
 ```
 src/sim.js               crop process model (pure JS, also runs in Node)
 src/app.js               renderer, trial, drone, mission planner, dataset export, image matching (ES module)
-src/train.js             TF.js model, training, validation, testing, model export (ES module)
+src/train.js             Train & test UI, data loading, test metrics (ES module)
+src/worker.js            training worker: TF.js model, training loop, inference, export
+src/seg_common.js        decoding + metrics shared by page and worker
 src/docs.js              documentation tab
 src/index.template.html  UI shell and styles
 build.py                 inlines src into dist/index.html

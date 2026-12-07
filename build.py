@@ -7,7 +7,9 @@ src = root / "src"
 html = (src / "index.template.html").read_text(encoding="utf-8")
 html = html.replace("/*SIM*/", (src / "sim.js").read_text(encoding="utf-8"))
 html = html.replace("/*APP*/", (src / "app.js").read_text(encoding="utf-8"))
-html = html.replace("/*TRAIN*/", (src / "train.js").read_text(encoding="utf-8"))
+common = (src / "seg_common.js").read_text(encoding="utf-8")
+html = html.replace("/*TRAIN*/", (src / "train.js").read_text(encoding="utf-8").replace("/*SEGCOMMON*/", common))
+html = html.replace("/*WORKER*/", (src / "worker.js").read_text(encoding="utf-8").replace("/*SEGCOMMON*/", common))
 html = html.replace("/*DOCS*/", (src / "docs.js").read_text(encoding="utf-8"))
 out = root / "dist" / "index.html"
 out.parent.mkdir(exist_ok=True)
