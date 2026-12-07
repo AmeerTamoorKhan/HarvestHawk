@@ -891,6 +891,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
 <li><b>“GPU helper not found”</b> — the helper is not running: repeat <code>python3 tools/hh_gpu.py install</code>. Log: <code>~/Library/Logs/harvesthawk-gpu.log</code> (macOS).</li>
 <li><b>“Waiting for the tunnel” for minutes</b> — your computer may have cached the new address as missing. On macOS run <code>sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder</code> (asks for your Mac login password), then click <b>Reconnect</b>.</li>
 <li><b>Wrong GPU type</b> — an already running session is reused. Click <b>Release GPU</b>, choose the GPU, then <b>Start Colab GPU</b>.</li>
+<li><b>“CUDA out of memory”</b> — YOLO keeps all ear masks of a batch on the GPU; if memory runs out it restarts automatically with half the batch size. You can also lower <i>Batch size</i> or use YOLO26-seg size n.</li>
 <li><b>Session ended</b> — Colab stops idle or very long sessions. Click <b>Start Colab GPU</b> again.</li>
 <li><b>Update HarvestHawk</b> — <code>cd ~/HarvestHawk && git pull && python3 tools/hh_gpu.py install</code>.</li>
 <li><b>Remove everything</b> — <code>python3 tools/hh_gpu.py uninstall</code>, then delete <code>~/HarvestHawk</code>.</li>

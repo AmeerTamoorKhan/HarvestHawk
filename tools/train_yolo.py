@@ -18,6 +18,7 @@ Usage (normally started from HarvestHawk -> Remote GPU):
 Licence note: Ultralytics YOLO is AGPL-3.0 (or an Ultralytics Enterprise licence).
 """
 import argparse, io, json, math, os, random, shutil, time, zipfile
+os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')  # less fragmentation on long runs
 import numpy as np
 from PIL import Image
 
@@ -116,10 +117,23 @@ def run(A, log=print, stop=lambda: False, on_epoch=None):
         if stop(): tr.stop = True; log('stopping — keeping the best weights so far')
 
     model.add_callback('on_fit_epoch_end', on_fit_epoch_end)
-    model.train(data=f'{root}/data.yaml', epochs=A.epochs, imgsz=info['imgsz'], batch=A.batch, device=0 if torch.cuda.is_available() else 'cpu',
-                project=A.out, name='run', exist_ok=True, plots=False, verbose=False, workers=A.workers, seed=A.seed,
-                patience=max(10, A.epochs // 3), overlap_mask=False, mask_ratio=1, max_det=1000, close_mosaic=max(1, A.epochs // 10),
-                degrees=90, flipud=0.5, fliplr=0.5, scale=A.scale_jit, hsv_h=0.02, hsv_s=0.5 * A.aug + 0.2, hsv_v=0.3 * A.aug + 0.1, cache='ram')
+    # Memory: dense scenes (a 4-image mosaic can hold ~1000 ears) need the compact mask format:
+    # overlap_mask=True keeps ONE index map per image instead of one full-size mask per ear, and
+    # mask_ratio=4 stores targets at the prototype-mask resolution the loss uses anyway.
+    batch = A.batch
+    while True:
+        try:
+            model.train(data=f'{root}/data.yaml', epochs=A.epochs, imgsz=info['imgsz'], batch=batch, device=0 if torch.cuda.is_available() else 'cpu',
+                        project=A.out, name='run', exist_ok=True, plots=False, verbose=False, workers=A.workers, seed=A.seed,
+                        patience=max(10, A.epochs // 3), overlap_mask=True, mask_ratio=4, max_det=1000, close_mosaic=max(1, A.epochs // 10),
+                        degrees=90, flipud=0.5, fliplr=0.5, scale=A.scale_jit, hsv_h=0.02, hsv_s=0.5 * A.aug + 0.2, hsv_v=0.3 * A.aug + 0.1, cache='ram')
+            break
+        except torch.OutOfMemoryError:
+            if batch <= 2 or stop(): raise
+            batch //= 2; t0 = time.time()
+            import gc; gc.collect(); torch.cuda.empty_cache()
+            log(f'GPU memory full — restarting with batch {batch}')
+            model = YOLO(weights); model.add_callback('on_fit_epoch_end', on_fit_epoch_end)
     best = os.path.join(A.out, 'run', 'weights', 'best.pt')
     if not os.path.exists(best): raise RuntimeError('training produced no weights')
     m = YOLO(best)

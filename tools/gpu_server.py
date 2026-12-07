@@ -15,6 +15,7 @@ import argparse, hmac, json, os, shutil, sys, threading, time, traceback, types,
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
+os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import train_torch  # noqa: E402
 import numpy as np  # noqa: E402
@@ -66,7 +67,9 @@ def train_job(settings):
             if hasattr(A, k) and k not in ('zips', 'out', 'workers') and v is not None: setattr(A, k, (float if isinstance(getattr(A, k), (int, float)) and isinstance(v, float) else type(getattr(A, k)))(v))
         A.workers = min(8, os.cpu_count() or 2)
         def on_epoch(h):
-            with LOCK: STATE['hist'].append(h)
+            with LOCK:
+                if h.get('epoch') == 1: STATE['hist'] = []   # a restart (e.g. smaller batch) begins a new curve
+                STATE['hist'].append(h)
         if settings.get('model') == 'yolo':
             zp = train_yolo.run(A, log=log, stop=STOP.is_set, on_epoch=on_epoch); load_predictor(zp); log('model loaded on the GPU for testing')
         else:
@@ -76,6 +79,9 @@ def train_job(settings):
     except Exception as e:
         traceback.print_exc()
         with LOCK: STATE.update(state='error', error=str(e), finished=time.time())
+        try:
+            import gc, torch; gc.collect(); torch.cuda.empty_cache()   # give the GPU memory back for the next run
+        except Exception: pass
         log('error: ' + str(e))
 
 
