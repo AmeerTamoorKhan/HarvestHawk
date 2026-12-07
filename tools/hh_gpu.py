@@ -51,7 +51,16 @@ if not g.get('_hh_httpd'):
     g['_hh_httpd'] = gpu_server.serve(8765, password={pw!r}, background=True)
 else:
     gpu_server.PASSWORD = {pw!r}
-if not g.get('_hh_url') or g['_hh_tun'].poll() is not None:
+import urllib.request, urllib.error
+def _alive(u):
+    try:
+        urllib.request.urlopen(urllib.request.Request(u + '/ping', headers={{'X-HH-Key': 'probe'}}), timeout=8); return True
+    except urllib.error.HTTPError as e:
+        return e.code in (401, 429)   # the server answered through the tunnel
+    except Exception:
+        return False
+if not g.get('_hh_url') or g['_hh_tun'].poll() is not None or not _alive(g['_hh_url']):
+    if g.get('_hh_tun') and g['_hh_tun'].poll() is None: g['_hh_tun'].kill()
     tun = subprocess.Popen(['cloudflared', 'tunnel', '--no-autoupdate', '--url', 'http://localhost:8765'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     url = None; t0 = time.time()
     for line in tun.stdout:
@@ -60,6 +69,12 @@ if not g.get('_hh_url') or g['_hh_tun'].poll() is not None:
         if time.time() - t0 > 90: break
     threading.Thread(target=lambda: [None for _ in tun.stdout], daemon=True).start()  # keep draining the pipe
     g['_hh_tun'], g['_hh_url'] = tun, url
+    # wait until the tunnel answers from the internet side, so the browser never looks it up too early
+    ok = False
+    for _ in range(40):
+        if url and _alive(url): ok = True; break
+        time.sleep(3)
+    print('HH_TUNNEL', 'ok' if ok else 'not reachable after 2 min')
 print('HH_GPU', gpu_server.gpu_info()['name'])
 print('HH_URL', g['_hh_url'])
 '''

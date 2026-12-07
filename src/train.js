@@ -293,7 +293,8 @@ async function agPoll() {
     await sleep(3000); let st; try { st = await agFetch('/state'); } catch (e) { status('rgInfo', 'Lost the GPU helper: ' + e.message); break; }
     if (st.state === 'starting') { status('rgInfo', `${st.msg} (${Math.round((Date.now() - t0) / 1000)} s)`); continue; }
     agShow(st);
-    if (st.state === 'up' && st.url) { $('rgUrl').value = st.url; for (let k = 0; k < 8 && !RG.ok && AG.state === 'up'; k++) { await rgConnect(); if (!RG.ok && AG.state === 'up') { status('rgInfo', 'Waiting for the tunnel to come online…'); await sleep(4000); } } }
+    if (st.state === 'up' && st.url) { $('rgUrl').value = st.url; for (let k = 0; k < 30 && !RG.ok && AG.state === 'up'; k++) { await rgConnect(); if (!RG.ok && AG.state === 'up') { status('rgInfo', `Waiting for the tunnel to come online… (${k + 1}/30)`); await sleep(4000); } }
+    if (!RG.ok && AG.state === 'up') status('rgInfo', 'The GPU is running but this computer cannot reach its tunnel. Flush the DNS cache (Terminal: sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder) and click Reconnect.'); }
     break;
   }
   AG.polling = false; agUI();
