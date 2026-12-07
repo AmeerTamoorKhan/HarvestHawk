@@ -2,7 +2,8 @@
 """HarvestHawk ear-segmentation trainer (PyTorch, GPU or CPU).
 
 Trains the same U-Net the browser trains, on a HarvestHawk dataset .zip, typically
-10-50x faster than in the browser on a CUDA / Apple-silicon GPU. It writes:
+10-50x faster than in the browser on a GPU: NVIDIA (CUDA) or Apple silicon M1-M4 (MPS,
+used automatically on a Mac with the standard `pip install torch`; no CUDA needed). It writes:
 
   harvesthawk_model_torch.zip   load it in Train & test -> step 5 "Load model"
   ear_unet.onnx                 for CPU/edge deployment with onnxruntime (NCHW, RGB in [0,1])
@@ -109,6 +110,16 @@ def sample(s, C, a, jit, ear_bias, rng):
     return np.ascontiguousarray(x.transpose(2, 0, 1), np.float32), targets(np.ascontiguousarray(ids))
 
 
+class Crops(torch.utils.data.IterableDataset):
+    """endless random training crops; module-level so DataLoader workers can pickle it (macOS/Windows use spawn)."""
+    def __init__(s, tr, C, aug, jit, ear_bias, seed):
+        super().__init__(); s.tr, s.C, s.aug, s.jit, s.eb, s.seed = tr, C, aug, jit, ear_bias, seed
+    def __iter__(s):
+        wi = torch.utils.data.get_worker_info(); rng = random.Random(s.seed * 7919 + (wi.id if wi else 0) + int(time.time() * 1e3))
+        np.random.seed(rng.randrange(2 ** 31))
+        while True: yield sample(s.tr[rng.randrange(len(s.tr))], s.C, s.aug, s.jit, s.eb, rng)
+
+
 # ---------------------------------------------------------------- model (mirrors buildModel() in the app, layer for layer)
 class CBR(nn.Module):
     def __init__(s, i, o, stride=1):
@@ -206,17 +217,12 @@ def main():
     print(f'{len(data)} images ({len(tr)} train / {len(val)} val) · scale x{scale:.2f} · median ear {ear_px:.1f} px · device {dev}')
 
     C = min(A.crop, *[max(s['ids'].shape) for s in tr]) & ~7
-    class DS(torch.utils.data.IterableDataset):
-        def __iter__(self):
-            wi = torch.utils.data.get_worker_info(); rng = random.Random(A.seed * 7919 + (wi.id if wi else 0) + int(time.time() * 1e3))
-            np.random.seed(rng.randrange(2 ** 31))
-            while True: yield sample(tr[rng.randrange(len(tr))], C, A.aug, A.scale_jit, A.ear_bias, rng)
-    dl = iter(torch.utils.data.DataLoader(DS(), batch_size=A.batch, num_workers=A.workers, pin_memory=dev == 'cuda', persistent_workers=A.workers > 0))
+    dl = iter(torch.utils.data.DataLoader(Crops(tr, C, A.aug, A.scale_jit, A.ear_bias, A.seed), batch_size=A.batch, num_workers=A.workers, pin_memory=dev == 'cuda', persistent_workers=A.workers > 0))
 
     model = EarUNet(A.width).to(dev)
     print(f'{sum(p.numel() for p in model.parameters()):,} parameters')
     opt = torch.optim.AdamW(model.parameters(), lr=A.lr, weight_decay=1e-4)
-    total = A.epochs * A.steps; sched = torch.optim.lr_scheduler.OneCycleLR(opt, A.lr, total_steps=total, pct_start=0.1)
+    total = A.epochs * A.steps; sched = torch.optim.lr_scheduler.OneCycleLR(opt, A.lr, total_steps=total, pct_start=min(0.3, max(0.1, 3 / total)))
     best, best_state, t0 = -1, None, time.time()
     for ep in range(A.epochs):
         model.train(); ls = 0
