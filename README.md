@@ -41,7 +41,8 @@ It simulates wheat, barley, rye and triticale plot by plant, using a daily proce
   - rebuilds the trial as all-matched-crop plots with varied treatments and sowing dates, then sets a survey campaign over the estimated stage window
 
   A side-by-side image and a statistics table show how close the match is.
-- **Train & test tab (in the browser, no install).** Trains a CPU-friendly instance-segmentation model on the captured data or a dataset .zip. The model is a depthwise-separable U-Net with about 10–250 k parameters, under 1 MB, built with TensorFlow.js on WebGL. Training runs in a background Web Worker, so the page stays responsive.
+- **Train & test tab (in the browser, no install).** Trains a CPU-friendly instance-segmentation model on the captured data or a dataset .zip. The model is a small U-Net (about 30–500 k parameters, under 2 MB) built with TensorFlow.js on WebGPU, WebGL or CPU (auto-selected; a warning shows on CPU). Training runs in a background Web Worker, so the page stays responsive. The working scale is picked so ears are about 10 px, crops get scale jitter and blur, and testing can sweep scales around the ground resolution (with a camera + altitude GSD calculator).
+- **Python trainer (`tools/train_torch.py`).** Trains the identical network with PyTorch on a GPU in minutes: `pip install torch pillow numpy scipy onnx` then `python tools/train_torch.py harvesthawk_dataset.zip --epochs 30`. It writes `harvesthawk_model_torch.zip` (load it in Train & test → Load model) and `ear_unet.onnx` for onnxruntime deployment.
   - It predicts two maps, ear foreground and ear boundary. Instances are decoded bottom-up: (ear − boundary) cores, then connected components grown back over the ear map.
   - Training uses augmentation, ear-centred crops, a cosine learning-rate schedule and best-checkpoint selection.
   - A live chart shows loss plus validation pixel IoU, instance F1 (IoU ≥ 0.5), panoptic quality and count MAE.

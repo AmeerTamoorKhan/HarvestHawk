@@ -5,12 +5,16 @@
 const HH = window.HH;
 const $ = (id) => document.getElementById(id);
 const TF_URL = 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js';
+const GPU_URL = 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-webgpu@4.22.0/dist/tf-backend-webgpu.min.js';
+const EAR_TARGET = 10; // target ear size (sqrt of pixel area) at working scale ≈ 7 px wide
+// drone camera presets: ground resolution in mm/px per metre of altitude
+const CAMS = { mavic3: ['DJI Mavic 3 / 3E / 3M (4/3", 24 mm eq.)', 0.2666], p4rtk: ['DJI Phantom 4 RTK / Multispectral', 0.274], m3t: ['DJI Mavic 3T wide', 0.36], m30: ['DJI M30 wide', 0.36], p1_35: ['DJI Zenmuse P1, 35 mm', 0.125], p1_24: ['DJI Zenmuse P1, 24 mm', 0.182], mini: ['DJI Mini 3/4 Pro (1/1.3")', 0.37] };
 let tf = null; // only a flag on the page: TensorFlow.js runs in the worker
 /*SEGCOMMON*/
 
 const T = { // training / test settings (all documented in the Docs tab)
   source: 'session', valFrac: 0.15, scale: 0.5, crop: 256, width: 16, epochs: 20, batch: 8, lr: 0.002, aug: 0.6, earBias: 0.7,
-  thrFg: 0.5, thrB: 0.5, minArea: 6, backend: 'webgl', testGsd: 1.5, seed: 1
+  thrFg: 0.5, thrB: 0.5, minArea: 6, backend: 'auto', arch: 'conv', scaleJit: 0.5, maxSteps: 150, autoScale: true, testGsd: 1.5, testMode: 'sweep', cam: 'mavic3', alt: 10, seed: 1
 };
 const S_ = { samples: [], train: [], val: [], model: null, cfg: null, hist: [], stop: false, busy: false, tests: [], trainGsd: null, cls: 'wheat' };
 
@@ -28,7 +32,7 @@ function onWorker(e) {
     case 'status': status('trStatus', m.text); break;
     case 'params': status('modelInfo', `${m.params.toLocaleString()} parameters · ${(m.params * 4 / 1024).toFixed(0)} KiB (float32)`); break;
     case 'epoch': S_.hist = m.hist; drawTrainChart(); renderValTable(); break;
-    case 'ready': $('tfInfo').textContent = `TensorFlow.js ${m.version} · ${m.backend} backend, running in a background worker`; $('trBackend').value = m.backend === 'cpu' ? 'cpu' : 'webgl'; status('trStatus', `Ready (${m.backend} backend).`); break;
+    case 'ready': showBackend(m); break;
     case 'done': onTrainDone(m); break;
     case 'error': status(m.cmd === 'train' ? 'trStatus' : 'teStatus', `${m.cmd === 'train' ? 'Training' : 'Worker'} failed: ${m.message}`); if (m.cmd === 'train') { S_.busy = false; setBusyUI(false); } break;
   }
@@ -41,10 +45,15 @@ async function ensureTF() {
   worker.onmessage = onWorker; worker.onerror = (e) => status('trStatus', 'Worker error: ' + (e.message || 'could not start'));
   wReady = new Promise((res, rej) => {
     const h = (e) => { if (e.data.type === 'ready') { worker.removeEventListener('message', h); tf = e.data; res(e.data); } else if (e.data.type === 'error' && e.data.cmd === 'init') { worker.removeEventListener('message', h); wReady = null; rej(new Error(e.data.message)); } };
-    worker.addEventListener('message', h); worker.postMessage({ cmd: 'init', url: TF_URL, backend: T.backend });
+    worker.addEventListener('message', h); worker.postMessage({ cmd: 'init', url: TF_URL, gpuUrl: GPU_URL, backend: T.backend });
   });
-  const r = await wReady; $('tfInfo').textContent = `TensorFlow.js ${r.version} · ${r.backend} backend, running in a background worker`; $('trBackend').value = r.backend === 'cpu' ? 'cpu' : 'webgl';
-  status('trStatus', `Ready (${r.backend} backend, background worker).`); return r;
+  const r = await wReady; showBackend(r); return r;
+}
+const BK_NAME = { webgpu: 'WebGPU (graphics card, fastest)', webgl: 'WebGL (graphics card)', cpu: 'CPU (slow)' };
+function showBackend(r) {
+  const el = $('tfInfo'); el.textContent = `TensorFlow.js ${r.version} · ${BK_NAME[r.backend] || r.backend} backend, running in a background worker.`; el.classList.toggle('warnline', r.backend === 'cpu');
+  const w = $('trWarn'); if (w) { w.hidden = r.backend !== 'cpu'; }
+  status('trStatus', `Ready (${r.backend} backend).`);
 }
 async function blobToBitmap(b) { return await createImageBitmap(b); }
 function bitmapRGB(bmp, W, H, smooth = true) { const c = new OffscreenCanvas(W, H); const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingEnabled = smooth; g.imageSmoothingQuality = 'high'; g.drawImage(bmp, 0, 0, W, H); return g.getImageData(0, 0, W, H).data; }
@@ -69,17 +78,31 @@ async function sampleFrom(rgbBlob, insBlob, name, gsd) {
   const im = await blobToBitmap(rgbBlob), ins = await blobToBitmap(insBlob);
   const W = Math.max(16, Math.round(im.width * T.scale)), H = Math.max(16, Math.round(im.height * T.scale));
   const rgb = rgbaToRGB(bitmapRGB(im, W, H, true)); const ids = idsNearest(ins, W, H); im.close && im.close(); ins.close && ins.close();
-  let n = 0; const seen = new Set(); for (const v of ids) if (v && !seen.has(v)) { seen.add(v); n++; }
-  return { name, W, H, rgb, ids, ears: n, gsd };
+  const cnt = new Map(); for (const v of ids) if (v) cnt.set(v, (cnt.get(v) || 0) + 1);
+  const sizes = [...cnt.values()].filter(a => a >= 3).map(Math.sqrt);
+  return { name, W, H, rgb, ids, ears: cnt.size, gsd, earSize: median(sizes) };
+}
+function median(a) { if (!a.length) return NaN; const b = [...a].sort((x, y) => x - y); return b[b.length >> 1]; }
+function medEar(samples) { return median(samples.map(s => s.earSize).filter(x => x > 0)); }
+// pick the working scale so the median ear is about EAR_TARGET px (sqrt-area) — big enough to segment, small enough to train fast
+async function chooseScale(getBlobs, n) {
+  if (!T.autoScale || !n) return;
+  const k = Math.min(n, 6); const old = T.scale; T.scale = 1; const probe = [];
+  for (let i = 0; i < k; i++) { const [a, b, g] = await getBlobs(Math.floor(i * n / k)); probe.push(await sampleFrom(a, b, 'probe', g)); }
+  const e = medEar(probe); T.scale = isFinite(e) ? clamp(Math.round(EAR_TARGET / e * 20) / 20, 0.25, 1) : old; syncInputs();
 }
 async function loadSessionData() {
   const ds = HH.dataset; if (!ds.length) throw new Error('No captured images in this session. Fly a survey in the Simulator tab, or load a dataset .zip.');
+  status('dataStatus', 'Measuring ear size to pick the working scale…'); await chooseScale(async i => [ds[i].rgb, ds[i].ins, ds[i].meta.camera.gsd_ground_mm], ds.length);
   const out = []; for (let i = 0; i < ds.length; i++) { const r = ds[i]; status('dataStatus', `Decoding ${i + 1} / ${ds.length}…`); out.push(await sampleFrom(r.rgb, r.ins, r.name, r.meta.camera.gsd_ground_mm)); if (i % 4 === 3) await sleep(0); }
   return out;
 }
 async function loadZipData(file) {
   const zip = await window.JSZip.loadAsync(file); const imgs = Object.keys(zip.files).filter(k => /^images\/.+\.png$/i.test(k)); if (!imgs.length) throw new Error('No images/ folder in this zip. Use a HarvestHawk dataset .zip.');
   const out = [];
+  const pairs = imgs.filter(k => zip.file(`instances/${k.slice(7, -4)}.png`));
+  status('dataStatus', 'Measuring ear size to pick the working scale…');
+  await chooseScale(async i => { const k = pairs[i], base = k.slice(7, -4); return [await zip.file(k).async('blob'), await zip.file(`instances/${base}.png`).async('blob'), null]; }, pairs.length);
   for (let i = 0; i < imgs.length; i++) {
     const k = imgs[i]; const base = k.slice(7, -4); const insF = zip.file(`instances/${base}.png`); if (!insF) continue;
     status('dataStatus', `Decoding ${i + 1} / ${imgs.length}…`);
@@ -93,8 +116,8 @@ function splitData() {
   const nVal = Math.max(1, Math.round(idx.length * T.valFrac)); S_.val = idx.slice(0, nVal).map(i => S_.samples[i]); S_.train = idx.slice(nVal).map(i => S_.samples[i]);
   if (!S_.train.length) { S_.train = S_.val; }
   const g = S_.samples.map(s => s.gsd).filter(x => x).sort((a, b) => a - b); S_.trainGsd = g.length ? g[g.length >> 1] : null;
-  const ears = S_.samples.reduce((s, x) => s + x.ears, 0);
-  status('dataStatus', `${S_.samples.length} images (${S_.train.length} train / ${S_.val.length} validation) · ${ears.toLocaleString()} ears · working size ${S_.samples[0].W}×${S_.samples[0].H} px${S_.trainGsd ? ` · ground resolution ${(S_.trainGsd / T.scale).toFixed(2)} mm/px after scaling` : ''}`);
+  const ears = S_.samples.reduce((s, x) => s + x.ears, 0); S_.earSize = medEar(S_.samples); S_.dataScale = T.scale;
+  status('dataStatus', `${S_.samples.length} images (${S_.train.length} train / ${S_.val.length} validation) · ${ears.toLocaleString()} ears · working size ${S_.samples[0].W}×${S_.samples[0].H} px (scale ×${T.scale.toFixed(2)})${S_.trainGsd ? ` · ground resolution ${(S_.trainGsd / T.scale).toFixed(2)} mm/px after scaling` : ''} · median ear ${isFinite(S_.earSize) ? S_.earSize.toFixed(1) : '?'} px${S_.earSize < 6 ? ' — small: raise the working scale' : ''}`);
   drawDataPreview(); dataSent = false;
 }
 function drawDataPreview() {
@@ -112,10 +135,10 @@ async function train() {
   S_.busy = true; S_.stop = false; setBusyUI(true);
   if (!dataSent) { status('trStatus', 'Sending data to the training worker…'); const strip = (s) => ({ name: s.name, W: s.W, H: s.H, rgb: s.rgb, ids: s.ids, ears: s.ears }); worker.postMessage({ cmd: 'data', train: S_.train.map(strip), val: S_.val.map(strip) }); dataSent = true; }
   const fresh = $('trFresh').checked; if (fresh) { S_.hist = []; drawTrainChart(); }
-  worker.postMessage({ cmd: 'train', T: { ...T }, fresh });
+  worker.postMessage({ cmd: 'train', T: { ...T, scale: S_.dataScale || T.scale }, fresh });
 }
 async function onTrainDone(m) {
-  S_.hasModel = true; S_.cfg = { ...m.cfg, trainGsdMM: S_.trainGsd, labelClass: S_.cls }; S_.hist = m.hist; drawTrainChart(); renderValTable();
+  S_.hasModel = true; S_.cfg = { ...m.cfg, inputScale: S_.dataScale || m.cfg.inputScale, trainGsdMM: S_.trainGsd, earPx: S_.earSize, labelClass: S_.cls }; S_.hist = m.hist; drawTrainChart(); renderValTable();
   status('trStatus', m.stopped ? 'Stopped — best weights so far kept.' : `Done. Best validation weights restored (F1 ${(S_.hist.reduce((a, h) => Math.max(a, h.F1 || 0), 0) * 100).toFixed(1)} %).`);
   const host = $('valGallery'); host.innerHTML = '';
   for (const p of m.valPreds) { const s = S_.val.find(v => v.name === p.name); if (s) host.appendChild(card(overlay(s.rgb, s.W, s.H, p.lab, p.n, s.ids), s.name, `${p.n} predicted · ${p.m.nGt} true · F1 ${pct(p.m.F1)}`)); }
@@ -152,23 +175,39 @@ function card(canvas, title, sub) { const f = document.createElement('figure'); 
 // ------------------------------------------------------------ testing on real images
 const testFiles = { imgs: [], masks: new Map() };
 const baseName = (n) => n.replace(/\.[^.]+$/, '');
+async function predictAt(bmp, scale, gtFile) {
+  const W = Math.max(16, Math.round(bmp.width * scale)), H = Math.max(16, Math.round(bmp.height * scale));
+  const rgb = rgbaToRGB(bitmapRGB(bmp, W, H, true));
+  let gt = null, sem = false; if (gtFile) { const mb = await createImageBitmap(gtFile); const g = gtFromMask(mb, W, H); gt = g.ids; sem = g.semantic; }
+  const r = await call({ cmd: 'predict', rgb, W, H, gt, T: { thrFg: T.thrFg, thrB: T.thrB, minArea: T.minArea } }); if (r.m) r.m.semantic = sem;
+  const cnt = new Map(); for (const v of r.lab) if (v) cnt.set(v, (cnt.get(v) || 0) + 1);
+  return { W, H, rgb, gt, lab: r.lab, n: r.n, ms: r.ms, m: r.m, conf: r.conf, size: median([...cnt.values()].map(Math.sqrt)), scale };
+}
+// score a scale without ground truth: confident ear pixels, and predicted ears close to the size the model was trained on
+function sweepScore(p, earPx) { if (!p.n) return -1; const sz = isFinite(p.size) && earPx ? Math.abs(Math.log(p.size / earPx)) : 0; return p.conf - 0.35 * sz; }
 async function runTest() {
   if (!S_.hasModel) { status('teStatus', 'Train or load a model first.'); return; } if (!testFiles.imgs.length) { status('teStatus', 'Add test images first.'); return; }
   await ensureTF(); S_.busy = true; setBusyUI(true); const host = $('teGallery'); host.innerHTML = ''; S_.tests = [];
-  const cfg = S_.cfg || {}; const scale = (cfg.inputScale || T.scale) * (cfg.trainGsdMM ? T.testGsd / cfg.trainGsdMM : 1);
+  const cfg = S_.cfg || {}; const base = (cfg.inputScale || T.scale) * (cfg.trainGsdMM ? T.testGsd / cfg.trainGsdMM : 1);
+  const factors = T.testMode === 'sweep' ? [0.5, 0.7, 1, 1.4, 2] : [1];
   try {
     for (let i = 0; i < testFiles.imgs.length; i++) {
-      const f = testFiles.imgs[i]; status('teStatus', `Predicting ${i + 1} / ${testFiles.imgs.length} (scale ${scale.toFixed(2)})…`); await new Promise(r => setTimeout(r, 0));
-      const bmp = await createImageBitmap(f); const W = Math.max(16, Math.round(bmp.width * scale)), H = Math.max(16, Math.round(bmp.height * scale));
-      const rgb = rgbaToRGB(bitmapRGB(bmp, W, H, true));
-      let gt = null, sem = false; const mf = testFiles.masks.get(baseName(f.name)); if (mf) { const mb = await createImageBitmap(mf); const g = gtFromMask(mb, W, H); gt = g.ids; sem = g.semantic; }
-      const r = await call({ cmd: 'predict', rgb, W, H, gt, T: { thrFg: T.thrFg, thrB: T.thrB, minArea: T.minArea } }); const lab = r.lab, n = r.n, ms = r.ms; const m = r.m; if (m) m.semantic = sem;
-      const rec = { name: f.name, W, H, w0: bmp.width, h0: bmp.height, lab, n, ms, m }; S_.tests.push(rec);
-      host.appendChild(card(overlay(rgb, W, H, lab, n, gt), f.name, `${n} ears${m ? ` · ${m.nGt} true · F1 ${pct(m.F1)} · IoU ${pct(m.iou)}` : ''} · ${ms.toFixed(0)} ms`));
+      const f = testFiles.imgs[i]; const bmp = await createImageBitmap(f); const gtFile = testFiles.masks.get(baseName(f.name));
+      let best = null, tried = [];
+      for (const k of factors) {
+        const sc = clamp(base * k, 0.08, 2); if (bmp.width * sc < 32 || bmp.width * sc * bmp.height * sc > 9e6) continue;
+        status('teStatus', `Predicting ${i + 1} / ${testFiles.imgs.length} at scale ×${sc.toFixed(2)}…`); await new Promise(r => setTimeout(r, 0));
+        const p = await predictAt(bmp, sc, gtFile); p.score = sweepScore(p, cfg.earPx); tried.push(`×${sc.toFixed(2)}: ${p.n}`);
+        if (!best || p.score > best.score) best = p;
+      }
+      const p = best; const m = p.m;
+      const rec = { name: f.name, W: p.W, H: p.H, w0: bmp.width, h0: bmp.height, lab: p.lab, n: p.n, ms: p.ms, m, scale: p.scale }; S_.tests.push(rec);
+      host.appendChild(card(overlay(p.rgb, p.W, p.H, p.lab, p.n, p.gt), f.name, `${p.n} ears at ×${p.scale.toFixed(2)}${m ? ` · ${m.nGt} true · F1 ${pct(m.F1)} · IoU ${pct(m.iou)}` : ''} · ${p.ms.toFixed(0)} ms${factors.length > 1 ? ` · tried ${tried.join(', ')}` : ''}`));
     }
     const withGt = S_.tests.filter(t => t.m); const tot = S_.tests.reduce((s, t) => s + t.n, 0);
     let html = `<tr><th>Images</th><th>Ears predicted</th><th>Mean per image</th><th>Mean inference</th></tr><tr><td>${S_.tests.length}</td><td>${tot}</td><td>${(tot / S_.tests.length).toFixed(1)}</td><td>${(S_.tests.reduce((s, t) => s + t.ms, 0) / S_.tests.length).toFixed(0)} ms</td></tr>`;
     if (withGt.length) { const a = aggregate(withGt.map(t => t.m)); html += `<tr><th>Pixel IoU</th><th>Dice</th><th>F1 (IoU≥0.5)</th><th>Count MAE · RMSE · R²</th></tr><tr><td>${pct(a.iou)}</td><td>${pct(a.dice)}</td><td>${pct(a.F1)} (P ${pct(a.P)}, R ${pct(a.R)})</td><td>${a.mae.toFixed(1)} · ${a.rmse.toFixed(1)} · ${isNaN(a.r2) ? '–' : a.r2.toFixed(2)}</td></tr>`; if (withGt.some(t => t.m.semantic)) html += `<tr><td colspan="4" class="note">Ground truth given as semantic masks: true instances were taken as connected regions, so touching ears count as one — instance scores are a lower bound.</td></tr>`; }
+    if (factors.length > 1 && cfg.trainGsdMM) { const sc = median(S_.tests.map(t => t.scale)); html += `<tr><td colspan="4" class="note">Scale sweep: best median scale ×${sc.toFixed(2)}, i.e. your images behave like ${(cfg.trainGsdMM * sc / (cfg.inputScale || 1)).toFixed(2)} mm/px relative to training — set this as the ground resolution and switch to fixed scale for consistent counts.</td></tr>`; }
     $('teTable').innerHTML = html; $('teSave').disabled = false; const emptyGt = withGt.length && withGt.every(t => t.m.nGt === 0); status('teStatus', `Done${withGt.length ? ` — ${withGt.length} image(s) scored against your masks${emptyGt ? ' (note: these masks contain no labelled ears, so accuracy cannot be measured — only false positives are counted)' : ''}` : ' — add masks with the same file names to get accuracy scores'}.`);
   } catch (e) { console.error(e); status('teStatus', 'Testing failed: ' + e.message); }
   S_.busy = false; setBusyUI(false);
@@ -197,9 +236,11 @@ async function saveModel() {
   const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' }); await HH.saveFile('harvesthawk_model.zip', blob);
 }
 async function loadModel(file) {
-  await ensureTF(); const zip = await window.JSZip.loadAsync(file); const mj = JSON.parse(await zip.file('model.json').async('string')); const w = await zip.file('weights.bin').async('arraybuffer');
-  const r = await call({ cmd: 'load', topology: mj.modelTopology, weightSpecs: mj.weightsManifest[0].weights, weightData: w }, [w]);
-  S_.hasModel = true; const cf = zip.file('harvesthawk_model.json'); S_.cfg = cf ? JSON.parse(await cf.async('string')) : { inputScale: T.scale };
+  await ensureTF(); const zip = await window.JSZip.loadAsync(file); const cf = zip.file('harvesthawk_model.json'); const cfg = cf ? JSON.parse(await cf.async('string')) : { inputScale: T.scale };
+  const w = await zip.file('weights.bin').async('arraybuffer'); let r;
+  if (zip.file('weights_manifest.json')) { const man = JSON.parse(await zip.file('weights_manifest.json').async('string')); r = await call({ cmd: 'loadNamed', manifest: man, width: cfg.width, arch: cfg.arch, weightData: w }, [w]); }
+  else { const mj = JSON.parse(await zip.file('model.json').async('string')); r = await call({ cmd: 'load', topology: mj.modelTopology, weightSpecs: mj.weightsManifest[0].weights, weightData: w }, [w]); }
+  S_.hasModel = true; S_.cfg = cfg;
   if (S_.cfg.thrFg != null) { T.thrFg = S_.cfg.thrFg; T.thrB = S_.cfg.thrB; T.minArea = S_.cfg.minArea; T.scale = S_.cfg.inputScale; syncInputs(); }
   status('modelInfo', `Loaded model · ${r.params.toLocaleString()} parameters`); setBusyUI(false);
 }
@@ -210,11 +251,11 @@ async function benchmark() {
 
 // ------------------------------------------------------------ UI wiring
 function syncInputs() { for (const [id, key] of BIND) { const el = $(id); if (!el) continue; if (el.type === 'checkbox') el.checked = T[key]; else el.value = T[key]; el.dispatchEvent(new Event('input')); } }
-const BIND = [['trValFrac', 'valFrac'], ['trScale', 'scale'], ['trCrop', 'crop'], ['trWidth', 'width'], ['trEpochs', 'epochs'], ['trBatch', 'batch'], ['trLr', 'lr'], ['trAug', 'aug'], ['trEarBias', 'earBias'], ['trThrFg', 'thrFg'], ['trThrB', 'thrB'], ['trMinA', 'minArea'], ['teGsd', 'testGsd'], ['trBackend', 'backend']];
-const FMT = { valFrac: v => Math.round(v * 100) + ' %', scale: v => '×' + (+v).toFixed(2), crop: v => v + ' px', width: v => v + ' base filters', epochs: v => v, batch: v => v, lr: v => (+v).toExponential(1), aug: v => Math.round(v * 100) + ' %', earBias: v => Math.round(v * 100) + ' %', thrFg: v => (+v).toFixed(2), thrB: v => (+v).toFixed(2), minArea: v => v + ' px', testGsd: v => (+v).toFixed(1) + ' mm/px', backend: v => v };
+const BIND = [['trValFrac', 'valFrac'], ['trScale', 'scale'], ['trCrop', 'crop'], ['trWidth', 'width'], ['trEpochs', 'epochs'], ['trBatch', 'batch'], ['trLr', 'lr'], ['trAug', 'aug'], ['trEarBias', 'earBias'], ['trThrFg', 'thrFg'], ['trThrB', 'thrB'], ['trMinA', 'minArea'], ['teGsd', 'testGsd'], ['trBackend', 'backend'], ['trArch', 'arch'], ['trScaleJit', 'scaleJit'], ['trMaxSteps', 'maxSteps'], ['trAutoScale', 'autoScale'], ['teMode', 'testMode'], ['teCam', 'cam'], ['teAlt', 'alt']];
+const FMT = { valFrac: v => Math.round(v * 100) + ' %', scale: v => '×' + (+v).toFixed(2), crop: v => v + ' px', width: v => v + ' base filters', epochs: v => v, batch: v => v, lr: v => (+v).toExponential(1), aug: v => Math.round(v * 100) + ' %', earBias: v => Math.round(v * 100) + ' %', thrFg: v => (+v).toFixed(2), thrB: v => (+v).toFixed(2), minArea: v => v + ' px', testGsd: v => (+v).toFixed(2) + ' mm/px', backend: v => v, arch: v => v, scaleJit: v => '±' + Math.round(v * 100) + ' %', maxSteps: v => v + ' steps', autoScale: v => v, testMode: v => v, cam: v => v, alt: v => (+v).toFixed(1) + ' m' };
 function bind() {
-  for (const [id, key] of BIND) { const el = $(id); if (!el) continue; const out = el.parentElement.querySelector('output'); el.value = T[key]; const upd = () => { const v = el.tagName === 'SELECT' ? el.value : +el.value; T[key] = v; if (out) out.textContent = FMT[key](v); }; upd(); el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', upd); }
-  $('trBackend').addEventListener('change', async () => { if (!worker || S_.busy) return; worker.postMessage({ cmd: 'backend', url: TF_URL, backend: T.backend }); });
+  for (const [id, key] of BIND) { const el = $(id); if (!el) continue; const out = el.parentElement.querySelector('output'); if (el.type === 'checkbox') el.checked = !!T[key]; else el.value = T[key]; const upd = () => { const v = el.type === 'checkbox' ? el.checked : el.tagName === 'SELECT' ? el.value : +el.value; T[key] = v; if (out) out.textContent = FMT[key](v); }; upd(); el.addEventListener(el.tagName === 'SELECT' || el.type === 'checkbox' ? 'change' : 'input', upd); }
+  $('trBackend').addEventListener('change', async () => { if (!worker || S_.busy) return; worker.postMessage({ cmd: 'backend', url: TF_URL, gpuUrl: GPU_URL, backend: T.backend }); });
   const lab = $('trClass'); for (const [k, l] of Object.entries(HH.LABELS)) { const o = document.createElement('option'); o.value = k; o.textContent = l.name; lab.appendChild(o); } lab.onchange = () => { S_.cls = lab.value; };
   $('dataSession').onclick = async () => { try { S_.samples = await loadSessionData(); splitData(); } catch (e) { status('dataStatus', e.message); } };
   $('dataZip').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { S_.samples = await loadZipData(f); splitData(); } catch (err) { status('dataStatus', 'Could not read zip: ' + err.message); } };
@@ -224,9 +265,11 @@ function bind() {
   $('teClear').onclick = () => { testFiles.imgs = []; testFiles.masks.clear(); $('teGallery').innerHTML = ''; $('teTable').innerHTML = ''; status('teCount', 'No test images'); };
   $('teRun').onclick = runTest; $('teSave').onclick = savePredictions; $('mdSave').onclick = saveModel; $('mdBench').onclick = benchmark;
   $('mdLoad').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) { try { await loadModel(f); } catch (err) { status('modelInfo', 'Could not load model: ' + err.message); } } };
+  const camSel = $('teCam'); for (const [k, [name]] of Object.entries(CAMS)) { const o = document.createElement('option'); o.value = k; o.textContent = name; camSel.appendChild(o); } camSel.value = T.cam;
+  $('teGsdCalc').onclick = () => { T.testGsd = Math.round(CAMS[T.cam][1] * T.alt * 100) / 100; syncInputs(); };
   $('teGsdFromMatch').onclick = () => { T.testGsd = HH.view.matchGsd; syncInputs(); };
   new ResizeObserver(drawTrainChart).observe($('trChart')); drawTrainChart(); setBusyUI(false);
   HH.onTab = (t) => { if (t === 'train') { ensureTF().catch(e => status('trStatus', e.message)); if (HH.dataset.length && !S_.samples.length) status('dataStatus', `${HH.dataset.length} images captured in this session — click “Use this session's captures”.`); } };
 }
 bind();
-window.__train = { T, S_, train, runTest, loadSessionData, splitData, ensureTF };
+window.__train = { T, S_, train, runTest, loadSessionData, splitData, ensureTF, call: (m, t) => call(m, t) };

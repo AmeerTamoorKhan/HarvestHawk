@@ -106,6 +106,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
 #exStatus{font-size:12px;color:var(--mute);min-height:1.4em}
 #cfgBox{width:100%;height:120px;background:var(--panel2);border:1px solid var(--line);color:var(--ink);font:11px ui-monospace,monospace}
 .note{font-size:11.5px;color:var(--mute);margin:0}
+.warnbox{margin:8px 0 0;padding:8px 12px;border:1px solid #c9683f;background:rgba(201,104,63,.12);border-radius:8px;font-size:12.5px;color:var(--ink,#eee)}.warnbox[hidden]{display:none}.warnline{color:#e8935f}
 #events{list-style:none;margin:0;padding:0 10px 10px;display:grid;gap:2px;font-size:12px}
 .ev{display:flex;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:6px;cursor:pointer;border-left:3px solid var(--line)}
 .ev:hover{background:var(--panel2)}.ev time{color:var(--mute);white-space:nowrap}
@@ -283,26 +284,31 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
    <div class="wrap">
     <h2>Train &amp; test an ear-segmentation model</h2>
     <p class="lead">A small CPU-friendly instance-segmentation network is trained in your browser on the simulated photos, then tested on your real images. <span id="tfInfo">TensorFlow.js loads when this tab opens.</span></p>
+    <p class="warnbox" id="trWarn" hidden>Your browser gave the worker no graphics-card access, so training runs on the CPU and will be 10–50× slower. Use a recent Chrome or Edge (WebGPU), enable hardware acceleration, or train with <code>tools/train_torch.py</code> on a GPU and load the exported model in step 5.</p>
     <div class="steps">
      <div class="stepc">
       <h3><i>1</i>Training data</h3>
       <div class="btns"><button class="btn" id="dataSession">Use this session's captures</button><label class="btn ghost filebtn">Load dataset .zip<input id="dataZip" type="file" accept=".zip"></label></div>
       <label class="row select"><span>Label class for predicted masks</span><select id="trClass"></select></label>
       <label class="row"><span>Validation share</span><output></output><input id="trValFrac" type="range" min="0.05" max="0.4" step="0.05"></label>
+      <label class="row chk"><input id="trAutoScale" type="checkbox"><span>Pick working scale automatically (median ear ≈ 10 px)</span></label>
       <label class="row"><span>Working scale</span><output></output><input id="trScale" type="range" min="0.25" max="1" step="0.05"></label>
       <p class="note" id="dataStatus" role="status">No data loaded.</p>
       <canvas id="dataPrev" width="720" height="120" aria-label="Sample training images with ear labels in yellow"></canvas>
      </div>
      <div class="stepc">
       <h3><i>2</i>Model &amp; training</h3>
+      <label class="row select"><span>Architecture</span><select id="trArch"><option value="conv">Standard conv U-Net (fast to train)</option><option value="sep">Separable U-Net (smallest, slower to train)</option></select></label>
       <label class="row"><span>Crop size</span><output></output><input id="trCrop" type="range" min="128" max="384" step="32"></label>
       <label class="row"><span>Model width</span><output></output><input id="trWidth" type="range" min="8" max="32" step="4"></label>
       <label class="row"><span>Epochs</span><output></output><input id="trEpochs" type="range" min="1" max="100" step="1"></label>
+      <label class="row"><span>Max. steps per epoch</span><output></output><input id="trMaxSteps" type="range" min="20" max="600" step="10"></label>
       <label class="row"><span>Batch size</span><output></output><input id="trBatch" type="range" min="2" max="16" step="1"></label>
       <label class="row"><span>Learning rate</span><output></output><input id="trLr" type="range" min="0.0001" max="0.01" step="0.0001"></label>
       <label class="row"><span>Augmentation strength</span><output></output><input id="trAug" type="range" min="0" max="1" step="0.05"></label>
+      <label class="row"><span>Scale jitter</span><output></output><input id="trScaleJit" type="range" min="0" max="1" step="0.05"></label>
       <label class="row"><span>Ear-centred crops</span><output></output><input id="trEarBias" type="range" min="0" max="1" step="0.05"></label>
-      <label class="row select"><span>Backend</span><select id="trBackend"><option value="webgl">WebGL (graphics card)</option><option value="cpu">CPU</option></select></label>
+      <label class="row select"><span>Backend</span><select id="trBackend"><option value="auto">Auto (WebGPU → WebGL → CPU)</option><option value="webgpu">WebGPU</option><option value="webgl">WebGL</option><option value="cpu">CPU</option></select></label>
       <label class="row chk"><input id="trFresh" type="checkbox" checked><span>Start from scratch (untick to fine-tune the current model)</span></label>
       <div class="btns"><button class="btn" id="trRun">Train</button><button class="btn ghost" id="trStop" disabled>Stop</button></div>
       <p class="note" id="modelInfo"></p>
@@ -322,8 +328,11 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       <p class="note" id="teCount">No test images</p>
       <div class="steps">
        <div style="display:grid;gap:8px">
-        <label class="row"><span>Ground resolution of test images</span><output></output><input id="teGsd" type="range" min="0.4" max="6" step="0.1"></label>
-        <button class="btn ghost" id="teGsdFromMatch">Use matched value from Simulator</button>
+        <label class="row"><span>Ground resolution of test images</span><output></output><input id="teGsd" type="range" min="0.2" max="8" step="0.05"></label>
+        <label class="row select"><span>Camera</span><select id="teCam"></select></label>
+        <label class="row"><span>Flight altitude</span><output></output><input id="teAlt" type="range" min="2" max="60" step="0.5"></label>
+        <div class="btns"><button class="btn ghost" id="teGsdCalc">Set from camera &amp; altitude</button><button class="btn ghost" id="teGsdFromMatch">Use matched value from Simulator</button></div>
+        <label class="row select"><span>Test scale</span><select id="teMode"><option value="sweep">Auto sweep (×0.5 … ×2 around the GSD)</option><option value="fixed">Fixed (use the GSD exactly)</option></select></label>
        </div>
        <div style="display:grid;gap:8px">
         <label class="row"><span>Ear threshold</span><output></output><input id="trThrFg" type="range" min="0.1" max="0.9" step="0.05"></label>
@@ -810,17 +819,21 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       ['Load dataset .zip', 'HarvestHawk dataset zip', 'Reads <code>images/</code>, <code>instances/</code> and <code>meta/</code> from a downloaded dataset, so you can train later or combine sessions.'],
       ['Label class', 'wheat · barley · rye · triticale', 'Colour used when writing predicted semantic masks.'],
       ['Validation share', '5–40 % · default 15 %', 'Images held out to measure progress after every epoch (never trained on).'],
-      ['Working scale', '0.25–1× · default 0.5', 'Images are resized by this factor before training and testing. Smaller = faster, but very small ears get harder to separate. Aim for ears at least ~4 px wide after scaling.']] },
-    { id: 'model', title: 'Train & test · Model and training', text: `<p>The model is a small U-Net built from depthwise-separable convolutions (≈30–250 k parameters, under 1 MB). It predicts two maps per pixel: <b>ear</b> (foreground) and <b>ear boundary</b>. Instances are recovered bottom-up: pixels that are ear but not boundary form cores; each connected core is one ear and is grown back over the ear map. This decoding is cheap on a CPU and separates touching ears. The network is fully convolutional, so it trains on crops and runs on whole images of any size.</p><p>Loss = binary cross-entropy + soft Dice on the ear map, plus 0.5 × boundary cross-entropy (boundary pixels weighted 4×). Optimiser: Adam with cosine learning-rate decay. The weights with the best validation (F1 + IoU) are kept.</p>`, rows: [
+      ['Pick working scale automatically', 'on/off · default on', 'Measures the median ear size in the first few images at full resolution and sets the working scale so the median ear is about 10 px (square root of its pixel area; roughly 7 px wide). Below about 6 px the model cannot separate ears; much larger only slows training. The status line shows the resulting median ear size.'],
+      ['Working scale', '0.25–1× · auto', 'Images are resized by this factor before training and testing. Smaller = faster, but very small ears get harder to separate. Set by the automatic option above unless you untick it.']] },
+    { id: 'model', title: 'Train & test · Model and training', text: `<p>The model is a small U-Net (≈30–500 k parameters, under 2 MB), built from standard 3 × 3 convolutions by default or depthwise-separable ones. It predicts two maps per pixel: <b>ear</b> (foreground) and <b>ear boundary</b>. Instances are recovered bottom-up: pixels that are ear but not boundary form cores; each connected core is one ear and is grown back over the ear map. This decoding is cheap on a CPU and separates touching ears. The network is fully convolutional, so it trains on crops and runs on whole images of any size.</p><p>Loss = binary cross-entropy + soft Dice on the ear map, plus 0.5 × boundary cross-entropy (boundary pixels weighted 4×). Optimiser: Adam with cosine learning-rate decay. The weights with the best validation (F1 + IoU) are kept.</p>`, rows: [
+      ['Architecture', 'conv · sep · default conv', 'Standard conv: 3 × 3 convolutions, about 2–3× faster to train in the browser (TF.js backpropagates through separable convolutions slowly) and the same layout the Python trainer uses. Separable: depthwise-separable convolutions, about 3× fewer parameters and slightly faster CPU inference, but slower to train.'],
       ['Crop size', '128–384 px · default 256', 'Size of random training crops.'],
       ['Model width', '8–32 base filters · default 16', 'Network capacity. 16 ≈ 70 k parameters; 24 ≈ 150 k; 32 ≈ 260 k. Wider = more accurate but slower on CPU.'],
-      ['Epochs', '1–100 · default 20', 'Passes over the training set (each epoch draws about as many crops as fit in the training images).'],
+      ['Epochs', '1–100 · default 20', 'Passes over the training set (each epoch draws about as many crops as fit in the training images, up to the step cap below).'],
+      ['Max. steps per epoch', '20–600 · default 150', 'Caps the steps in one epoch, so large datasets (e.g. 1 000+ images) do not make each epoch take hours. Total work = epochs × steps × batch. Random crops are drawn from all images, so a capped epoch still sees the whole dataset over time. The status line shows ms per step and the time left.'],
       ['Batch size', '2–16 · default 8', 'Crops per training step. Lower it if the browser runs out of GPU memory.'],
       ['Learning rate', '1e-4–1e-2 · default 2e-3', 'Starting step size (decays to zero by the last epoch).'],
-      ['Augmentation strength', '0–100 % · default 60 %', 'Random brightness, contrast, saturation, colour tint and noise, plus flips and 90° rotations on every crop. Higher = more robust to real-camera differences.'],
+      ['Augmentation strength', '0–100 % · default 60 %', 'Random brightness, contrast, saturation, gamma, colour tint, noise and slight blur (motion / focus), plus flips and 90° rotations on every crop. Higher = more robust to real-camera differences.'],
+      ['Scale jitter', '0–100 % · default ±50 %', 'Each crop is zoomed in or out at random by up to this factor (log-uniform), so the model learns ears over a range of sizes. This is the main protection against a wrong ground-resolution setting on real images. 0 = off.'],
       ['Ear-centred crops', '0–100 % · default 70 %', 'Share of crops centred on an ear, so the model sees enough positives.'],
       ['Start from scratch', 'on/off', 'On: new model. Off: continue training the current (or loaded) model, e.g. fine-tune on new data.'],
-      ['Backend', 'webgl · cpu', 'WebGL uses the graphics card (much faster). CPU works everywhere. Training always runs in a background worker, so the page stays responsive; the first WebGL step can take a few seconds while the GPU programs compile. If the browser cannot use WebGL in a worker it falls back to CPU automatically.'],
+      ['Backend', 'auto · webgpu · webgl · cpu · default auto', 'Auto tries WebGPU (fastest; recent Chrome/Edge), then WebGL (graphics card), then CPU. The active backend is shown at the top of the page; on CPU a warning appears, because training is 10–50× slower (hours instead of minutes). Training always runs in a background worker, so the page stays responsive; the first step can take a few seconds while the GPU programs compile. For large datasets, the Python trainer (Model export below) is the fastest option.'],
       ['Train / Stop', '—', 'Stop keeps the best weights found so far.'],
       ['Chart', '—', 'Orange: training loss (scaled). Blue: validation pixel IoU. Green: validation instance F1. Gold: panoptic quality.']] },
     { id: 'post', title: 'Train & test · Decoding and testing', rows: [
@@ -829,11 +842,14 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       ['Min. ear size', '1–60 px · default 6', 'Instances smaller than this (at working scale) are dropped.'],
       ['Test images', 'JPEG/PNG', 'Your real photos.'],
       ['Ground-truth masks (optional)', 'PNG, same file name as the image', 'Either semantic masks in the label colours (e.g. your <code>masks/</code> with #F7C703 for wheat) or instance masks (each ear a unique colour). Without masks you still get predictions and counts.'],
-      ['Ground resolution of test images', 'mm/px', 'Test images are rescaled by working scale × (test resolution ÷ training resolution), so ears have the same pixel size as in training. “Use matched value” copies it from the Simulator.'],
+      ['Ground resolution of test images', '0.2–8 mm/px', 'Test images are rescaled by working scale × (test resolution ÷ training resolution), so ears have the same pixel size as in training. A wrong value is the most common reason for poor results on real images: if it is 2× off, ears are 2× too big or small for the model. “Use matched value” copies it from the Simulator.'],
+      ['Camera / Flight altitude / Set from camera & altitude', 'preset · 2–60 m', 'Computes the ground resolution from the camera preset and the altitude above the canopy (mm/px per metre): Mavic 3/3E/3M 0.267, Phantom 4 RTK 0.274, Mavic 3T and M30 wide 0.36, Zenmuse P1 35 mm 0.125, P1 24 mm 0.182, Mini 3/4 Pro 0.37. Use altitude above the crop, not above take-off; crops of the original photo keep its resolution.'],
+      ['Test scale', 'auto sweep · fixed · default auto sweep', 'Auto sweep runs each image at ×0.5, ×0.7, ×1, ×1.4 and ×2 around the scale implied by the ground resolution and keeps the one where predicted ears are most confident and closest to the training ear size. The table then reports the ground resolution that worked best — enter it and switch to Fixed for consistent counts across a survey. Fixed uses the ground resolution exactly (5× faster).'],
       ['Run test / Download predictions', '—', 'Predictions zip: <code>masks/</code> (label colour on black, like your labels), <code>instances/</code> (24-bit ids), <code>predictions.csv</code> (counts, timings and scores per image) and the model settings.']] },
     { id: 'export', title: 'Train & test · Model export', rows: [
       ['Download model', '.zip', 'TensorFlow.js <code>model.json</code> + <code>weights.bin</code>, <code>harvesthawk_model.json</code> (scale, training resolution, thresholds) and <code>README_inference.md</code> with commands to convert to Keras and ONNX for CPU deployment (onnxruntime).'],
-      ['Load model', '.zip', 'Loads a previously downloaded model and its settings, e.g. to test new images or continue training.'],
+      ['Load model', '.zip', 'Loads a previously downloaded model and its settings, e.g. to test new images or continue training. Also loads <code>harvesthawk_model_torch.zip</code> from the Python trainer.'],
+      ['Python trainer', '<code>tools/train_torch.py</code>', 'Trains the identical network with PyTorch on a GPU (CUDA or Apple silicon) or a multi-core CPU, typically minutes instead of hours. <code>pip install torch pillow numpy scipy onnx</code>, then <code>python tools/train_torch.py harvesthawk_dataset.zip --epochs 30</code>. Options: <code>--width --epochs --steps --batch --crop --lr --aug --scale-jit --scale</code> (0 = auto) <code>--device</code>. Writes <code>harvesthawk_model_torch.zip</code> (load it here; its outputs match PyTorch to within 1e-6) and <code>ear_unet.onnx</code> for CPU/edge deployment with onnxruntime (input NCHW RGB in [0,1], height and width divisible by 8).'],
       ['CPU benchmark', '—', 'Times one 512 × 512 inference on the TF.js CPU backend (pessimistic; native ONNX Runtime is several times faster).']] },
     { id: 'metrics', title: 'Metric definitions', rows: [
       ['Pixel IoU', '0–100 %', 'Overlap of predicted and true ear pixels: TP / (TP + FP + FN).'],
@@ -2247,11 +2263,16 @@ let tf = null;
 const W_ = { train: [], val: [], model: null, hist: [], stop: false, T: null, cfg: null };
 const post = (m, tr) => self.postMessage(m, tr || []);
 const yieldNow = () => new Promise(r => setTimeout(r, 0));
-async function initTF(url, backend) {
+let gpuLoaded = false;
+async function tryBackend(name) { try { if (!(await tf.setBackend(name))) return false; await tf.ready(); const t = tf.tidy(() => tf.ones([2, 8, 8, 3]).sum()); await t.data(); t.dispose(); return true; } catch { return false; } }
+async function initTF(url, backend, gpuUrl) {
   if (!tf) { importScripts(url); tf = self.tf; }
-  let ok = false; if (backend === 'webgl') { try { ok = await tf.setBackend('webgl'); } catch { ok = false; } }
-  if (!ok) await tf.setBackend('cpu');
-  await tf.ready(); return tf.getBackend();
+  const order = backend === 'auto' ? ['webgpu', 'webgl', 'cpu'] : [backend, 'webgl', 'cpu'];
+  for (const b of order) {
+    if (b === 'webgpu') { if (!self.navigator || !navigator.gpu) continue; if (!gpuLoaded) { try { importScripts(gpuUrl); gpuLoaded = true; } catch { continue; } } }
+    if (await tryBackend(b)) return tf.getBackend();
+  }
+  await tf.setBackend('cpu'); await tf.ready(); return tf.getBackend();
 }
 function targetsFor(ids, W, H) { // [fg, boundary]
   const t = new Float32Array(W * H * 2);
@@ -2261,37 +2282,48 @@ function targetsFor(ids, W, H) { // [fg, boundary]
   }
   return t;
 }
-function makeBatch(r, n, C) { const T = W_.T;
-  const X = new Float32Array(n * C * C * 3), Y = new Float32Array(n * C * C * 2); const a = T.aug;
+function makeBatch(r, n, C) {
+  const T = W_.T; const X = new Float32Array(n * C * C * 3), Y = new Float32Array(n * C * C * 2); const a = T.aug;
+  const tmp = new Float32Array(C * C * 3);
   for (let b = 0; b < n; b++) {
     const s = W_.train[Math.floor(r() * W_.train.length)];
-    let cx, cy; // crop centre: biased towards ears so the model sees enough positives
+    // scale jitter: one output pixel covers z source pixels (z>1 = zoom out, ears look smaller)
+    const z = Math.exp((r() * 2 - 1) * Math.log(1 + T.scaleJit)); const span = C * z;
+    let cx, cy;
     if (r() < T.earBias && s.ears) { for (let tries = 0; tries < 20; tries++) { const p = Math.floor(r() * s.ids.length); if (s.ids[p]) { cx = p % s.W; cy = (p / s.W) | 0; break; } } }
-    if (cx == null) { cx = Math.floor(r() * s.W); cy = Math.floor(r() * s.H); }
-    const x0 = clamp(cx - (C >> 1) + Math.round((r() - 0.5) * C * 0.6), 0, Math.max(0, s.W - C)), y0 = clamp(cy - (C >> 1) + Math.round((r() - 0.5) * C * 0.6), 0, Math.max(0, s.H - C));
+    if (cx == null) { cx = r() * s.W; cy = r() * s.H; }
+    const x0 = clamp(cx - span / 2 + (r() - 0.5) * span * 0.6, 0, Math.max(0, s.W - span)), y0 = clamp(cy - span / 2 + (r() - 0.5) * span * 0.6, 0, Math.max(0, s.H - span));
     const flipX = r() < 0.5, flipY = r() < 0.5, rot = r() < 0.5;
-    const br = 1 + (r() - 0.5) * 0.5 * a, ct = 1 + (r() - 0.5) * 0.5 * a, sat = 1 + (r() - 0.5) * 0.6 * a, tint = [1 + (r() - 0.5) * 0.12 * a, 1 + (r() - 0.5) * 0.12 * a, 1 + (r() - 0.5) * 0.12 * a], noise = 0.03 * a * r();
-    const sub = new Uint32Array(C * C); const tgt0 = new Uint32Array(C * C);
+    const br = 1 + (r() - 0.5) * 0.6 * a, ct = 1 + (r() - 0.5) * 0.6 * a, sat = 1 + (r() - 0.5) * 0.8 * a, tint = [1 + (r() - 0.5) * 0.2 * a, 1 + (r() - 0.5) * 0.2 * a, 1 + (r() - 0.5) * 0.2 * a], noise = 0.04 * a * r(), gamma = Math.exp((r() - 0.5) * 0.5 * a);
+    const blur = r() < 0.35 * a;
+    const tgt0 = new Uint32Array(C * C);
     for (let y = 0; y < C; y++) for (let x = 0; x < C; x++) {
       let u = x, v = y; if (rot) [u, v] = [v, u]; if (flipX) u = C - 1 - u; if (flipY) v = C - 1 - v;
-      const sx = x0 + u, sy = y0 + v; const o = (b * C * C + y * C + x);
-      if (sx >= s.W || sy >= s.H) { tgt0[y * C + x] = 0; continue; }
-      const si = sy * s.W + sx; let R = s.rgb[si * 3] / 255, G = s.rgb[si * 3 + 1] / 255, B = s.rgb[si * 3 + 2] / 255;
+      const fx = x0 + (u + 0.5) * z - 0.5, fy = y0 + (v + 0.5) * z - 0.5; const o = y * C + x;
+      if (fx < 0 || fy < 0 || fx > s.W - 1 || fy > s.H - 1) { tmp[o * 3] = tmp[o * 3 + 1] = tmp[o * 3 + 2] = 0.3; tgt0[o] = 0; continue; }
+      const ix = Math.floor(fx), iy = Math.floor(fy), ax = fx - ix, ay = fy - iy, ix1 = Math.min(s.W - 1, ix + 1), iy1 = Math.min(s.H - 1, iy + 1);
+      for (let c = 0; c < 3; c++) { const p00 = s.rgb[(iy * s.W + ix) * 3 + c], p10 = s.rgb[(iy * s.W + ix1) * 3 + c], p01 = s.rgb[(iy1 * s.W + ix) * 3 + c], p11 = s.rgb[(iy1 * s.W + ix1) * 3 + c]; tmp[o * 3 + c] = ((p00 * (1 - ax) + p10 * ax) * (1 - ay) + (p01 * (1 - ax) + p11 * ax) * ay) / 255; }
+      tgt0[o] = s.ids[Math.round(fy) * s.W + Math.round(fx)];
+    }
+    for (let y = 0; y < C; y++) for (let x = 0; x < C; x++) {
+      const o = y * C + x; let R, G, B;
+      if (blur && x > 0 && y > 0 && x < C - 1 && y < C - 1) { R = G = B = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const q = (o + dy * C + dx) * 3; R += tmp[q]; G += tmp[q + 1]; B += tmp[q + 2]; } R /= 9; G /= 9; B /= 9; }
+      else { R = tmp[o * 3]; G = tmp[o * 3 + 1]; B = tmp[o * 3 + 2]; }
       const L = 0.299 * R + 0.587 * G + 0.114 * B; R = L + (R - L) * sat; G = L + (G - L) * sat; B = L + (B - L) * sat;
       R = ((R * tint[0] - 0.5) * ct + 0.5) * br; G = ((G * tint[1] - 0.5) * ct + 0.5) * br; B = ((B * tint[2] - 0.5) * ct + 0.5) * br;
       if (noise) { R += (r() - 0.5) * noise; G += (r() - 0.5) * noise; B += (r() - 0.5) * noise; }
-      X[o * 3] = clamp(R, 0, 1); X[o * 3 + 1] = clamp(G, 0, 1); X[o * 3 + 2] = clamp(B, 0, 1); tgt0[y * C + x] = s.ids[si];
+      const k = (b * C * C + o) * 3; X[k] = Math.pow(clamp(R, 0, 1), gamma); X[k + 1] = Math.pow(clamp(G, 0, 1), gamma); X[k + 2] = Math.pow(clamp(B, 0, 1), gamma);
     }
-    const t = targetsFor(tgt0, C, C); Y.set(t, b * C * C * 2);
+    Y.set(targetsFor(tgt0, C, C), b * C * C * 2);
   }
   return { x: tf.tensor4d(X, [n, C, C, 3]), y: tf.tensor4d(Y, [n, C, C, 2]) };
 }
-
-function buildModel(w) {
+function buildModel(w, arch = 'conv') {
   const L = tf.layers; const inp = tf.input({ shape: [null, null, 3] });
-  const bn = () => L.batchNormalization({ momentum: 0.9 });
-  const cbr = (x, f, s = 1) => L.reLU().apply(bn().apply(L.conv2d({ filters: f, kernelSize: 3, strides: s, padding: 'same', useBias: false }).apply(x)));
-  const sep = (x, f) => L.reLU().apply(bn().apply(L.separableConv2d({ filters: f, kernelSize: 3, padding: 'same', useBias: false }).apply(x)));
+  // stable layer names (conv0…, bn0…) so weights trained elsewhere (tools/train_torch.py) map 1:1
+  let k = 0; const bn = (n) => L.batchNormalization({ momentum: 0.9, epsilon: 1e-3, name: 'bn' + n });
+  const cbr = (x, f, s = 1) => { const n = k++; return L.reLU().apply(bn(n).apply(L.conv2d({ filters: f, kernelSize: 3, strides: s, padding: 'same', useBias: false, name: 'conv' + n }).apply(x))); };
+  const sep = (x, f) => { const n = k++; return L.reLU().apply(bn(n).apply((arch === 'sep' ? L.separableConv2d({ filters: f, kernelSize: 3, padding: 'same', useBias: false, name: 'conv' + n }) : L.conv2d({ filters: f, kernelSize: 3, padding: 'same', useBias: false, name: 'conv' + n })).apply(x))); };
   const up = (x) => L.upSampling2d({ size: [2, 2], interpolation: 'bilinear' }).apply(x);
   const f1 = w, f2 = Math.round(w * 1.5), f3 = w * 2, f4 = w * 3;
   const e1 = sep(cbr(inp, f1), f1);
@@ -2303,17 +2335,6 @@ function buildModel(w) {
   const d1 = sep(L.concatenate().apply([up(d2), e1]), f1);
   const out = L.conv2d({ filters: 2, kernelSize: 1, activation: 'sigmoid', biasInitializer: tf.initializers.constant({ value: -2 }), name: 'ear_fg_boundary' }).apply(d1); // prior ≈ 12 % ear pixels
   return tf.model({ inputs: inp, outputs: out, name: 'harvesthawk_ear_unet' });
-}
-function lossFn(yt, yp) {
-  return tf.tidy(() => {
-    const eps = 1e-6; const p = yp.clipByValue(eps, 1 - eps);
-    const [tF, tB] = tf.split(yt, 2, 3); const [pF, pB] = tf.split(p, 2, 3);
-    const bceF = tF.mul(pF.log()).add(tf.scalar(1).sub(tF).mul(tf.scalar(1).sub(pF).log())).neg().mean();
-    const inter = tF.mul(pF).sum([1, 2, 3]), den = tF.sum([1, 2, 3]).add(pF.sum([1, 2, 3]));
-    const dice = tf.scalar(1).sub(inter.mul(2).add(1).div(den.add(1))).mean();
-    const bceB = tB.mul(pB.log()).mul(4).add(tf.scalar(1).sub(tB).mul(tf.scalar(1).sub(pB).log())).neg().mean();
-    return bceF.add(dice).add(bceB.mul(0.5));
-  });
 }
 function lossFn(yt, yp) {
   return tf.tidy(() => {
@@ -2343,18 +2364,20 @@ async function validate(model, T, max = 16) {
 }
 async function train(T, fresh) {
   W_.T = T; W_.stop = false;
-  if (!W_.model || fresh) { W_.model && W_.model.dispose(); W_.model = buildModel(T.width); W_.hist = []; }
+  if (!W_.model || fresh) { W_.model && W_.model.dispose(); W_.model = buildModel(T.width, T.arch); W_.hist = []; }
   const model = W_.model; const opt = tf.train.adam(T.lr); model.compile({ optimizer: opt, loss: lossFn });
   post({ type: 'params', params: model.countParams() });
   const r = rng(T.seed * 131 + W_.hist.length); const C = Math.min(T.crop, ...W_.train.map(s => Math.max(s.W, s.H))) & ~7;
-  const steps = Math.max(8, Math.round(W_.train.length * Math.max(1, (W_.train[0].W * W_.train[0].H) / (C * C)) / T.batch));
+  const steps = Math.max(8, Math.min(T.maxSteps, Math.round(W_.train.length * Math.max(1, (W_.train[0].W * W_.train[0].H) / (C * C)) / T.batch)));
+  const tStart = performance.now(); let done = 0; const total = steps * T.epochs;
   let best = -1, bestW = null; const ep0 = W_.hist.length;
   post({ type: 'status', text: `Compiling the network on ${tf.getBackend()} (first step can take a few seconds)…` });
   for (let ep = 0; ep < T.epochs && !W_.stop; ep++) {
     opt.learningRate = T.lr * 0.5 * (1 + Math.cos(Math.PI * ep / T.epochs)); let lsum = 0; const t0 = performance.now();
     for (let st = 0; st < steps && !W_.stop; st++) {
       const { x, y } = makeBatch(r, T.batch, C); const l = await model.trainOnBatch(x, y); x.dispose(); y.dispose(); lsum += l;
-      post({ type: 'status', text: `Epoch ${ep0 + ep + 1} · step ${st + 1}/${steps} · loss ${(lsum / (st + 1)).toFixed(3)} · ${((performance.now() - t0) / (st + 1)).toFixed(0)} ms/step · ${tf.getBackend()}` });
+      done++; const msStep = (performance.now() - tStart) / done; const eta = msStep * (total - done) / 1000;
+      post({ type: 'status', text: `Epoch ${ep0 + ep + 1}/${ep0 + T.epochs} · step ${st + 1}/${steps} · loss ${(lsum / (st + 1)).toFixed(3)} · ${msStep.toFixed(0)} ms/step · ${tf.getBackend()} · about ${eta > 90 ? Math.round(eta / 60) + ' min' : Math.round(eta) + ' s'} left` });
       await yieldNow();
     }
     post({ type: 'status', text: `Epoch ${ep0 + ep + 1}: validating…` });
@@ -2362,7 +2385,7 @@ async function train(T, fresh) {
     const score = (v.F1 || 0) + (v.iou || 0); if (score > best) { best = score; bestW && bestW.forEach(t => t.dispose()); bestW = model.getWeights().map(t => t.clone()); }
   }
   if (bestW) { model.setWeights(bestW); bestW.forEach(t => t.dispose()); }
-  W_.cfg = { inputScale: T.scale, crop: C, width: T.width, thrFg: T.thrFg, thrB: T.thrB, minArea: T.minArea, params: model.countParams(), created: new Date().toISOString(), val: W_.hist.at(-1) || null };
+  W_.cfg = { kind: 'tfjs', arch: T.arch, scaleJit: T.scaleJit, inputScale: T.scale, crop: C, width: T.width, thrFg: T.thrFg, thrB: T.thrB, minArea: T.minArea, params: model.countParams(), created: new Date().toISOString(), val: W_.hist.at(-1) || null };
   const valPreds = [];
   for (const s of W_.val.slice(0, 4)) { const { prob } = await predict(model, s.rgb, s.W, s.H); const { lab, n } = decode(prob, s.W, s.H, T); valPreds.push({ name: s.name, lab, n, m: metrics(lab, n, s.ids, s.W, s.H) }); }
   post({ type: 'done', stopped: W_.stop, cfg: W_.cfg, hist: W_.hist, valPreds });
@@ -2371,13 +2394,18 @@ self.onmessage = async (e) => {
   const m = e.data;
   try {
     switch (m.cmd) {
-      case 'init': { const b = await initTF(m.url, m.backend); post({ type: 'ready', backend: b, version: tf.version.tfjs }); break; }
-      case 'backend': { const b = await initTF(m.url, m.backend); post({ type: 'ready', backend: b, version: tf.version.tfjs }); break; }
+      case 'init': { const b = await initTF(m.url, m.backend, m.gpuUrl); post({ type: 'ready', backend: b, version: tf.version.tfjs }); break; }
+      case 'backend': { const b = await initTF(m.url, m.backend, m.gpuUrl); post({ type: 'ready', backend: b, version: tf.version.tfjs }); break; }
       case 'data': W_.train = m.train; W_.val = m.val; post({ type: 'dataOk', n: m.train.length + m.val.length }); break;
       case 'train': await train(m.T, m.fresh); break;
       case 'stop': W_.stop = true; break;
-      case 'predict': { if (!W_.model) throw new Error('No model'); const { prob, ms } = await predict(W_.model, m.rgb, m.W, m.H); const { lab, n } = decode(prob, m.W, m.H, m.T); const met = m.gt ? metrics(lab, n, m.gt, m.W, m.H) : null; post({ type: 'pred', id: m.id, lab, n, ms, m: met }, [lab.buffer]); break; }
+      case 'predict': { if (!W_.model) throw new Error('No model'); const { prob, ms } = await predict(W_.model, m.rgb, m.W, m.H); const { lab, n } = decode(prob, m.W, m.H, m.T); const met = m.gt ? metrics(lab, n, m.gt, m.W, m.H) : null; let cs = 0, cn = 0; for (let i = 0; i < m.W * m.H; i++) if (lab[i]) { cs += prob[i * 2]; cn++; } post({ type: 'pred', id: m.id, lab, n, ms, m: met, conf: cn ? cs / cn : 0, cover: cn / (m.W * m.H), prob: m.raw ? prob : null }, [lab.buffer]); break; }
       case 'save': { if (!W_.model) throw new Error('No model'); await W_.model.save(tf.io.withSaveHandler(async (art) => { post({ type: 'saved', id: m.id, topology: art.modelTopology, weightSpecs: art.weightSpecs, weightData: art.weightData }, [art.weightData]); return { modelArtifactsInfo: { dateSaved: new Date(), modelTopologyType: 'JSON' } }; })); break; }
+      case 'loadNamed': { // weights from tools/train_torch.py: manifest [{layer, shape}] in each layer's getWeights() order
+        W_.model && W_.model.dispose(); W_.model = buildModel(m.width, m.arch || 'conv'); const f = new Float32Array(m.weightData); let off = 0; const byLayer = new Map();
+        for (const e of m.manifest) { const n = e.shape.reduce((a, b) => a * b, 1); if (!byLayer.has(e.layer)) byLayer.set(e.layer, []); byLayer.get(e.layer).push(tf.tensor(f.subarray(off, off + n), e.shape)); off += n; }
+        for (const [name, ts] of byLayer) { const l = W_.model.getLayer(name); l.setWeights(ts); ts.forEach(t => t.dispose()); }
+        W_.hist = []; post({ type: 'loaded', id: m.id, params: W_.model.countParams() }); break; }
       case 'load': { W_.model && W_.model.dispose(); W_.model = await tf.loadLayersModel(tf.io.fromMemory(m.topology, m.weightSpecs, m.weightData)); W_.hist = []; post({ type: 'loaded', id: m.id, params: W_.model.countParams() }); break; }
       case 'bench': { if (!W_.model) throw new Error('No model'); const prev = tf.getBackend(); await tf.setBackend('cpu'); const x = tf.zeros([1, 512, 512, 3]); W_.model.predict(x).dispose(); const t0 = performance.now(); for (let i = 0; i < 3; i++) { const y = W_.model.predict(x); await y.data(); y.dispose(); } x.dispose(); const ms = (performance.now() - t0) / 3; await tf.setBackend(prev); post({ type: 'bench', id: m.id, ms }); break; }
     }
@@ -2393,6 +2421,10 @@ self.onmessage = async (e) => {
 const HH = window.HH;
 const $ = (id) => document.getElementById(id);
 const TF_URL = 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js';
+const GPU_URL = 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-webgpu@4.22.0/dist/tf-backend-webgpu.min.js';
+const EAR_TARGET = 10; // target ear size (sqrt of pixel area) at working scale ≈ 7 px wide
+// drone camera presets: ground resolution in mm/px per metre of altitude
+const CAMS = { mavic3: ['DJI Mavic 3 / 3E / 3M (4/3", 24 mm eq.)', 0.2666], p4rtk: ['DJI Phantom 4 RTK / Multispectral', 0.274], m3t: ['DJI Mavic 3T wide', 0.36], m30: ['DJI M30 wide', 0.36], p1_35: ['DJI Zenmuse P1, 35 mm', 0.125], p1_24: ['DJI Zenmuse P1, 24 mm', 0.182], mini: ['DJI Mini 3/4 Pro (1/1.3")', 0.37] };
 let tf = null; // only a flag on the page: TensorFlow.js runs in the worker
 // ---- shared segmentation helpers (inlined into both the page script and the training worker)
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -2447,7 +2479,7 @@ function aggregate(list) {
 
 const T = { // training / test settings (all documented in the Docs tab)
   source: 'session', valFrac: 0.15, scale: 0.5, crop: 256, width: 16, epochs: 20, batch: 8, lr: 0.002, aug: 0.6, earBias: 0.7,
-  thrFg: 0.5, thrB: 0.5, minArea: 6, backend: 'webgl', testGsd: 1.5, seed: 1
+  thrFg: 0.5, thrB: 0.5, minArea: 6, backend: 'auto', arch: 'conv', scaleJit: 0.5, maxSteps: 150, autoScale: true, testGsd: 1.5, testMode: 'sweep', cam: 'mavic3', alt: 10, seed: 1
 };
 const S_ = { samples: [], train: [], val: [], model: null, cfg: null, hist: [], stop: false, busy: false, tests: [], trainGsd: null, cls: 'wheat' };
 
@@ -2465,7 +2497,7 @@ function onWorker(e) {
     case 'status': status('trStatus', m.text); break;
     case 'params': status('modelInfo', `${m.params.toLocaleString()} parameters · ${(m.params * 4 / 1024).toFixed(0)} KiB (float32)`); break;
     case 'epoch': S_.hist = m.hist; drawTrainChart(); renderValTable(); break;
-    case 'ready': $('tfInfo').textContent = `TensorFlow.js ${m.version} · ${m.backend} backend, running in a background worker`; $('trBackend').value = m.backend === 'cpu' ? 'cpu' : 'webgl'; status('trStatus', `Ready (${m.backend} backend).`); break;
+    case 'ready': showBackend(m); break;
     case 'done': onTrainDone(m); break;
     case 'error': status(m.cmd === 'train' ? 'trStatus' : 'teStatus', `${m.cmd === 'train' ? 'Training' : 'Worker'} failed: ${m.message}`); if (m.cmd === 'train') { S_.busy = false; setBusyUI(false); } break;
   }
@@ -2478,10 +2510,15 @@ async function ensureTF() {
   worker.onmessage = onWorker; worker.onerror = (e) => status('trStatus', 'Worker error: ' + (e.message || 'could not start'));
   wReady = new Promise((res, rej) => {
     const h = (e) => { if (e.data.type === 'ready') { worker.removeEventListener('message', h); tf = e.data; res(e.data); } else if (e.data.type === 'error' && e.data.cmd === 'init') { worker.removeEventListener('message', h); wReady = null; rej(new Error(e.data.message)); } };
-    worker.addEventListener('message', h); worker.postMessage({ cmd: 'init', url: TF_URL, backend: T.backend });
+    worker.addEventListener('message', h); worker.postMessage({ cmd: 'init', url: TF_URL, gpuUrl: GPU_URL, backend: T.backend });
   });
-  const r = await wReady; $('tfInfo').textContent = `TensorFlow.js ${r.version} · ${r.backend} backend, running in a background worker`; $('trBackend').value = r.backend === 'cpu' ? 'cpu' : 'webgl';
-  status('trStatus', `Ready (${r.backend} backend, background worker).`); return r;
+  const r = await wReady; showBackend(r); return r;
+}
+const BK_NAME = { webgpu: 'WebGPU (graphics card, fastest)', webgl: 'WebGL (graphics card)', cpu: 'CPU (slow)' };
+function showBackend(r) {
+  const el = $('tfInfo'); el.textContent = `TensorFlow.js ${r.version} · ${BK_NAME[r.backend] || r.backend} backend, running in a background worker.`; el.classList.toggle('warnline', r.backend === 'cpu');
+  const w = $('trWarn'); if (w) { w.hidden = r.backend !== 'cpu'; }
+  status('trStatus', `Ready (${r.backend} backend).`);
 }
 async function blobToBitmap(b) { return await createImageBitmap(b); }
 function bitmapRGB(bmp, W, H, smooth = true) { const c = new OffscreenCanvas(W, H); const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingEnabled = smooth; g.imageSmoothingQuality = 'high'; g.drawImage(bmp, 0, 0, W, H); return g.getImageData(0, 0, W, H).data; }
@@ -2506,17 +2543,31 @@ async function sampleFrom(rgbBlob, insBlob, name, gsd) {
   const im = await blobToBitmap(rgbBlob), ins = await blobToBitmap(insBlob);
   const W = Math.max(16, Math.round(im.width * T.scale)), H = Math.max(16, Math.round(im.height * T.scale));
   const rgb = rgbaToRGB(bitmapRGB(im, W, H, true)); const ids = idsNearest(ins, W, H); im.close && im.close(); ins.close && ins.close();
-  let n = 0; const seen = new Set(); for (const v of ids) if (v && !seen.has(v)) { seen.add(v); n++; }
-  return { name, W, H, rgb, ids, ears: n, gsd };
+  const cnt = new Map(); for (const v of ids) if (v) cnt.set(v, (cnt.get(v) || 0) + 1);
+  const sizes = [...cnt.values()].filter(a => a >= 3).map(Math.sqrt);
+  return { name, W, H, rgb, ids, ears: cnt.size, gsd, earSize: median(sizes) };
+}
+function median(a) { if (!a.length) return NaN; const b = [...a].sort((x, y) => x - y); return b[b.length >> 1]; }
+function medEar(samples) { return median(samples.map(s => s.earSize).filter(x => x > 0)); }
+// pick the working scale so the median ear is about EAR_TARGET px (sqrt-area) — big enough to segment, small enough to train fast
+async function chooseScale(getBlobs, n) {
+  if (!T.autoScale || !n) return;
+  const k = Math.min(n, 6); const old = T.scale; T.scale = 1; const probe = [];
+  for (let i = 0; i < k; i++) { const [a, b, g] = await getBlobs(Math.floor(i * n / k)); probe.push(await sampleFrom(a, b, 'probe', g)); }
+  const e = medEar(probe); T.scale = isFinite(e) ? clamp(Math.round(EAR_TARGET / e * 20) / 20, 0.25, 1) : old; syncInputs();
 }
 async function loadSessionData() {
   const ds = HH.dataset; if (!ds.length) throw new Error('No captured images in this session. Fly a survey in the Simulator tab, or load a dataset .zip.');
+  status('dataStatus', 'Measuring ear size to pick the working scale…'); await chooseScale(async i => [ds[i].rgb, ds[i].ins, ds[i].meta.camera.gsd_ground_mm], ds.length);
   const out = []; for (let i = 0; i < ds.length; i++) { const r = ds[i]; status('dataStatus', `Decoding ${i + 1} / ${ds.length}…`); out.push(await sampleFrom(r.rgb, r.ins, r.name, r.meta.camera.gsd_ground_mm)); if (i % 4 === 3) await sleep(0); }
   return out;
 }
 async function loadZipData(file) {
   const zip = await window.JSZip.loadAsync(file); const imgs = Object.keys(zip.files).filter(k => /^images\/.+\.png$/i.test(k)); if (!imgs.length) throw new Error('No images/ folder in this zip. Use a HarvestHawk dataset .zip.');
   const out = [];
+  const pairs = imgs.filter(k => zip.file(`instances/${k.slice(7, -4)}.png`));
+  status('dataStatus', 'Measuring ear size to pick the working scale…');
+  await chooseScale(async i => { const k = pairs[i], base = k.slice(7, -4); return [await zip.file(k).async('blob'), await zip.file(`instances/${base}.png`).async('blob'), null]; }, pairs.length);
   for (let i = 0; i < imgs.length; i++) {
     const k = imgs[i]; const base = k.slice(7, -4); const insF = zip.file(`instances/${base}.png`); if (!insF) continue;
     status('dataStatus', `Decoding ${i + 1} / ${imgs.length}…`);
@@ -2530,8 +2581,8 @@ function splitData() {
   const nVal = Math.max(1, Math.round(idx.length * T.valFrac)); S_.val = idx.slice(0, nVal).map(i => S_.samples[i]); S_.train = idx.slice(nVal).map(i => S_.samples[i]);
   if (!S_.train.length) { S_.train = S_.val; }
   const g = S_.samples.map(s => s.gsd).filter(x => x).sort((a, b) => a - b); S_.trainGsd = g.length ? g[g.length >> 1] : null;
-  const ears = S_.samples.reduce((s, x) => s + x.ears, 0);
-  status('dataStatus', `${S_.samples.length} images (${S_.train.length} train / ${S_.val.length} validation) · ${ears.toLocaleString()} ears · working size ${S_.samples[0].W}×${S_.samples[0].H} px${S_.trainGsd ? ` · ground resolution ${(S_.trainGsd / T.scale).toFixed(2)} mm/px after scaling` : ''}`);
+  const ears = S_.samples.reduce((s, x) => s + x.ears, 0); S_.earSize = medEar(S_.samples); S_.dataScale = T.scale;
+  status('dataStatus', `${S_.samples.length} images (${S_.train.length} train / ${S_.val.length} validation) · ${ears.toLocaleString()} ears · working size ${S_.samples[0].W}×${S_.samples[0].H} px (scale ×${T.scale.toFixed(2)})${S_.trainGsd ? ` · ground resolution ${(S_.trainGsd / T.scale).toFixed(2)} mm/px after scaling` : ''} · median ear ${isFinite(S_.earSize) ? S_.earSize.toFixed(1) : '?'} px${S_.earSize < 6 ? ' — small: raise the working scale' : ''}`);
   drawDataPreview(); dataSent = false;
 }
 function drawDataPreview() {
@@ -2549,10 +2600,10 @@ async function train() {
   S_.busy = true; S_.stop = false; setBusyUI(true);
   if (!dataSent) { status('trStatus', 'Sending data to the training worker…'); const strip = (s) => ({ name: s.name, W: s.W, H: s.H, rgb: s.rgb, ids: s.ids, ears: s.ears }); worker.postMessage({ cmd: 'data', train: S_.train.map(strip), val: S_.val.map(strip) }); dataSent = true; }
   const fresh = $('trFresh').checked; if (fresh) { S_.hist = []; drawTrainChart(); }
-  worker.postMessage({ cmd: 'train', T: { ...T }, fresh });
+  worker.postMessage({ cmd: 'train', T: { ...T, scale: S_.dataScale || T.scale }, fresh });
 }
 async function onTrainDone(m) {
-  S_.hasModel = true; S_.cfg = { ...m.cfg, trainGsdMM: S_.trainGsd, labelClass: S_.cls }; S_.hist = m.hist; drawTrainChart(); renderValTable();
+  S_.hasModel = true; S_.cfg = { ...m.cfg, inputScale: S_.dataScale || m.cfg.inputScale, trainGsdMM: S_.trainGsd, earPx: S_.earSize, labelClass: S_.cls }; S_.hist = m.hist; drawTrainChart(); renderValTable();
   status('trStatus', m.stopped ? 'Stopped — best weights so far kept.' : `Done. Best validation weights restored (F1 ${(S_.hist.reduce((a, h) => Math.max(a, h.F1 || 0), 0) * 100).toFixed(1)} %).`);
   const host = $('valGallery'); host.innerHTML = '';
   for (const p of m.valPreds) { const s = S_.val.find(v => v.name === p.name); if (s) host.appendChild(card(overlay(s.rgb, s.W, s.H, p.lab, p.n, s.ids), s.name, `${p.n} predicted · ${p.m.nGt} true · F1 ${pct(p.m.F1)}`)); }
@@ -2589,23 +2640,39 @@ function card(canvas, title, sub) { const f = document.createElement('figure'); 
 // ------------------------------------------------------------ testing on real images
 const testFiles = { imgs: [], masks: new Map() };
 const baseName = (n) => n.replace(/\.[^.]+$/, '');
+async function predictAt(bmp, scale, gtFile) {
+  const W = Math.max(16, Math.round(bmp.width * scale)), H = Math.max(16, Math.round(bmp.height * scale));
+  const rgb = rgbaToRGB(bitmapRGB(bmp, W, H, true));
+  let gt = null, sem = false; if (gtFile) { const mb = await createImageBitmap(gtFile); const g = gtFromMask(mb, W, H); gt = g.ids; sem = g.semantic; }
+  const r = await call({ cmd: 'predict', rgb, W, H, gt, T: { thrFg: T.thrFg, thrB: T.thrB, minArea: T.minArea } }); if (r.m) r.m.semantic = sem;
+  const cnt = new Map(); for (const v of r.lab) if (v) cnt.set(v, (cnt.get(v) || 0) + 1);
+  return { W, H, rgb, gt, lab: r.lab, n: r.n, ms: r.ms, m: r.m, conf: r.conf, size: median([...cnt.values()].map(Math.sqrt)), scale };
+}
+// score a scale without ground truth: confident ear pixels, and predicted ears close to the size the model was trained on
+function sweepScore(p, earPx) { if (!p.n) return -1; const sz = isFinite(p.size) && earPx ? Math.abs(Math.log(p.size / earPx)) : 0; return p.conf - 0.35 * sz; }
 async function runTest() {
   if (!S_.hasModel) { status('teStatus', 'Train or load a model first.'); return; } if (!testFiles.imgs.length) { status('teStatus', 'Add test images first.'); return; }
   await ensureTF(); S_.busy = true; setBusyUI(true); const host = $('teGallery'); host.innerHTML = ''; S_.tests = [];
-  const cfg = S_.cfg || {}; const scale = (cfg.inputScale || T.scale) * (cfg.trainGsdMM ? T.testGsd / cfg.trainGsdMM : 1);
+  const cfg = S_.cfg || {}; const base = (cfg.inputScale || T.scale) * (cfg.trainGsdMM ? T.testGsd / cfg.trainGsdMM : 1);
+  const factors = T.testMode === 'sweep' ? [0.5, 0.7, 1, 1.4, 2] : [1];
   try {
     for (let i = 0; i < testFiles.imgs.length; i++) {
-      const f = testFiles.imgs[i]; status('teStatus', `Predicting ${i + 1} / ${testFiles.imgs.length} (scale ${scale.toFixed(2)})…`); await new Promise(r => setTimeout(r, 0));
-      const bmp = await createImageBitmap(f); const W = Math.max(16, Math.round(bmp.width * scale)), H = Math.max(16, Math.round(bmp.height * scale));
-      const rgb = rgbaToRGB(bitmapRGB(bmp, W, H, true));
-      let gt = null, sem = false; const mf = testFiles.masks.get(baseName(f.name)); if (mf) { const mb = await createImageBitmap(mf); const g = gtFromMask(mb, W, H); gt = g.ids; sem = g.semantic; }
-      const r = await call({ cmd: 'predict', rgb, W, H, gt, T: { thrFg: T.thrFg, thrB: T.thrB, minArea: T.minArea } }); const lab = r.lab, n = r.n, ms = r.ms; const m = r.m; if (m) m.semantic = sem;
-      const rec = { name: f.name, W, H, w0: bmp.width, h0: bmp.height, lab, n, ms, m }; S_.tests.push(rec);
-      host.appendChild(card(overlay(rgb, W, H, lab, n, gt), f.name, `${n} ears${m ? ` · ${m.nGt} true · F1 ${pct(m.F1)} · IoU ${pct(m.iou)}` : ''} · ${ms.toFixed(0)} ms`));
+      const f = testFiles.imgs[i]; const bmp = await createImageBitmap(f); const gtFile = testFiles.masks.get(baseName(f.name));
+      let best = null, tried = [];
+      for (const k of factors) {
+        const sc = clamp(base * k, 0.08, 2); if (bmp.width * sc < 32 || bmp.width * sc * bmp.height * sc > 9e6) continue;
+        status('teStatus', `Predicting ${i + 1} / ${testFiles.imgs.length} at scale ×${sc.toFixed(2)}…`); await new Promise(r => setTimeout(r, 0));
+        const p = await predictAt(bmp, sc, gtFile); p.score = sweepScore(p, cfg.earPx); tried.push(`×${sc.toFixed(2)}: ${p.n}`);
+        if (!best || p.score > best.score) best = p;
+      }
+      const p = best; const m = p.m;
+      const rec = { name: f.name, W: p.W, H: p.H, w0: bmp.width, h0: bmp.height, lab: p.lab, n: p.n, ms: p.ms, m, scale: p.scale }; S_.tests.push(rec);
+      host.appendChild(card(overlay(p.rgb, p.W, p.H, p.lab, p.n, p.gt), f.name, `${p.n} ears at ×${p.scale.toFixed(2)}${m ? ` · ${m.nGt} true · F1 ${pct(m.F1)} · IoU ${pct(m.iou)}` : ''} · ${p.ms.toFixed(0)} ms${factors.length > 1 ? ` · tried ${tried.join(', ')}` : ''}`));
     }
     const withGt = S_.tests.filter(t => t.m); const tot = S_.tests.reduce((s, t) => s + t.n, 0);
     let html = `<tr><th>Images</th><th>Ears predicted</th><th>Mean per image</th><th>Mean inference</th></tr><tr><td>${S_.tests.length}</td><td>${tot}</td><td>${(tot / S_.tests.length).toFixed(1)}</td><td>${(S_.tests.reduce((s, t) => s + t.ms, 0) / S_.tests.length).toFixed(0)} ms</td></tr>`;
     if (withGt.length) { const a = aggregate(withGt.map(t => t.m)); html += `<tr><th>Pixel IoU</th><th>Dice</th><th>F1 (IoU≥0.5)</th><th>Count MAE · RMSE · R²</th></tr><tr><td>${pct(a.iou)}</td><td>${pct(a.dice)}</td><td>${pct(a.F1)} (P ${pct(a.P)}, R ${pct(a.R)})</td><td>${a.mae.toFixed(1)} · ${a.rmse.toFixed(1)} · ${isNaN(a.r2) ? '–' : a.r2.toFixed(2)}</td></tr>`; if (withGt.some(t => t.m.semantic)) html += `<tr><td colspan="4" class="note">Ground truth given as semantic masks: true instances were taken as connected regions, so touching ears count as one — instance scores are a lower bound.</td></tr>`; }
+    if (factors.length > 1 && cfg.trainGsdMM) { const sc = median(S_.tests.map(t => t.scale)); html += `<tr><td colspan="4" class="note">Scale sweep: best median scale ×${sc.toFixed(2)}, i.e. your images behave like ${(cfg.trainGsdMM * sc / (cfg.inputScale || 1)).toFixed(2)} mm/px relative to training — set this as the ground resolution and switch to fixed scale for consistent counts.</td></tr>`; }
     $('teTable').innerHTML = html; $('teSave').disabled = false; const emptyGt = withGt.length && withGt.every(t => t.m.nGt === 0); status('teStatus', `Done${withGt.length ? ` — ${withGt.length} image(s) scored against your masks${emptyGt ? ' (note: these masks contain no labelled ears, so accuracy cannot be measured — only false positives are counted)' : ''}` : ' — add masks with the same file names to get accuracy scores'}.`);
   } catch (e) { console.error(e); status('teStatus', 'Testing failed: ' + e.message); }
   S_.busy = false; setBusyUI(false);
@@ -2634,9 +2701,11 @@ async function saveModel() {
   const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' }); await HH.saveFile('harvesthawk_model.zip', blob);
 }
 async function loadModel(file) {
-  await ensureTF(); const zip = await window.JSZip.loadAsync(file); const mj = JSON.parse(await zip.file('model.json').async('string')); const w = await zip.file('weights.bin').async('arraybuffer');
-  const r = await call({ cmd: 'load', topology: mj.modelTopology, weightSpecs: mj.weightsManifest[0].weights, weightData: w }, [w]);
-  S_.hasModel = true; const cf = zip.file('harvesthawk_model.json'); S_.cfg = cf ? JSON.parse(await cf.async('string')) : { inputScale: T.scale };
+  await ensureTF(); const zip = await window.JSZip.loadAsync(file); const cf = zip.file('harvesthawk_model.json'); const cfg = cf ? JSON.parse(await cf.async('string')) : { inputScale: T.scale };
+  const w = await zip.file('weights.bin').async('arraybuffer'); let r;
+  if (zip.file('weights_manifest.json')) { const man = JSON.parse(await zip.file('weights_manifest.json').async('string')); r = await call({ cmd: 'loadNamed', manifest: man, width: cfg.width, arch: cfg.arch, weightData: w }, [w]); }
+  else { const mj = JSON.parse(await zip.file('model.json').async('string')); r = await call({ cmd: 'load', topology: mj.modelTopology, weightSpecs: mj.weightsManifest[0].weights, weightData: w }, [w]); }
+  S_.hasModel = true; S_.cfg = cfg;
   if (S_.cfg.thrFg != null) { T.thrFg = S_.cfg.thrFg; T.thrB = S_.cfg.thrB; T.minArea = S_.cfg.minArea; T.scale = S_.cfg.inputScale; syncInputs(); }
   status('modelInfo', `Loaded model · ${r.params.toLocaleString()} parameters`); setBusyUI(false);
 }
@@ -2647,11 +2716,11 @@ async function benchmark() {
 
 // ------------------------------------------------------------ UI wiring
 function syncInputs() { for (const [id, key] of BIND) { const el = $(id); if (!el) continue; if (el.type === 'checkbox') el.checked = T[key]; else el.value = T[key]; el.dispatchEvent(new Event('input')); } }
-const BIND = [['trValFrac', 'valFrac'], ['trScale', 'scale'], ['trCrop', 'crop'], ['trWidth', 'width'], ['trEpochs', 'epochs'], ['trBatch', 'batch'], ['trLr', 'lr'], ['trAug', 'aug'], ['trEarBias', 'earBias'], ['trThrFg', 'thrFg'], ['trThrB', 'thrB'], ['trMinA', 'minArea'], ['teGsd', 'testGsd'], ['trBackend', 'backend']];
-const FMT = { valFrac: v => Math.round(v * 100) + ' %', scale: v => '×' + (+v).toFixed(2), crop: v => v + ' px', width: v => v + ' base filters', epochs: v => v, batch: v => v, lr: v => (+v).toExponential(1), aug: v => Math.round(v * 100) + ' %', earBias: v => Math.round(v * 100) + ' %', thrFg: v => (+v).toFixed(2), thrB: v => (+v).toFixed(2), minArea: v => v + ' px', testGsd: v => (+v).toFixed(1) + ' mm/px', backend: v => v };
+const BIND = [['trValFrac', 'valFrac'], ['trScale', 'scale'], ['trCrop', 'crop'], ['trWidth', 'width'], ['trEpochs', 'epochs'], ['trBatch', 'batch'], ['trLr', 'lr'], ['trAug', 'aug'], ['trEarBias', 'earBias'], ['trThrFg', 'thrFg'], ['trThrB', 'thrB'], ['trMinA', 'minArea'], ['teGsd', 'testGsd'], ['trBackend', 'backend'], ['trArch', 'arch'], ['trScaleJit', 'scaleJit'], ['trMaxSteps', 'maxSteps'], ['trAutoScale', 'autoScale'], ['teMode', 'testMode'], ['teCam', 'cam'], ['teAlt', 'alt']];
+const FMT = { valFrac: v => Math.round(v * 100) + ' %', scale: v => '×' + (+v).toFixed(2), crop: v => v + ' px', width: v => v + ' base filters', epochs: v => v, batch: v => v, lr: v => (+v).toExponential(1), aug: v => Math.round(v * 100) + ' %', earBias: v => Math.round(v * 100) + ' %', thrFg: v => (+v).toFixed(2), thrB: v => (+v).toFixed(2), minArea: v => v + ' px', testGsd: v => (+v).toFixed(2) + ' mm/px', backend: v => v, arch: v => v, scaleJit: v => '±' + Math.round(v * 100) + ' %', maxSteps: v => v + ' steps', autoScale: v => v, testMode: v => v, cam: v => v, alt: v => (+v).toFixed(1) + ' m' };
 function bind() {
-  for (const [id, key] of BIND) { const el = $(id); if (!el) continue; const out = el.parentElement.querySelector('output'); el.value = T[key]; const upd = () => { const v = el.tagName === 'SELECT' ? el.value : +el.value; T[key] = v; if (out) out.textContent = FMT[key](v); }; upd(); el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', upd); }
-  $('trBackend').addEventListener('change', async () => { if (!worker || S_.busy) return; worker.postMessage({ cmd: 'backend', url: TF_URL, backend: T.backend }); });
+  for (const [id, key] of BIND) { const el = $(id); if (!el) continue; const out = el.parentElement.querySelector('output'); if (el.type === 'checkbox') el.checked = !!T[key]; else el.value = T[key]; const upd = () => { const v = el.type === 'checkbox' ? el.checked : el.tagName === 'SELECT' ? el.value : +el.value; T[key] = v; if (out) out.textContent = FMT[key](v); }; upd(); el.addEventListener(el.tagName === 'SELECT' || el.type === 'checkbox' ? 'change' : 'input', upd); }
+  $('trBackend').addEventListener('change', async () => { if (!worker || S_.busy) return; worker.postMessage({ cmd: 'backend', url: TF_URL, gpuUrl: GPU_URL, backend: T.backend }); });
   const lab = $('trClass'); for (const [k, l] of Object.entries(HH.LABELS)) { const o = document.createElement('option'); o.value = k; o.textContent = l.name; lab.appendChild(o); } lab.onchange = () => { S_.cls = lab.value; };
   $('dataSession').onclick = async () => { try { S_.samples = await loadSessionData(); splitData(); } catch (e) { status('dataStatus', e.message); } };
   $('dataZip').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { S_.samples = await loadZipData(f); splitData(); } catch (err) { status('dataStatus', 'Could not read zip: ' + err.message); } };
@@ -2661,12 +2730,14 @@ function bind() {
   $('teClear').onclick = () => { testFiles.imgs = []; testFiles.masks.clear(); $('teGallery').innerHTML = ''; $('teTable').innerHTML = ''; status('teCount', 'No test images'); };
   $('teRun').onclick = runTest; $('teSave').onclick = savePredictions; $('mdSave').onclick = saveModel; $('mdBench').onclick = benchmark;
   $('mdLoad').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) { try { await loadModel(f); } catch (err) { status('modelInfo', 'Could not load model: ' + err.message); } } };
+  const camSel = $('teCam'); for (const [k, [name]] of Object.entries(CAMS)) { const o = document.createElement('option'); o.value = k; o.textContent = name; camSel.appendChild(o); } camSel.value = T.cam;
+  $('teGsdCalc').onclick = () => { T.testGsd = Math.round(CAMS[T.cam][1] * T.alt * 100) / 100; syncInputs(); };
   $('teGsdFromMatch').onclick = () => { T.testGsd = HH.view.matchGsd; syncInputs(); };
   new ResizeObserver(drawTrainChart).observe($('trChart')); drawTrainChart(); setBusyUI(false);
   HH.onTab = (t) => { if (t === 'train') { ensureTF().catch(e => status('trStatus', e.message)); if (HH.dataset.length && !S_.samples.length) status('dataStatus', `${HH.dataset.length} images captured in this session — click “Use this session's captures”.`); } };
 }
 bind();
-window.__train = { T, S_, train, runTest, loadSessionData, splitData, ensureTF };
+window.__train = { T, S_, train, runTest, loadSessionData, splitData, ensureTF, call: (m, t) => call(m, t) };
 
 </script>
 </body>

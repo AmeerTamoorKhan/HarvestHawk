@@ -106,6 +106,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
 #exStatus{font-size:12px;color:var(--mute);min-height:1.4em}
 #cfgBox{width:100%;height:120px;background:var(--panel2);border:1px solid var(--line);color:var(--ink);font:11px ui-monospace,monospace}
 .note{font-size:11.5px;color:var(--mute);margin:0}
+.warnbox{margin:8px 0 0;padding:8px 12px;border:1px solid #c9683f;background:rgba(201,104,63,.12);border-radius:8px;font-size:12.5px;color:var(--ink,#eee)}.warnbox[hidden]{display:none}.warnline{color:#e8935f}
 #events{list-style:none;margin:0;padding:0 10px 10px;display:grid;gap:2px;font-size:12px}
 .ev{display:flex;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:6px;cursor:pointer;border-left:3px solid var(--line)}
 .ev:hover{background:var(--panel2)}.ev time{color:var(--mute);white-space:nowrap}
@@ -283,26 +284,31 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
    <div class="wrap">
     <h2>Train &amp; test an ear-segmentation model</h2>
     <p class="lead">A small CPU-friendly instance-segmentation network is trained in your browser on the simulated photos, then tested on your real images. <span id="tfInfo">TensorFlow.js loads when this tab opens.</span></p>
+    <p class="warnbox" id="trWarn" hidden>Your browser gave the worker no graphics-card access, so training runs on the CPU and will be 10–50× slower. Use a recent Chrome or Edge (WebGPU), enable hardware acceleration, or train with <code>tools/train_torch.py</code> on a GPU and load the exported model in step 5.</p>
     <div class="steps">
      <div class="stepc">
       <h3><i>1</i>Training data</h3>
       <div class="btns"><button class="btn" id="dataSession">Use this session's captures</button><label class="btn ghost filebtn">Load dataset .zip<input id="dataZip" type="file" accept=".zip"></label></div>
       <label class="row select"><span>Label class for predicted masks</span><select id="trClass"></select></label>
       <label class="row"><span>Validation share</span><output></output><input id="trValFrac" type="range" min="0.05" max="0.4" step="0.05"></label>
+      <label class="row chk"><input id="trAutoScale" type="checkbox"><span>Pick working scale automatically (median ear ≈ 10 px)</span></label>
       <label class="row"><span>Working scale</span><output></output><input id="trScale" type="range" min="0.25" max="1" step="0.05"></label>
       <p class="note" id="dataStatus" role="status">No data loaded.</p>
       <canvas id="dataPrev" width="720" height="120" aria-label="Sample training images with ear labels in yellow"></canvas>
      </div>
      <div class="stepc">
       <h3><i>2</i>Model &amp; training</h3>
+      <label class="row select"><span>Architecture</span><select id="trArch"><option value="conv">Standard conv U-Net (fast to train)</option><option value="sep">Separable U-Net (smallest, slower to train)</option></select></label>
       <label class="row"><span>Crop size</span><output></output><input id="trCrop" type="range" min="128" max="384" step="32"></label>
       <label class="row"><span>Model width</span><output></output><input id="trWidth" type="range" min="8" max="32" step="4"></label>
       <label class="row"><span>Epochs</span><output></output><input id="trEpochs" type="range" min="1" max="100" step="1"></label>
+      <label class="row"><span>Max. steps per epoch</span><output></output><input id="trMaxSteps" type="range" min="20" max="600" step="10"></label>
       <label class="row"><span>Batch size</span><output></output><input id="trBatch" type="range" min="2" max="16" step="1"></label>
       <label class="row"><span>Learning rate</span><output></output><input id="trLr" type="range" min="0.0001" max="0.01" step="0.0001"></label>
       <label class="row"><span>Augmentation strength</span><output></output><input id="trAug" type="range" min="0" max="1" step="0.05"></label>
+      <label class="row"><span>Scale jitter</span><output></output><input id="trScaleJit" type="range" min="0" max="1" step="0.05"></label>
       <label class="row"><span>Ear-centred crops</span><output></output><input id="trEarBias" type="range" min="0" max="1" step="0.05"></label>
-      <label class="row select"><span>Backend</span><select id="trBackend"><option value="webgl">WebGL (graphics card)</option><option value="cpu">CPU</option></select></label>
+      <label class="row select"><span>Backend</span><select id="trBackend"><option value="auto">Auto (WebGPU → WebGL → CPU)</option><option value="webgpu">WebGPU</option><option value="webgl">WebGL</option><option value="cpu">CPU</option></select></label>
       <label class="row chk"><input id="trFresh" type="checkbox" checked><span>Start from scratch (untick to fine-tune the current model)</span></label>
       <div class="btns"><button class="btn" id="trRun">Train</button><button class="btn ghost" id="trStop" disabled>Stop</button></div>
       <p class="note" id="modelInfo"></p>
@@ -322,8 +328,11 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       <p class="note" id="teCount">No test images</p>
       <div class="steps">
        <div style="display:grid;gap:8px">
-        <label class="row"><span>Ground resolution of test images</span><output></output><input id="teGsd" type="range" min="0.4" max="6" step="0.1"></label>
-        <button class="btn ghost" id="teGsdFromMatch">Use matched value from Simulator</button>
+        <label class="row"><span>Ground resolution of test images</span><output></output><input id="teGsd" type="range" min="0.2" max="8" step="0.05"></label>
+        <label class="row select"><span>Camera</span><select id="teCam"></select></label>
+        <label class="row"><span>Flight altitude</span><output></output><input id="teAlt" type="range" min="2" max="60" step="0.5"></label>
+        <div class="btns"><button class="btn ghost" id="teGsdCalc">Set from camera &amp; altitude</button><button class="btn ghost" id="teGsdFromMatch">Use matched value from Simulator</button></div>
+        <label class="row select"><span>Test scale</span><select id="teMode"><option value="sweep">Auto sweep (×0.5 … ×2 around the GSD)</option><option value="fixed">Fixed (use the GSD exactly)</option></select></label>
        </div>
        <div style="display:grid;gap:8px">
         <label class="row"><span>Ear threshold</span><output></output><input id="trThrFg" type="range" min="0.1" max="0.9" step="0.05"></label>
