@@ -98,9 +98,13 @@ async function predict(model, rgb, W, H) {
   return { prob, ms };
 }
 
-async function validate(model, T, max = 16) {
-  const list = [];
-  for (const s of W_.val.slice(0, max)) { const { prob } = await predict(model, s.rgb, s.W, s.H); const { lab, n } = decode(prob, s.W, s.H, T); list.push(metrics(lab, n, s.ids, s.W, s.H)); await yieldNow(); }
+async function validate(model, T, max = 16, prev = null) {
+  const list = []; const cand = W_.val.slice(0, max); W_.prevPick = new Set([...cand].sort((a, b) => (b.ears || 0) - (a.ears || 0)).slice(0, 2)); // the two validation images with the most ears
+  for (const s of W_.val.slice(0, max)) {
+    const { prob } = await predict(model, s.rgb, s.W, s.H); const { lab, n } = decode(prob, s.W, s.H, T); list.push(metrics(lab, n, s.ids, s.W, s.H));
+    if (prev && prev.length < 2 && W_.prevPick && W_.prevPick.has(s)) { const heat = new Float32Array(s.W * s.H); for (let i = 0; i < heat.length; i++) heat[i] = prob[i * 2]; prev.push({ rgb: s.rgb, W: s.W, H: s.H, lab, n, gt: s.ids, heat }); }
+    await yieldNow();
+  }
   return aggregate(list);
 }
 async function train(T, fresh) {
@@ -122,7 +126,7 @@ async function train(T, fresh) {
       await yieldNow();
     }
     post({ type: 'status', text: `Epoch ${ep0 + ep + 1}: validating…` });
-    const v = await validate(model, T); const h = { loss: lsum / steps, ...v, lr: opt.learningRate }; W_.hist.push(h); post({ type: 'epoch', hist: W_.hist });
+    const prev = []; const v = await validate(model, T, 16, prev); const h = { loss: lsum / steps, ...v, lr: opt.learningRate }; W_.hist.push(h); post({ type: 'epoch', hist: W_.hist, preview: { epoch: W_.hist.length, local: prev } });
     const score = (v.F1 || 0) + (v.iou || 0); if (score > best) { best = score; bestW && bestW.forEach(t => t.dispose()); bestW = model.getWeights().map(t => t.clone()); }
   }
   if (bestW) { model.setWeights(bestW); bestW.forEach(t => t.dispose()); }

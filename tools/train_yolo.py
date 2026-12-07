@@ -140,16 +140,23 @@ def build_dataset(srcs, root, scale=0.0, val=0.15, seed=1, log=print):
     return info
 
 
-def run(A, log=print, stop=lambda: False, on_epoch=None):
+def run(A, log=print, stop=lambda: False, on_epoch=None, on_preview=None):
     from ultralytics import YOLO
     import torch
     root = os.path.join(A.out, 'yolo_ds'); os.makedirs(A.out, exist_ok=True)
     info = build_dataset(A.zips, root, A.scale, A.val, A.seed, log)
+    def make_cfg(model_name):
+        return dict(kind='yolo', model=model_name, inputScale=info['scale'], imgsz=info['imgsz'], earPx=info['earPx'],
+                    trainGsdMM=info['trainGsdMM'], conf=0.25, iou=0.6, maxDet=1000, minArea=4, labelClass=A.label,
+                    created=time.strftime('%Y-%m-%dT%H:%M:%S'), images=info['n'])
     weights = f'yolo26{A.size}-seg.pt'
     try:
         model = YOLO(weights)
     except Exception as e:
         log(f'{weights} unavailable ({e}); using yolo11{A.size}-seg.pt'); weights = f'yolo11{A.size}-seg.pt'; model = YOLO(weights)
+    json.dump(make_cfg(weights.replace('.pt', '')), open(os.path.join(A.out, 'cfg.json'), 'w'))
+    _nl = lambda f: sum(1 for _ in open(f'{root}/labels/val/{os.path.splitext(f)[0]}.txt')) if os.path.exists(f'{root}/labels/val/{os.path.splitext(f)[0]}.txt') else 0
+    vals = sorted(os.listdir(f'{root}/images/val'), key=lambda f: -_nl(f))[:2]   # the two validation images with the most ears
     log(f'model {weights} · GPU: {torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none (CPU)"}')
     t0 = time.time()
 
@@ -163,6 +170,9 @@ def run(A, log=print, stop=lambda: False, on_epoch=None):
                  PQ=float(m.get('metrics/mAP50-95(M)', 0)), minutes=el / 60, left=el / ep * (A.epochs - ep) / 60)
         if on_epoch: on_epoch(h)
         log(f"epoch {ep}/{A.epochs} · loss {loss:.3f} · mask mAP50 {h['iou'] * 100:.1f} % · mAP50-95 {h['PQ'] * 100:.1f} % · {el / 60:.1f} min, ~{h['left']:.1f} min left")
+        if on_preview is not None and vals:
+            try: on_preview(ep, _yolo_preview(tr, root, vals))
+            except Exception as e: log(f'preview failed: {e}')
         if stop(): tr.stop = True; log('stopping — keeping the best weights so far')
 
     model.add_callback('on_fit_epoch_end', on_fit_epoch_end)
@@ -189,15 +199,42 @@ def run(A, log=print, stop=lambda: False, on_epoch=None):
     onnx = None
     try: onnx = m.export(format='onnx', imgsz=info['imgsz'], dynamic=True, simplify=True, opset=17, max_det=1000)
     except Exception as e: log(f'ONNX export skipped: {e}')
-    cfg = dict(kind='yolo', model=weights.replace('.pt', ''), inputScale=info['scale'], imgsz=info['imgsz'], earPx=info['earPx'],
-               trainGsdMM=info['trainGsdMM'], conf=0.25, iou=0.6, maxDet=1000, minArea=4, labelClass=A.label,
-               created=time.strftime('%Y-%m-%dT%H:%M:%S'), images=info['n'])
+    cfg = make_cfg(weights.replace('.pt', ''))
     zp = os.path.join(A.out, 'harvesthawk_model_yolo.zip')
     with zipfile.ZipFile(zp, 'w', zipfile.ZIP_DEFLATED) as z:
         z.write(best, 'best.pt'); z.writestr('harvesthawk_model.json', json.dumps(cfg, indent=1))
         if onnx and os.path.exists(onnx): z.write(onnx, 'best.onnx')
     log('wrote ' + zp)
     return zp
+
+
+def _yolo_preview(tr, root, vals):
+    """predict the first validation images with this epoch's weights (last.pt) and draw the panels"""
+    import cv2, preview
+    from ultralytics import YOLO
+    last = os.path.join(str(tr.save_dir), 'weights', 'last.pt')
+    if not os.path.exists(last): return []
+    m = YOLO(last); out = []
+    for v in vals:
+        rgb = np.asarray(Image.open(f'{root}/images/val/{v}').convert('RGB')); H, W = rgb.shape[:2]
+        r = m.predict(rgb[..., ::-1].copy(), imgsz=int(math.ceil(max(H, W) / 32) * 32), conf=.1, max_det=1000, retina_masks=True, verbose=False)[0]
+        lab = np.zeros((H, W), np.int32); heat = np.zeros((H, W), np.float32)
+        if r.masks is not None and len(r.masks):
+            ms = r.masks.data.cpu().numpy() > .5; sc = r.boxes.conf.cpu().numpy(); n = 0
+            for k in np.argsort(-sc):
+                heat = np.maximum(heat, ms[k] * sc[k])
+                if sc[k] < .25: continue
+                px = ms[k] & (lab == 0)
+                if px.sum() >= 4: n += 1; lab[px] = n
+        gt = np.zeros((H, W), np.int32)
+        lp = f'{root}/labels/val/{os.path.splitext(v)[0]}.txt'
+        if os.path.exists(lp):
+            for k, line in enumerate(open(lp), 1):
+                xy = np.array(line.split()[1:], float).reshape(-1, 2) * (W, H)
+                cv2.fillPoly(gt, [xy.round().astype(np.int32)], k)
+        out.append(preview.panels(rgb, lab, gt, heat))
+    del m
+    return out
 
 
 class Predictor:

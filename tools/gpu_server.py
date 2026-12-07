@@ -23,7 +23,7 @@ import numpy as np  # noqa: E402
 WORK = os.environ.get('HH_WORK', '/tmp/hh_gpu')
 MAX_UPLOAD = 8 << 30  # 8 GB total per dataset
 PASSWORD = os.environ.get('HH_PASSWORD', '')
-STATE = dict(state='idle', log=[], hist=[], error=None, started=None, finished=None, model=None, params=None)
+STATE = dict(state='idle', log=[], hist=[], error=None, started=None, finished=None, model=None, params=None, preview=None, kind=None)
 PRED = dict(p=None, cfg=None)  # YOLO model kept on the GPU for testing
 LOCK = threading.Lock()
 STOP = threading.Event()
@@ -67,14 +67,16 @@ def train_job(settings):
             k = k.replace('-', '_')
             if hasattr(A, k) and k not in ('zips', 'out', 'workers') and v is not None: setattr(A, k, (float if isinstance(getattr(A, k), (int, float)) and isinstance(v, float) else type(getattr(A, k)))(v))
         A.workers = min(8, os.cpu_count() or 2)
+        def on_preview(ep, items):
+            with LOCK: STATE['preview'] = dict(epoch=ep, items=items)
         def on_epoch(h):
             with LOCK:
                 if h.get('epoch') == 1: STATE['hist'] = []   # a restart (e.g. smaller batch) begins a new curve
                 STATE['hist'].append(h)
         if settings.get('model') == 'yolo':
-            zp = train_yolo.run(A, log=log, stop=STOP.is_set, on_epoch=on_epoch); load_predictor(zp); log('model loaded on the GPU for testing')
+            zp = train_yolo.run(A, log=log, stop=STOP.is_set, on_epoch=on_epoch, on_preview=on_preview); load_predictor(zp); log('model loaded on the GPU for testing')
         else:
-            zp = train_torch.run(A, log=log, stop=STOP.is_set, on_epoch=on_epoch)
+            zp = train_torch.run(A, log=log, stop=STOP.is_set, on_epoch=on_epoch, on_preview=on_preview)
         with LOCK: STATE.update(state='done', model=zp, finished=time.time())
         log('finished')
     except Exception as e:
@@ -130,6 +132,26 @@ class H(BaseHTTPRequestHandler):
                 s = dict(state=STATE['state'], hist=STATE['hist'], error=STATE['error'], log=STATE['log'][since:], logLen=len(STATE['log']),
                          elapsed=(STATE['finished'] or time.time()) - STATE['started'] if STATE['started'] else 0)
             return self.reply(200, s)
+        if u.path == '/preview':
+            with LOCK: pv = STATE['preview']
+            return self.reply(200, pv or dict(epoch=0, items=[]))
+        if u.path == '/model' and 'partial' in parse_qs(u.query) and STATE['state'] == 'running':
+            out = os.path.join(WORK, 'out')
+            try:
+                if STATE['kind'] == 'yolo':
+                    best = os.path.join(out, 'run', 'weights', 'best.pt'); cf = os.path.join(out, 'cfg.json')
+                    if not os.path.exists(best): return self.reply(409, dict(error='no epoch finished yet'))
+                    zp = os.path.join(WORK, 'partial_yolo.zip')
+                    with zipfile.ZipFile(zp, 'w') as z:
+                        z.write(best, 'best.pt'); c = json.load(open(cf)); c.update(partial=True, created=time.strftime('%Y-%m-%dT%H:%M:%S')); z.writestr('harvesthawk_model.json', json.dumps(c))
+                    with LOCK_GPU: load_predictor(zp)
+                else:
+                    zp = os.path.join(out, 'best_partial.zip')
+                    if not os.path.exists(zp): return self.reply(409, dict(error='no epoch finished yet'))
+                with open(zp, 'rb') as f: data = f.read()
+                return self.reply(200, body=data, ctype='application/zip')
+            except Exception as e:
+                return self.reply(500, dict(error=f'snapshot failed: {e}'))
         if u.path == '/model':
             if STATE['state'] != 'done' or not STATE['model']: return self.reply(409, dict(error='no finished model yet'))
             with open(STATE['model'], 'rb') as f: data = f.read()
@@ -197,7 +219,7 @@ class H(BaseHTTPRequestHandler):
             src_ok = os.path.exists(os.path.join(WORK, 'ds', '.complete')) if body.get('settings', {}).get('source') == 'files' else os.path.exists(os.path.join(WORK, 'dataset.zip'))
             if not src_ok: return self.reply(400, dict(error='upload a dataset first'))
             shutil.rmtree(os.path.join(WORK, 'out'), ignore_errors=True); STOP.clear()
-            with LOCK: STATE.update(state='running', log=[], hist=[], error=None, started=time.time(), finished=None, model=None)
+            with LOCK: STATE.update(state='running', log=[], hist=[], error=None, started=time.time(), finished=None, model=None, preview=None, kind=body.get('settings', {}).get('model', 'unet'))
             threading.Thread(target=train_job, args=(body.get('settings', {}),), daemon=True).start()
             return self.reply(200, dict(ok=True))
         if u.path == '/stop':

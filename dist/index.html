@@ -107,6 +107,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
 #cfgBox{width:100%;height:120px;background:var(--panel2);border:1px solid var(--line);color:var(--ink);font:11px ui-monospace,monospace}
 .note{font-size:11.5px;color:var(--mute);margin:0}
 .rgbox{margin-top:10px;padding:10px 12px;border:1px solid rgba(255,255,255,.1);border-radius:10px;display:grid;gap:8px}.rgbox h4{margin:0;font-size:13px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline}.rgguide{font-weight:500;font-size:12px}.rgbox details{display:grid;gap:6px}.rgbox summary{cursor:pointer}.rgbox input[type=url],.rgbox input[type=password]{width:100%;box-sizing:border-box;padding:7px 9px;border-radius:7px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.25);color:inherit;font:inherit}
+.prevrow{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:8px}.prevrow figure{margin:0}.previmg{width:100%;aspect-ratio:1;object-fit:cover;border-radius:6px;image-rendering:pixelated;display:block}.prevrow figcaption{font-size:11.5px;color:var(--mute);margin-top:3px}
 .warnbox{margin:8px 0 0;padding:8px 12px;border:1px solid #c9683f;background:rgba(201,104,63,.12);border-radius:8px;font-size:12.5px;color:var(--ink,#eee)}.warnbox[hidden]{display:none}.warnline{color:#e8935f}
 #events{list-style:none;margin:0;padding:0 10px 10px;display:grid;gap:2px;font-size:12px}
 .ev{display:flex;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:6px;cursor:pointer;border-left:3px solid var(--line)}
@@ -336,6 +337,8 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       <p class="note" id="trStatus" role="status">Not started.</p>
       <canvas id="trChart" aria-label="Training loss and validation scores per epoch"></canvas>
       <div class="legend"><span style="--c:#ef8a5a">Training loss (scaled)</span><span style="--c:#6aa5e0" id="lgB">Pixel IoU</span><span style="--c:#9fcf6a" id="lgG">Instance F1</span><span style="--c:#e2c46b" id="lgY">Panoptic quality</span></div>
+      <div class="btns"><button class="btn ghost" id="trSnap" disabled>Use the best model so far for testing</button></div>
+      <div id="trPrev"></div>
       <table class="mt" id="valTable"></table>
       <div class="gallery" id="valGallery"></div>
      </div>
@@ -858,7 +861,9 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       ['Ear-centred crops', '0–100 % · default 70 %', 'Share of crops centred on an ear, so the model sees enough positives.'],
       ['Start from scratch', 'on/off', 'On: new model. Off: continue training the current (or loaded) model, e.g. fine-tune on new data.'],
       ['Backend', 'auto · webgpu · webgl · cpu · default auto', 'Auto tries WebGPU (fastest; recent Chrome/Edge), then WebGL (graphics card), then CPU. The active backend is shown at the top of the page; on CPU a warning appears, because training is 10–50× slower (hours instead of minutes). Training always runs in a background worker, so the page stays responsive; the first step can take a few seconds while the GPU programs compile. For large datasets, the Python trainer (Model export below) is the fastest option.'],
-      ['Train / Stop', '—', 'Stop keeps the best weights found so far.'],
+      ['Train / Stop', '—', 'Stop keeps the best weights found so far; they are loaded and ready for testing (remote YOLO stops at the end of the current epoch).'],
+      ['Validation examples', 'after every epoch', 'Under the chart: the two validation images with the most ears, each as the image, the predicted ears (one colour each, yellow outlines), the ground truth (green) and a heat map of ear probability (U-Net) or detection confidence (YOLO). Shows at a glance whether the model finds ears, merges neighbours or fires on leaves.'],
+      ['Use the best model so far for testing', 'during remote training', 'Downloads the best weights so far from the GPU (YOLO: loads them on the GPU for testing) without stopping training, so you can test real images in step 4 while it keeps improving. The final model replaces it when training finishes.'],
       ['Remote GPU (Google Colab)', 'address · password', 'Trains on a Colab GPU instead of this computer. <b>From the site (recommended):</b> once, on this computer, install Google’s Colab CLI (<code>uv tool install google-colab-cli</code>), sign in with <code>colab sessions</code>, and run <code>python3 tools/hh_gpu.py install --site &lt;your HarvestHawk address&gt;</code> in the HarvestHawk folder. This adds a small helper that runs in the background (macOS login item, only reachable from this computer and only from that site). Then: enter the password, pick the GPU, <b>Start Colab GPU</b> (about 1–2 min), <b>Train on remote GPU</b>, and <b>Release GPU</b> when done so no compute units are wasted. Remove the helper with <code>hh_gpu.py uninstall</code>. Use Chrome and allow local-network access if asked. <b>From a terminal:</b> install Google’s Colab CLI (<code>uv tool install google-colab-cli</code>, Linux/macOS), sign in once with <code>colab sessions</code>, then run <code>python3 tools/hh_gpu.py up --site &lt;your HarvestHawk address&gt;</code> (<code>--gpu L4|A100|H100</code> with the matching Colab plan). It provisions the GPU, installs the server, opens the tunnel and opens HarvestHawk with the address filled in; keep it running while training and press Ctrl-C (or <code>hh_gpu.py down</code>) to release the GPU. <b>Or from the browser:</b> open <code>tools/colab_gpu.ipynb</code> in Colab (the link in the panel) with the Google account that has the GPU quota, choose Runtime → Change runtime type → GPU, store the password as the Colab secret <code>HH_PASSWORD</code> (or type it when asked) and Run all. The last cell prints a <code>https://….trycloudflare.com</code> address. Paste it here, enter the same password and click Connect; the panel shows the GPU. <b>Train on remote GPU</b> uploads the loaded dataset .zip in 48 MB parts, or this session’s captures file by file (6 in parallel; files the GPU already has are skipped, so retraining on the same captures uploads nothing and an interrupted upload resumes), converts it on all of the GPU machine’s CPU cores, trains with the settings above (at least 300 steps per epoch and batch 16 on the GPU), shows progress in the chart and loads the finished model automatically. Stop keeps the best weights. Every request carries the password and wrong ones are delayed and locked out after 10 tries. The password is never stored in the site, the repository or the notebook; the browser keeps only the address. The address changes each time the notebook restarts. Use the deployed site, because the claude.ai preview blocks connections to other servers.'],
       ['Chart', '—', 'Orange: training loss (scaled). Blue: validation pixel IoU. Green: validation instance F1. Gold: panoptic quality.']] },
     { id: 'gpu', title: 'Train & test · Set up your own Colab GPU', text: `
@@ -2517,9 +2522,13 @@ async function predict(model, rgb, W, H) {
   return { prob, ms };
 }
 
-async function validate(model, T, max = 16) {
-  const list = [];
-  for (const s of W_.val.slice(0, max)) { const { prob } = await predict(model, s.rgb, s.W, s.H); const { lab, n } = decode(prob, s.W, s.H, T); list.push(metrics(lab, n, s.ids, s.W, s.H)); await yieldNow(); }
+async function validate(model, T, max = 16, prev = null) {
+  const list = []; const cand = W_.val.slice(0, max); W_.prevPick = new Set([...cand].sort((a, b) => (b.ears || 0) - (a.ears || 0)).slice(0, 2)); // the two validation images with the most ears
+  for (const s of W_.val.slice(0, max)) {
+    const { prob } = await predict(model, s.rgb, s.W, s.H); const { lab, n } = decode(prob, s.W, s.H, T); list.push(metrics(lab, n, s.ids, s.W, s.H));
+    if (prev && prev.length < 2 && W_.prevPick && W_.prevPick.has(s)) { const heat = new Float32Array(s.W * s.H); for (let i = 0; i < heat.length; i++) heat[i] = prob[i * 2]; prev.push({ rgb: s.rgb, W: s.W, H: s.H, lab, n, gt: s.ids, heat }); }
+    await yieldNow();
+  }
   return aggregate(list);
 }
 async function train(T, fresh) {
@@ -2541,7 +2550,7 @@ async function train(T, fresh) {
       await yieldNow();
     }
     post({ type: 'status', text: `Epoch ${ep0 + ep + 1}: validating…` });
-    const v = await validate(model, T); const h = { loss: lsum / steps, ...v, lr: opt.learningRate }; W_.hist.push(h); post({ type: 'epoch', hist: W_.hist });
+    const prev = []; const v = await validate(model, T, 16, prev); const h = { loss: lsum / steps, ...v, lr: opt.learningRate }; W_.hist.push(h); post({ type: 'epoch', hist: W_.hist, preview: { epoch: W_.hist.length, local: prev } });
     const score = (v.F1 || 0) + (v.iou || 0); if (score > best) { best = score; bestW && bestW.forEach(t => t.dispose()); bestW = model.getWeights().map(t => t.clone()); }
   }
   if (bestW) { model.setWeights(bestW); bestW.forEach(t => t.dispose()); }
@@ -2656,7 +2665,7 @@ function onWorker(e) {
   switch (m.type) {
     case 'status': status('trStatus', m.text); break;
     case 'params': status('modelInfo', `${m.params.toLocaleString()} parameters · ${(m.params * 4 / 1024).toFixed(0)} KiB (float32)`); break;
-    case 'epoch': S_.hist = m.hist; drawTrainChart(); renderValTable(); break;
+    case 'epoch': S_.hist = m.hist; drawTrainChart(); renderValTable(); if (m.preview) renderPreview(m.preview); break;
     case 'ready': showBackend(m); break;
     case 'done': onTrainDone(m); break;
     case 'error': status(m.cmd === 'train' ? 'trStatus' : 'teStatus', `${m.cmd === 'train' ? 'Training' : 'Worker'} failed: ${m.message}`); if (m.cmd === 'train') { S_.busy = false; setBusyUI(false); } break;
@@ -2778,7 +2787,7 @@ async function train() {
   try { await ensureTF(); } catch (e) { status('trStatus', 'Could not start TensorFlow.js: ' + e.message); return; }
   S_.busy = true; S_.stop = false; setBusyUI(true);
   if (!dataSent) { status('trStatus', 'Sending data to the training worker…'); const strip = (s) => ({ name: s.name, W: s.W, H: s.H, rgb: s.rgb, ids: s.ids, ears: s.ears }); worker.postMessage({ cmd: 'data', train: S_.train.map(strip), val: S_.val.map(strip) }); dataSent = true; }
-  const fresh = $('trFresh').checked; if (fresh) { S_.hist = []; drawTrainChart(); }
+  const fresh = $('trFresh').checked; if (fresh) { S_.hist = []; drawTrainChart(); $('trPrev').innerHTML = ''; }
   const TT = { ...T, scale: S_.dataScale || T.scale };
   if (tf && tf.backend === 'cpu') { // CPU: keep each step small so progress is visible; the remote GPU is the real fix
     Object.assign(TT, { crop: Math.min(TT.crop, 128), batch: Math.min(TT.batch, 4), maxSteps: Math.min(TT.maxSteps, 40), arch: 'conv' });
@@ -2818,6 +2827,40 @@ function overlay(rgb, W, H, lab, n, gt) { // instance colours + outlines (+ gree
     img.data[i * 4] = R; img.data[i * 4 + 1] = G; img.data[i * 4 + 2] = B; img.data[i * 4 + 3] = 255;
   }
   const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').putImageData(img, 0, 0); return c;
+}
+// validation examples after every epoch: image · predicted ears · ground truth · ear-probability heat map
+const INFERNO = [[0, 0, 4], [40, 11, 84], [101, 21, 110], [159, 42, 99], [212, 72, 66], [245, 125, 21], [250, 193, 39], [252, 255, 164]];
+function heatCanvas(heat, W, H) {
+  const img = new ImageData(W, H);
+  for (let i = 0; i < W * H; i++) { const h = clamp(heat[i], 0, 1) * 7, k = Math.min(6, Math.floor(h)), f = h - k; for (let c = 0; c < 3; c++) img.data[i * 4 + c] = INFERNO[k][c] * (1 - f) + INFERNO[k + 1][c] * f; img.data[i * 4 + 3] = 255; }
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H; cv.getContext('2d').putImageData(img, 0, 0); return cv;
+}
+function imgEl(src) { const i = new Image(); i.src = src; return i; }
+function renderPreview(pv) {
+  const host = $('trPrev'); if (!host || !pv) return; const rows = [];
+  if (pv.local) for (const it of pv.local) {
+    const plain = document.createElement('canvas'); plain.width = it.W; plain.height = it.H; const im = new ImageData(it.W, it.H); for (let i = 0; i < it.W * it.H; i++) { im.data[i * 4] = it.rgb[i * 3]; im.data[i * 4 + 1] = it.rgb[i * 3 + 1]; im.data[i * 4 + 2] = it.rgb[i * 3 + 2]; im.data[i * 4 + 3] = 255; } plain.getContext('2d').putImageData(im, 0, 0);
+    let nGt = new Set(it.gt).size - (it.gt.includes(0) ? 1 : 0);
+    rows.push([plain, overlay(it.rgb, it.W, it.H, it.lab, it.n, null), overlay(it.rgb, it.W, it.H, new Uint32Array(it.W * it.H), 0, it.gt), heatCanvas(it.heat, it.W, it.H), it.n, nGt]);
+  }
+  if (pv.items) for (const it of pv.items) rows.push([imgEl(it.image), imgEl(it.pred), imgEl(it.gt), imgEl(it.heat), it.nPred, it.nGt]);
+  if (!rows.length) return;
+  host.innerHTML = `<p class="note">Validation examples after epoch ${pv.epoch} — predicted ears (one colour each), ground truth (green) and the ear-probability heat map.</p>`;
+  for (const [a, b, c, d, nP, nG] of rows) {
+    const row = document.createElement('div'); row.className = 'prevrow';
+    for (const [el, t] of [[a, 'Image'], [b, `Prediction · ${nP} ears`], [c, `Ground truth · ${nG} ears`], [d, 'Heat map']]) { const f = document.createElement('figure'); el.className = 'previmg'; const cap = document.createElement('figcaption'); cap.textContent = t; f.append(el, cap); row.appendChild(f); }
+    host.appendChild(row);
+  }
+}
+async function rgPreview() { try { const pv = await (await rgFetch('/preview', { signal: AbortSignal.timeout(20000) })).json(); if (pv.items && pv.items.length && pv.epoch !== RG.prevEpoch) { RG.prevEpoch = pv.epoch; renderPreview(pv); } } catch { } }
+// best weights so far from the GPU, so testing works mid-training (and immediately after Stop)
+async function rgSnapshot() {
+  try {
+    status('rgInfo', 'Fetching the best model so far…');
+    const b = await (await rgFetch('/model?partial=1', { signal: AbortSignal.timeout(120000) })).blob(); const busy = S_.busy; S_.busy = false;
+    await loadModel(new File([b], T.model === 'yolo' ? 'harvesthawk_model_yolo.zip' : 'harvesthawk_model_torch.zip')); S_.busy = busy; setBusyUI(busy);
+    $('teRun').disabled = !testFiles.imgs.length; status('rgInfo', `Best model so far loaded (epoch ${S_.hist.length}) — test it in step 4; training continues.`);
+  } catch (e) { status('rgInfo', 'No model yet: ' + e.message); }
 }
 function card(canvas, title, sub) { const f = document.createElement('figure'); f.className = 'res'; canvas.className = 'resimg'; const c = document.createElement('figcaption'); const b = document.createElement('b'); b.textContent = title; const s = document.createElement('span'); s.textContent = sub; c.append(b, s); f.append(canvas, c); return f; }
 
@@ -2957,7 +3000,7 @@ async function agStop() {
   if (RG.polling && !confirm('Training is running on the GPU. Release it anyway? The model will be lost.')) return;
   try { AG.state = 'off'; AG.polling = false; await agFetch('/down', { method: 'POST' }); RG.ok = false; RG.polling = false; AG.state = 'off'; status('rgInfo', 'GPU released — no more Colab compute used.'); rgUI(); agUI(); } catch (e) { status('rgInfo', e.message); }
 }
-function rgUI() { $('rgTrain').disabled = !RG.ok || S_.busy; $('rgStop').disabled = !RG.ok || !RG.polling; $('rgLock').textContent = RG.ok ? '🔓' : '🔒'; if (AG) agUI(); }
+function rgUI() { const sn = $('trSnap'); if (sn) sn.disabled = !RG.polling; $('rgTrain').disabled = !RG.ok || S_.busy; $('rgStop').disabled = !RG.ok || !RG.polling; $('rgLock').textContent = RG.ok ? '🔓' : '🔒'; if (AG) agUI(); }
 async function rgConnect() {
   RG.url = $('rgUrl').value.trim().replace(/\/+$/, ''); RG.key = $('rgKey').value; RG.ok = false; rgUI();
   if (!/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)[:/])/.test(RG.url + '/')) { status('rgInfo', 'Paste the https://….trycloudflare.com address printed by the Colab notebook.'); return; }
@@ -3008,12 +3051,12 @@ async function rgUploadSession() {
 async function rgTrain() {
   if (!RG.ok || S_.busy) return;
   const zipF = S_.zipFile; if (!zipF && !HH.dataset.length) { status('rgInfo', 'Load training data first (step 1): a dataset .zip or this session’s captures.'); return; }
-  S_.busy = true; setBusyUI(true); rgUI(); let source = 'zip';
+  S_.busy = true; setBusyUI(true); rgUI(); let source = 'zip'; RG.prevEpoch = 0; $('trPrev').innerHTML = '';
   try {
     if (zipF) await rgUploadZip(zipF); else { await rgUploadSession(); source = 'files'; }
-    const settings = { source, model: T.model, size: T.yoloSize, width: T.width, epochs: T.epochs, steps: Math.max(T.maxSteps, 300), batch: T.model === 'yolo' ? Math.max(T.batch, 8) : Math.max(T.batch, 16), crop: T.crop, lr: T.lr, aug: T.aug, scale_jit: T.scaleJit, ear_bias: T.earBias, val: T.valFrac, label: S_.cls, seed: T.seed, scale: T.model === 'yolo' || T.autoScale ? 0 : T.scale };
+    const settings = { source, model: T.model, size: T.yoloSize, width: T.width, epochs: T.epochs, steps: Math.max(T.maxSteps, 300), batch: T.model === 'yolo' ? Math.max(T.batch, 8) : Math.max(T.batch, 16), crop: T.crop, lr: T.lr, aug: T.aug, scale_jit: T.scaleJit, ear_bias: T.earBias, val: T.valFrac, label: S_.cls, seed: T.seed, scale: T.model === 'yolo' ? (T.yoloScale || 0) : T.autoScale ? 0 : T.scale };
     await rgFetch('/train', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings }) });
-    S_.hist = []; drawTrainChart(); RG.logLen = 0; status('rgInfo', 'Training on the remote GPU…'); rgPoll();
+    S_.hist = []; drawTrainChart(); RG.logLen = 0; RG.prevEpoch = 0; $('trPrev').innerHTML = ''; status('rgInfo', 'Training on the remote GPU…'); rgPoll();
   } catch (e) { status('rgInfo', 'Remote training failed: ' + e.message); S_.busy = false; setBusyUI(false); rgUI(); }
 }
 async function rgPoll() {
@@ -3023,7 +3066,7 @@ async function rgPoll() {
     try {
       const j = await (await rgFetch('/status?since=' + RG.logLen, { signal: AbortSignal.timeout(20000) })).json(); errs = 0;
       RG.logLen = j.logLen; const last = j.log.at(-1); if (last) status('trStatus', 'Remote GPU · ' + last.slice(9));
-      S_.hist = j.hist.filter(h => h.epoch <= h.epochs).map(h => ({ loss: h.loss, iou: h.iou, F1: h.F1, PQ: h.PQ })); drawTrainChart();
+      const nh = j.hist.filter(h => h.epoch <= h.epochs); const grew = nh.length !== S_.hist.length; S_.hist = nh.map(h => ({ loss: h.loss, iou: h.iou, F1: h.F1, PQ: h.PQ })); drawTrainChart(); if (grew || !RG.prevEpoch) rgPreview();
       if (j.state === 'done') { status('rgInfo', 'Finished — downloading the model…'); const b = await (await rgFetch('/model')).blob(); RG.polling = false; S_.busy = false; await loadModel(new File([b], T.model === 'yolo' ? 'harvesthawk_model_yolo.zip' : 'harvesthawk_model_torch.zip')); status('rgInfo', `Done in ${(j.elapsed / 60).toFixed(1)} min · model loaded — test it in step 4, save it in step 5.`); break; }
       if (j.state === 'error' || j.state === 'idle') { status('rgInfo', j.state === 'error' ? 'Remote training failed: ' + j.error : 'The server has no running job.'); break; }
     } catch (e) {
@@ -3096,7 +3139,7 @@ function bind() {
   $('rgUrl').value = RG.url; $('rgConnect').onclick = rgConnect; $('rgKey').onkeydown = (e) => { if (e.key === 'Enter') (AG.ok ? agStart() : rgConnect()); };
   $('rgGuide').onclick = (e) => { e.preventDefault(); HH.setTab('docs'); setTimeout(() => { const d = document.getElementById('doc-gpu'); if (d) d.scrollIntoView({ block: 'start' }); }, 80); };
   $('agStart').onclick = agStart; $('agStop').onclick = agStop; agCheck();
-  $('rgTrain').onclick = rgTrain; $('rgStop').onclick = async () => { try { await rgFetch('/stop', { method: 'POST' }); status('rgInfo', 'Stopping after the current step — the best weights so far will be downloaded…'); } catch (e) { status('rgInfo', e.message); } };
+  $('rgTrain').onclick = rgTrain; $('trSnap').onclick = rgSnapshot; $('rgStop').onclick = async () => { try { await rgFetch('/stop', { method: 'POST' }); status('rgInfo', 'Stopping after the current step — the best weights so far will be downloaded…'); } catch (e) { status('rgInfo', e.message); } };
   rgUI();
   $('trModel').addEventListener('change', () => { if (T.model === 'yolo' && T.epochs < 40) { T.epochs = 60; syncInputs(); } modelUI(); });
   for (const id of ['teGsdMode', 'teCam']) $(id).addEventListener('change', testAutoNote);

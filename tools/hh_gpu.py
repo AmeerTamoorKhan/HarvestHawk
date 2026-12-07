@@ -52,8 +52,8 @@ if old is not None and old.STATE['state'] == 'running':
 else:
     if g.get('_hh_httpd'):
         g['_hh_httpd'].shutdown(); g['_hh_httpd'].server_close()
-    import train_torch, train_yolo, gpu_server
-    importlib.reload(train_torch); importlib.reload(train_yolo); gpu_server = importlib.reload(gpu_server)   # pick up the code just pulled
+    import train_torch, train_yolo, preview, gpu_server
+    importlib.reload(preview); importlib.reload(train_torch); importlib.reload(train_yolo); gpu_server = importlib.reload(gpu_server)   # pick up the code just pulled
     g['_hh_httpd'] = gpu_server.serve(8765, password={pw!r}, background=True)
 import gpu_server
 import urllib.request, urllib.error

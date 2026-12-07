@@ -107,6 +107,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
 #cfgBox{width:100%;height:120px;background:var(--panel2);border:1px solid var(--line);color:var(--ink);font:11px ui-monospace,monospace}
 .note{font-size:11.5px;color:var(--mute);margin:0}
 .rgbox{margin-top:10px;padding:10px 12px;border:1px solid rgba(255,255,255,.1);border-radius:10px;display:grid;gap:8px}.rgbox h4{margin:0;font-size:13px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline}.rgguide{font-weight:500;font-size:12px}.rgbox details{display:grid;gap:6px}.rgbox summary{cursor:pointer}.rgbox input[type=url],.rgbox input[type=password]{width:100%;box-sizing:border-box;padding:7px 9px;border-radius:7px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.25);color:inherit;font:inherit}
+.prevrow{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:8px}.prevrow figure{margin:0}.previmg{width:100%;aspect-ratio:1;object-fit:cover;border-radius:6px;image-rendering:pixelated;display:block}.prevrow figcaption{font-size:11.5px;color:var(--mute);margin-top:3px}
 .warnbox{margin:8px 0 0;padding:8px 12px;border:1px solid #c9683f;background:rgba(201,104,63,.12);border-radius:8px;font-size:12.5px;color:var(--ink,#eee)}.warnbox[hidden]{display:none}.warnline{color:#e8935f}
 #events{list-style:none;margin:0;padding:0 10px 10px;display:grid;gap:2px;font-size:12px}
 .ev{display:flex;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:6px;cursor:pointer;border-left:3px solid var(--line)}
@@ -336,6 +337,8 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       <p class="note" id="trStatus" role="status">Not started.</p>
       <canvas id="trChart" aria-label="Training loss and validation scores per epoch"></canvas>
       <div class="legend"><span style="--c:#ef8a5a">Training loss (scaled)</span><span style="--c:#6aa5e0" id="lgB">Pixel IoU</span><span style="--c:#9fcf6a" id="lgG">Instance F1</span><span style="--c:#e2c46b" id="lgY">Panoptic quality</span></div>
+      <div class="btns"><button class="btn ghost" id="trSnap" disabled>Use the best model so far for testing</button></div>
+      <div id="trPrev"></div>
       <table class="mt" id="valTable"></table>
       <div class="gallery" id="valGallery"></div>
      </div>

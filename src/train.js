@@ -31,7 +31,7 @@ function onWorker(e) {
   switch (m.type) {
     case 'status': status('trStatus', m.text); break;
     case 'params': status('modelInfo', `${m.params.toLocaleString()} parameters · ${(m.params * 4 / 1024).toFixed(0)} KiB (float32)`); break;
-    case 'epoch': S_.hist = m.hist; drawTrainChart(); renderValTable(); break;
+    case 'epoch': S_.hist = m.hist; drawTrainChart(); renderValTable(); if (m.preview) renderPreview(m.preview); break;
     case 'ready': showBackend(m); break;
     case 'done': onTrainDone(m); break;
     case 'error': status(m.cmd === 'train' ? 'trStatus' : 'teStatus', `${m.cmd === 'train' ? 'Training' : 'Worker'} failed: ${m.message}`); if (m.cmd === 'train') { S_.busy = false; setBusyUI(false); } break;
@@ -153,7 +153,7 @@ async function train() {
   try { await ensureTF(); } catch (e) { status('trStatus', 'Could not start TensorFlow.js: ' + e.message); return; }
   S_.busy = true; S_.stop = false; setBusyUI(true);
   if (!dataSent) { status('trStatus', 'Sending data to the training worker…'); const strip = (s) => ({ name: s.name, W: s.W, H: s.H, rgb: s.rgb, ids: s.ids, ears: s.ears }); worker.postMessage({ cmd: 'data', train: S_.train.map(strip), val: S_.val.map(strip) }); dataSent = true; }
-  const fresh = $('trFresh').checked; if (fresh) { S_.hist = []; drawTrainChart(); }
+  const fresh = $('trFresh').checked; if (fresh) { S_.hist = []; drawTrainChart(); $('trPrev').innerHTML = ''; }
   const TT = { ...T, scale: S_.dataScale || T.scale };
   if (tf && tf.backend === 'cpu') { // CPU: keep each step small so progress is visible; the remote GPU is the real fix
     Object.assign(TT, { crop: Math.min(TT.crop, 128), batch: Math.min(TT.batch, 4), maxSteps: Math.min(TT.maxSteps, 40), arch: 'conv' });
@@ -193,6 +193,40 @@ function overlay(rgb, W, H, lab, n, gt) { // instance colours + outlines (+ gree
     img.data[i * 4] = R; img.data[i * 4 + 1] = G; img.data[i * 4 + 2] = B; img.data[i * 4 + 3] = 255;
   }
   const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').putImageData(img, 0, 0); return c;
+}
+// validation examples after every epoch: image · predicted ears · ground truth · ear-probability heat map
+const INFERNO = [[0, 0, 4], [40, 11, 84], [101, 21, 110], [159, 42, 99], [212, 72, 66], [245, 125, 21], [250, 193, 39], [252, 255, 164]];
+function heatCanvas(heat, W, H) {
+  const img = new ImageData(W, H);
+  for (let i = 0; i < W * H; i++) { const h = clamp(heat[i], 0, 1) * 7, k = Math.min(6, Math.floor(h)), f = h - k; for (let c = 0; c < 3; c++) img.data[i * 4 + c] = INFERNO[k][c] * (1 - f) + INFERNO[k + 1][c] * f; img.data[i * 4 + 3] = 255; }
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H; cv.getContext('2d').putImageData(img, 0, 0); return cv;
+}
+function imgEl(src) { const i = new Image(); i.src = src; return i; }
+function renderPreview(pv) {
+  const host = $('trPrev'); if (!host || !pv) return; const rows = [];
+  if (pv.local) for (const it of pv.local) {
+    const plain = document.createElement('canvas'); plain.width = it.W; plain.height = it.H; const im = new ImageData(it.W, it.H); for (let i = 0; i < it.W * it.H; i++) { im.data[i * 4] = it.rgb[i * 3]; im.data[i * 4 + 1] = it.rgb[i * 3 + 1]; im.data[i * 4 + 2] = it.rgb[i * 3 + 2]; im.data[i * 4 + 3] = 255; } plain.getContext('2d').putImageData(im, 0, 0);
+    let nGt = new Set(it.gt).size - (it.gt.includes(0) ? 1 : 0);
+    rows.push([plain, overlay(it.rgb, it.W, it.H, it.lab, it.n, null), overlay(it.rgb, it.W, it.H, new Uint32Array(it.W * it.H), 0, it.gt), heatCanvas(it.heat, it.W, it.H), it.n, nGt]);
+  }
+  if (pv.items) for (const it of pv.items) rows.push([imgEl(it.image), imgEl(it.pred), imgEl(it.gt), imgEl(it.heat), it.nPred, it.nGt]);
+  if (!rows.length) return;
+  host.innerHTML = `<p class="note">Validation examples after epoch ${pv.epoch} — predicted ears (one colour each), ground truth (green) and the ear-probability heat map.</p>`;
+  for (const [a, b, c, d, nP, nG] of rows) {
+    const row = document.createElement('div'); row.className = 'prevrow';
+    for (const [el, t] of [[a, 'Image'], [b, `Prediction · ${nP} ears`], [c, `Ground truth · ${nG} ears`], [d, 'Heat map']]) { const f = document.createElement('figure'); el.className = 'previmg'; const cap = document.createElement('figcaption'); cap.textContent = t; f.append(el, cap); row.appendChild(f); }
+    host.appendChild(row);
+  }
+}
+async function rgPreview() { try { const pv = await (await rgFetch('/preview', { signal: AbortSignal.timeout(20000) })).json(); if (pv.items && pv.items.length && pv.epoch !== RG.prevEpoch) { RG.prevEpoch = pv.epoch; renderPreview(pv); } } catch { } }
+// best weights so far from the GPU, so testing works mid-training (and immediately after Stop)
+async function rgSnapshot() {
+  try {
+    status('rgInfo', 'Fetching the best model so far…');
+    const b = await (await rgFetch('/model?partial=1', { signal: AbortSignal.timeout(120000) })).blob(); const busy = S_.busy; S_.busy = false;
+    await loadModel(new File([b], T.model === 'yolo' ? 'harvesthawk_model_yolo.zip' : 'harvesthawk_model_torch.zip')); S_.busy = busy; setBusyUI(busy);
+    $('teRun').disabled = !testFiles.imgs.length; status('rgInfo', `Best model so far loaded (epoch ${S_.hist.length}) — test it in step 4; training continues.`);
+  } catch (e) { status('rgInfo', 'No model yet: ' + e.message); }
 }
 function card(canvas, title, sub) { const f = document.createElement('figure'); f.className = 'res'; canvas.className = 'resimg'; const c = document.createElement('figcaption'); const b = document.createElement('b'); b.textContent = title; const s = document.createElement('span'); s.textContent = sub; c.append(b, s); f.append(canvas, c); return f; }
 
@@ -332,7 +366,7 @@ async function agStop() {
   if (RG.polling && !confirm('Training is running on the GPU. Release it anyway? The model will be lost.')) return;
   try { AG.state = 'off'; AG.polling = false; await agFetch('/down', { method: 'POST' }); RG.ok = false; RG.polling = false; AG.state = 'off'; status('rgInfo', 'GPU released — no more Colab compute used.'); rgUI(); agUI(); } catch (e) { status('rgInfo', e.message); }
 }
-function rgUI() { $('rgTrain').disabled = !RG.ok || S_.busy; $('rgStop').disabled = !RG.ok || !RG.polling; $('rgLock').textContent = RG.ok ? '🔓' : '🔒'; if (AG) agUI(); }
+function rgUI() { const sn = $('trSnap'); if (sn) sn.disabled = !RG.polling; $('rgTrain').disabled = !RG.ok || S_.busy; $('rgStop').disabled = !RG.ok || !RG.polling; $('rgLock').textContent = RG.ok ? '🔓' : '🔒'; if (AG) agUI(); }
 async function rgConnect() {
   RG.url = $('rgUrl').value.trim().replace(/\/+$/, ''); RG.key = $('rgKey').value; RG.ok = false; rgUI();
   if (!/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)[:/])/.test(RG.url + '/')) { status('rgInfo', 'Paste the https://….trycloudflare.com address printed by the Colab notebook.'); return; }
@@ -383,12 +417,12 @@ async function rgUploadSession() {
 async function rgTrain() {
   if (!RG.ok || S_.busy) return;
   const zipF = S_.zipFile; if (!zipF && !HH.dataset.length) { status('rgInfo', 'Load training data first (step 1): a dataset .zip or this session’s captures.'); return; }
-  S_.busy = true; setBusyUI(true); rgUI(); let source = 'zip';
+  S_.busy = true; setBusyUI(true); rgUI(); let source = 'zip'; RG.prevEpoch = 0; $('trPrev').innerHTML = '';
   try {
     if (zipF) await rgUploadZip(zipF); else { await rgUploadSession(); source = 'files'; }
-    const settings = { source, model: T.model, size: T.yoloSize, width: T.width, epochs: T.epochs, steps: Math.max(T.maxSteps, 300), batch: T.model === 'yolo' ? Math.max(T.batch, 8) : Math.max(T.batch, 16), crop: T.crop, lr: T.lr, aug: T.aug, scale_jit: T.scaleJit, ear_bias: T.earBias, val: T.valFrac, label: S_.cls, seed: T.seed, scale: T.model === 'yolo' || T.autoScale ? 0 : T.scale };
+    const settings = { source, model: T.model, size: T.yoloSize, width: T.width, epochs: T.epochs, steps: Math.max(T.maxSteps, 300), batch: T.model === 'yolo' ? Math.max(T.batch, 8) : Math.max(T.batch, 16), crop: T.crop, lr: T.lr, aug: T.aug, scale_jit: T.scaleJit, ear_bias: T.earBias, val: T.valFrac, label: S_.cls, seed: T.seed, scale: T.model === 'yolo' ? (T.yoloScale || 0) : T.autoScale ? 0 : T.scale };
     await rgFetch('/train', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings }) });
-    S_.hist = []; drawTrainChart(); RG.logLen = 0; status('rgInfo', 'Training on the remote GPU…'); rgPoll();
+    S_.hist = []; drawTrainChart(); RG.logLen = 0; RG.prevEpoch = 0; $('trPrev').innerHTML = ''; status('rgInfo', 'Training on the remote GPU…'); rgPoll();
   } catch (e) { status('rgInfo', 'Remote training failed: ' + e.message); S_.busy = false; setBusyUI(false); rgUI(); }
 }
 async function rgPoll() {
@@ -398,7 +432,7 @@ async function rgPoll() {
     try {
       const j = await (await rgFetch('/status?since=' + RG.logLen, { signal: AbortSignal.timeout(20000) })).json(); errs = 0;
       RG.logLen = j.logLen; const last = j.log.at(-1); if (last) status('trStatus', 'Remote GPU · ' + last.slice(9));
-      S_.hist = j.hist.filter(h => h.epoch <= h.epochs).map(h => ({ loss: h.loss, iou: h.iou, F1: h.F1, PQ: h.PQ })); drawTrainChart();
+      const nh = j.hist.filter(h => h.epoch <= h.epochs); const grew = nh.length !== S_.hist.length; S_.hist = nh.map(h => ({ loss: h.loss, iou: h.iou, F1: h.F1, PQ: h.PQ })); drawTrainChart(); if (grew || !RG.prevEpoch) rgPreview();
       if (j.state === 'done') { status('rgInfo', 'Finished — downloading the model…'); const b = await (await rgFetch('/model')).blob(); RG.polling = false; S_.busy = false; await loadModel(new File([b], T.model === 'yolo' ? 'harvesthawk_model_yolo.zip' : 'harvesthawk_model_torch.zip')); status('rgInfo', `Done in ${(j.elapsed / 60).toFixed(1)} min · model loaded — test it in step 4, save it in step 5.`); break; }
       if (j.state === 'error' || j.state === 'idle') { status('rgInfo', j.state === 'error' ? 'Remote training failed: ' + j.error : 'The server has no running job.'); break; }
     } catch (e) {
@@ -471,7 +505,7 @@ function bind() {
   $('rgUrl').value = RG.url; $('rgConnect').onclick = rgConnect; $('rgKey').onkeydown = (e) => { if (e.key === 'Enter') (AG.ok ? agStart() : rgConnect()); };
   $('rgGuide').onclick = (e) => { e.preventDefault(); HH.setTab('docs'); setTimeout(() => { const d = document.getElementById('doc-gpu'); if (d) d.scrollIntoView({ block: 'start' }); }, 80); };
   $('agStart').onclick = agStart; $('agStop').onclick = agStop; agCheck();
-  $('rgTrain').onclick = rgTrain; $('rgStop').onclick = async () => { try { await rgFetch('/stop', { method: 'POST' }); status('rgInfo', 'Stopping after the current step — the best weights so far will be downloaded…'); } catch (e) { status('rgInfo', e.message); } };
+  $('rgTrain').onclick = rgTrain; $('trSnap').onclick = rgSnapshot; $('rgStop').onclick = async () => { try { await rgFetch('/stop', { method: 'POST' }); status('rgInfo', 'Stopping after the current step — the best weights so far will be downloaded…'); } catch (e) { status('rgInfo', e.message); } };
   rgUI();
   $('trModel').addEventListener('change', () => { if (T.model === 'yolo' && T.epochs < 40) { T.epochs = 60; syncInputs(); } modelUI(); });
   for (const id of ['teGsdMode', 'teCam']) $(id).addEventListener('change', testAutoNote);

@@ -280,9 +280,10 @@ def build_parser():
     return ap
 
 
-def run(A, log=print, stop=lambda: False, on_epoch=None):
+def run(A, log=print, stop=lambda: False, on_epoch=None, on_preview=None):
     """train; log(str) for messages, stop() -> True to end early (best weights kept), on_epoch(dict) per epoch."""
     random.seed(A.seed); np.random.seed(A.seed); torch.manual_seed(A.seed)
+    os.makedirs(A.out, exist_ok=True)
     apple_mps = torch.backends.mps.is_available() and platform.machine() == 'arm64'  # MPS on Intel-Mac AMD GPUs is unreliable: opt in with --device mps
     dev = A.device if A.device != 'auto' else ('cuda' if torch.cuda.is_available() else 'mps' if apple_mps else 'cpu')
     if dev == 'cpu': torch.set_num_threads(os.cpu_count() or 4)
@@ -327,7 +328,8 @@ def run(A, log=print, stop=lambda: False, on_epoch=None):
             else:
                 loss = loss_fn(model(x), y); loss.backward(); opt.step()
             sched.step(); ls += loss.detach()
-        model.eval(); inter = uni = 0; cerr = []
+        model.eval(); inter = uni = 0; cerr = []; prev = []
+        pick = {id(x) for x in sorted(val, key=lambda t: -int((t['ids'] > 0).sum()))[:2]}  # the two validation images with the most ear pixels
         with torch.no_grad():
             for s in val:
                 H, W = s['ids'].shape; Hp, Wp = -(-H // 8) * 8, -(-W // 8) * 8
@@ -335,11 +337,26 @@ def run(A, log=print, stop=lambda: False, on_epoch=None):
                 p = model(x.to(dev))[0, :, :H, :W].cpu().numpy(); fg = p[0] > .5; gt = s['ids'] > 0
                 inter += (fg & gt).sum(); uni += (fg | gt).sum()
                 cerr.append(abs(decode_count(p) - len(np.unique(s['ids'][gt]))))
+                if on_preview is not None and len(prev) < 2 and id(s) in pick:
+                    from scipy import ndimage
+                    lab, _ = ndimage.label(fg & (p[1] < .5)); prev.append((s['rgb'], lab, s['ids'], p[0]))
         iou = inter / max(1, uni); el = time.time() - t0
         ls = float(ls)
         if on_epoch: on_epoch(dict(epoch=ep + 1, epochs=A.epochs, loss=ls / A.steps, iou=float(iou), mae=float(np.mean(cerr)), minutes=el / 60, left=el / (ep + 1) * (A.epochs - ep - 1) / 60))
         log(f'epoch {ep + 1}/{A.epochs} · loss {ls / A.steps:.3f} · val IoU {iou * 100:.1f} % · count MAE {np.mean(cerr):.1f} · {el / 60:.1f} min, ~{el / (ep + 1) * (A.epochs - ep - 1) / 60:.1f} min left')
-        if iou > best: best, best_state = iou, {k: v.detach().clone() for k, v in model.state_dict().items()}
+        if on_preview is not None and prev:
+            try:
+                import preview; on_preview(ep + 1, [preview.panels(*x) for x in prev])
+            except Exception as e: log(f'preview failed: {e}')
+        if iou > best:
+            best, best_state = iou, {k: v.detach().clone() for k, v in model.state_dict().items()}
+            try:  # best-so-far model, so testing works while training continues or after Stop
+                m2 = EarUNet(A.width); m2.load_state_dict({k: v.cpu() for k, v in best_state.items()}); m2.eval()
+                export_tfjs(m2, dict(kind='torch', arch='conv', width=A.width, inputScale=scale, crop=C, trainGsdMM=train_gsd, earPx=ear_px, thrFg=0.5, thrB=0.5, minArea=6,
+                                     labelClass=A.label, created=time.strftime('%Y-%m-%dT%H:%M:%S'), val=dict(iou=float(best)), epoch=ep + 1, partial=True),
+                            os.path.join(A.out, 'best_partial.zip'))
+            except Exception as e: log(f'snapshot failed: {e}')
+    os.makedirs(A.out, exist_ok=True)
     if best_state is None: raise RuntimeError('stopped before the first epoch finished — nothing to save')
     model.load_state_dict(best_state); model.eval().cpu()
 
