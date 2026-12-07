@@ -311,7 +311,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       <label class="row"><span>Ear-centred crops</span><output></output><input id="trEarBias" type="range" min="0" max="1" step="0.05"></label>
       <label class="row select"><span>Backend</span><select id="trBackend"><option value="auto">Auto (WebGPU → WebGL → CPU)</option><option value="webgpu">WebGPU</option><option value="webgl">WebGL</option><option value="cpu">CPU</option></select></label>
       <label class="row chk"><input id="trFresh" type="checkbox" checked><span>Start from scratch (untick to fine-tune the current model)</span></label>
-      <div class="btns"><button class="btn" id="trRun">Train</button><button class="btn ghost" id="trStop" disabled>Stop</button></div>
+      <div class="btns"><button class="btn" id="trRun">Train in this browser</button><button class="btn ghost" id="trStop" disabled>Stop</button></div>
       <p class="note" id="modelInfo"></p>
       <div class="rgbox">
        <h4><span id="rgLock" aria-hidden="true">🔒</span> Remote GPU (Google Colab)</h4>
