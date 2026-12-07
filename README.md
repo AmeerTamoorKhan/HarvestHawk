@@ -78,15 +78,15 @@ python3 -m http.server -d dist 8080
 # open http://localhost:8080
 ```
 
-## Deploy (Cloudflare Pages)
+## Deploy (Cloudflare)
 
-Connect the repository and use these settings:
+`wrangler.jsonc` deploys `dist/` as static assets on a Cloudflare Worker named `harvesthawk`.
 
-| Setting | Value |
-|---|---|
-| Framework preset | None |
-| Build command | *(empty)* — `dist/index.html` is committed, or use `python3 build.py` |
-| Build output directory | `dist` (includes favicon.ico, favicon.svg, apple-touch-icon.png, site.webmanifest) |
+- **Workers Builds (Git-connected).** Leave the build command empty and set the deploy command to `npx wrangler deploy`. Every push to `main` then redeploys.
+- **Manual deploy.** Run `npx wrangler deploy` from the repo root.
+- **Cloudflare Pages (alternative).** No framework preset, no build command, output directory `dist`.
+
+`dist/_headers` marks `index.html` as `no-cache`, so new versions show up without a hard refresh.
 
 ## Project layout
 
