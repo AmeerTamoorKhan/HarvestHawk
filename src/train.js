@@ -91,10 +91,15 @@ async function chooseScale(getBlobs, n) {
   for (let i = 0; i < k; i++) { const [a, b, g] = await getBlobs(Math.floor(i * n / k)); probe.push(await sampleFrom(a, b, 'probe', g)); }
   const e = medEar(probe); T.scale = isFinite(e) ? clamp(Math.round(EAR_TARGET / e * 20) / 20, 0.25, 1) : old; syncInputs();
 }
+// the browser only decodes a random subset (enough for in-browser training and the stats);
+// the remote GPU always receives the full dataset
+const BROWSER_MAX = 600;
+function pickSubset(n) { if (n <= BROWSER_MAX) return [...Array(n).keys()]; const r = rng(T.seed * 31 + 7), idx = [...Array(n).keys()]; for (let i = n - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [idx[i], idx[j]] = [idx[j], idx[i]]; } return idx.slice(0, BROWSER_MAX).sort((a, b) => a - b); }
 async function loadSessionData() {
   const ds = HH.dataset; if (!ds.length) throw new Error('No captured images in this session. Fly a survey in the Simulator tab, or load a dataset .zip.');
   status('dataStatus', 'Measuring ear size to pick the working scale…'); await chooseScale(async i => [ds[i].rgb, ds[i].ins, ds[i].meta.camera.gsd_ground_mm], ds.length);
-  const out = []; for (let i = 0; i < ds.length; i++) { const r = ds[i]; status('dataStatus', `Decoding ${i + 1} / ${ds.length}…`); out.push(await sampleFrom(r.rgb, r.ins, r.name, r.meta.camera.gsd_ground_mm)); if (i % 4 === 3) await sleep(0); }
+  S_.dsTotal = ds.length; const pick = pickSubset(ds.length);
+  const out = []; for (let q = 0; q < pick.length; q++) { const i = pick[q], r = ds[i]; status('dataStatus', `Decoding ${q + 1} / ${pick.length}…`); out.push(await sampleFrom(r.rgb, r.ins, r.name, r.meta.camera.gsd_ground_mm)); if (i % 4 === 3) await sleep(0); }
   return out;
 }
 async function loadZipData(file) {
@@ -103,9 +108,10 @@ async function loadZipData(file) {
   const pairs = imgs.filter(k => zip.file(`instances/${k.slice(7, -4)}.png`));
   status('dataStatus', 'Measuring ear size to pick the working scale…');
   await chooseScale(async i => { const k = pairs[i], base = k.slice(7, -4); return [await zip.file(k).async('blob'), await zip.file(`instances/${base}.png`).async('blob'), null]; }, pairs.length);
-  for (let i = 0; i < imgs.length; i++) {
-    const k = imgs[i]; const base = k.slice(7, -4); const insF = zip.file(`instances/${base}.png`); if (!insF) continue;
-    status('dataStatus', `Decoding ${i + 1} / ${imgs.length}…`);
+  S_.dsTotal = pairs.length; const pick = pickSubset(pairs.length);
+  for (let q = 0; q < pick.length; q++) {
+    const k = pairs[pick[q]]; const base = k.slice(7, -4); const insF = zip.file(`instances/${base}.png`); const i = q;
+    status('dataStatus', `Decoding ${q + 1} / ${pick.length}…`);
     let gsd = null; const mf = zip.file(`meta/${base}.json`); if (mf) { try { gsd = JSON.parse(await mf.async('string')).camera?.gsd_ground_mm ?? null; } catch { } }
     out.push(await sampleFrom(await zip.file(k).async('blob'), await insF.async('blob'), base, gsd)); if (i % 4 === 3) await sleep(0);
   }
@@ -117,7 +123,8 @@ function splitData() {
   if (!S_.train.length) { S_.train = S_.val; }
   const g = S_.samples.map(s => s.gsd).filter(x => x).sort((a, b) => a - b); S_.trainGsd = g.length ? g[g.length >> 1] : null;
   const ears = S_.samples.reduce((s, x) => s + x.ears, 0); S_.earSize = medEar(S_.samples); S_.dataScale = T.scale;
-  status('dataStatus', `${S_.samples.length} images (${S_.train.length} train / ${S_.val.length} validation) · ${ears.toLocaleString()} ears · working size ${S_.samples[0].W}×${S_.samples[0].H} px (scale ×${T.scale.toFixed(2)})${S_.trainGsd ? ` · ground resolution ${(S_.trainGsd / T.scale).toFixed(2)} mm/px after scaling` : ''} · median ear ${isFinite(S_.earSize) ? S_.earSize.toFixed(1) : '?'} px${S_.earSize < 6 ? ' — small: raise the working scale' : ''}`);
+  const tot = S_.dsTotal || S_.samples.length, sub = tot > S_.samples.length ? ` · ${tot.toLocaleString()} images in total — the remote GPU trains on all of them; this browser uses a random ${S_.samples.length}` : '';
+  status('dataStatus', `${S_.samples.length} images (${S_.train.length} train / ${S_.val.length} validation)${sub} · ${ears.toLocaleString()} ears · working size ${S_.samples[0].W}×${S_.samples[0].H} px (scale ×${T.scale.toFixed(2)})${S_.trainGsd ? ` · ground resolution ${(S_.trainGsd / T.scale).toFixed(2)} mm/px after scaling` : ''} · median ear ${isFinite(S_.earSize) ? S_.earSize.toFixed(1) : '?'} px${S_.earSize < 6 ? ' — small: raise the working scale' : ''}`);
   drawDataPreview(); dataSent = false;
 }
 function drawDataPreview() {
@@ -323,23 +330,49 @@ async function rgConnect() {
   } catch (e) { status('rgInfo', 'Not connected: ' + e.message); }
   rgUI();
 }
-async function sessionZip() { // minimal dataset zip from this session's captures
-  const zip = new window.JSZip();
-  HH.dataset.forEach(r => { zip.file(`images/${r.name}.png`, r.rgb); zip.file(`instances/${r.name}.png`, r.ins); zip.file(`meta/${r.name}.json`, JSON.stringify(r.meta)); });
-  return zip.generateAsync({ type: 'blob', compression: 'STORE' });
+async function rgUploadZip(blob) {
+  const CH = 48 << 20, parts = Math.max(1, Math.ceil(blob.size / CH)); const t0 = performance.now();
+  for (let i = 0; i < parts; i++) {
+    await rgFetch(`/upload?part=${i}&parts=${parts}`, { method: 'POST', body: blob.slice(i * CH, (i + 1) * CH) });
+    const done = Math.min(blob.size, (i + 1) * CH) / 1e6, sec = (performance.now() - t0) / 1000;
+    status('rgInfo', `Uploading dataset ${done.toFixed(0)} / ${(blob.size / 1e6).toFixed(0)} MB (${(done / sec).toFixed(1)} MB/s, ~${Math.round((blob.size / 1e6 - done) / Math.max(0.01, done / sec) / 60)} min left)…`);
+  }
+}
+// session captures: sent file by file, 6 in parallel, no repacking; the server skips files it already has,
+// so retraining on the same captures uploads nothing and an interrupted upload resumes
+async function rgUploadSession() {
+  const files = []; let h = 2166136261 >>> 0; const mix = (str) => { for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619) >>> 0; };
+  for (const r of HH.dataset) {
+    const meta = JSON.stringify(r.meta);
+    files.push([`images/${r.name}.png`, r.rgb], [`instances/${r.name}.png`, r.ins], [`meta/${r.name}.json`, new Blob([meta], { type: 'application/json' })]);
+    mix(r.name + ':' + r.rgb.size + ':' + r.ins.size);
+  }
+  const id = h.toString(16) + '-' + files.length;
+  status('rgInfo', 'Checking which captures the GPU already has…');
+  const { missing } = await (await rgFetch('/ds/begin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, files: files.map(f => f[0]) }) })).json();
+  const need = new Set(missing); const todo = files.filter(f => need.has(f[0])); if (!todo.length) { status('rgInfo', 'The GPU already has this dataset — skipping upload.'); return; }
+  const total = todo.reduce((a, f) => a + f[1].size, 0); let sent = 0, k = 0; const t0 = performance.now();
+  const worker = async () => {
+    while (k < todo.length) {
+      const [path, blob] = todo[k++];
+      for (let tries = 0; ; tries++) {
+        try { await rgFetch(`/ds/file?id=${id}&path=${encodeURIComponent(path)}`, { method: 'POST', body: blob }); break; }
+        catch (e) { if (tries >= 4) throw e; await sleep(2000 * (tries + 1)); }
+      }
+      sent += blob.size; const sec = (performance.now() - t0) / 1000, rate = sent / 1e6 / sec;
+      status('rgInfo', `Uploading captures ${(sent / 1e6).toFixed(0)} / ${(total / 1e6).toFixed(0)} MB (${rate.toFixed(1)} MB/s, ~${Math.max(0, Math.round((total - sent) / 1e6 / Math.max(0.01, rate) / 60))} min left)${missing.length < files.length ? ' · resuming' : ''}…`);
+    }
+  };
+  await Promise.all(Array.from({ length: 6 }, worker));
+  await rgFetch('/ds/done', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
 }
 async function rgTrain() {
   if (!RG.ok || S_.busy) return;
-  let blob = S_.zipFile; if (!blob) { if (!HH.dataset.length) { status('rgInfo', 'Load training data first (step 1): a dataset .zip or this session’s captures.'); return; } status('rgInfo', 'Packing this session’s captures…'); blob = await sessionZip(); }
-  S_.busy = true; setBusyUI(true); rgUI();
+  const zipF = S_.zipFile; if (!zipF && !HH.dataset.length) { status('rgInfo', 'Load training data first (step 1): a dataset .zip or this session’s captures.'); return; }
+  S_.busy = true; setBusyUI(true); rgUI(); let source = 'zip';
   try {
-    const CH = 48 << 20, parts = Math.max(1, Math.ceil(blob.size / CH)); const t0 = performance.now();
-    for (let i = 0; i < parts; i++) {
-      await rgFetch(`/upload?part=${i}&parts=${parts}`, { method: 'POST', body: blob.slice(i * CH, (i + 1) * CH) });
-      const done = Math.min(blob.size, (i + 1) * CH) / 1e6, sec = (performance.now() - t0) / 1000;
-      status('rgInfo', `Uploading dataset ${done.toFixed(0)} / ${(blob.size / 1e6).toFixed(0)} MB (${(done / sec).toFixed(1)} MB/s)…`);
-    }
-    const settings = { model: T.model, size: T.yoloSize, width: T.width, epochs: T.epochs, steps: Math.max(T.maxSteps, 300), batch: T.model === 'yolo' ? Math.max(T.batch, 8) : Math.max(T.batch, 16), crop: T.crop, lr: T.lr, aug: T.aug, scale_jit: T.scaleJit, ear_bias: T.earBias, val: T.valFrac, label: S_.cls, seed: T.seed, scale: T.model === 'yolo' || T.autoScale ? 0 : T.scale };
+    if (zipF) await rgUploadZip(zipF); else { await rgUploadSession(); source = 'files'; }
+    const settings = { source, model: T.model, size: T.yoloSize, width: T.width, epochs: T.epochs, steps: Math.max(T.maxSteps, 300), batch: T.model === 'yolo' ? Math.max(T.batch, 8) : Math.max(T.batch, 16), crop: T.crop, lr: T.lr, aug: T.aug, scale_jit: T.scaleJit, ear_bias: T.earBias, val: T.valFrac, label: S_.cls, seed: T.seed, scale: T.model === 'yolo' || T.autoScale ? 0 : T.scale };
     await rgFetch('/train', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings }) });
     S_.hist = []; drawTrainChart(); RG.logLen = 0; status('rgInfo', 'Training on the remote GPU…'); rgPoll();
   } catch (e) { status('rgInfo', 'Remote training failed: ' + e.message); S_.busy = false; setBusyUI(false); rgUI(); }

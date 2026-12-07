@@ -25,8 +25,13 @@ EAR_TARGET = 10.0  # median ear size (sqrt of pixel area) at working scale
 
 # ---------------------------------------------------------------- data
 def read_zip(path):
-    z = zipfile.ZipFile(path)
-    names = set(z.namelist())
+    """HarvestHawk dataset: a .zip or an extracted folder with images/ + instances/ (+ meta/)"""
+    if os.path.isdir(path):
+        names = {os.path.relpath(os.path.join(r, f), path).replace(os.sep, '/') for r, _, fs in os.walk(path) for f in fs}
+        def rd(n):
+            with open(os.path.join(path, n), 'rb') as f: return f.read()
+    else:
+        z = zipfile.ZipFile(path); names = set(z.namelist()); rd = z.read
     out = []
     for k in sorted(n for n in names if n.startswith('images/') and n.lower().endswith('.png')):
         base = k[7:-4]
@@ -36,10 +41,10 @@ def read_zip(path):
         gsd = None
         mk = f'meta/{base}.json'
         if mk in names:
-            try: gsd = json.loads(z.read(mk))['camera']['gsd_ground_mm']
+            try: gsd = json.loads(rd(mk))['camera']['gsd_ground_mm']
             except Exception: pass
-        rgb = np.asarray(Image.open(io.BytesIO(z.read(k))).convert('RGB'))
-        m = np.asarray(Image.open(io.BytesIO(z.read(ins))).convert('RGB')).astype(np.uint32)
+        rgb = np.asarray(Image.open(io.BytesIO(rd(k))).convert('RGB'))
+        m = np.asarray(Image.open(io.BytesIO(rd(ins))).convert('RGB')).astype(np.uint32)
         ids = m[..., 0] | (m[..., 1] << 8) | (m[..., 2] << 16)
         out.append(dict(name=base, rgb=rgb, ids=ids, gsd=gsd))
     return out

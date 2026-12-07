@@ -11,7 +11,7 @@ Every request must send the header  X-HH-Key: <password>.  Wrong keys are delaye
 rate-limited. Only one training job runs at a time. Standard library only (plus torch etc.
 for training).
 """
-import argparse, hmac, json, os, shutil, sys, threading, time, traceback, types, zipfile
+import argparse, hmac, json, os, re, shutil, sys, threading, time, traceback, types, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -57,11 +57,12 @@ def load_predictor(zp):
 
 def train_job(settings):
     try:
+        src = os.path.join(WORK, 'ds') if settings.get('source') == 'files' else os.path.join(WORK, 'dataset.zip')
         if settings.get('model') == 'yolo':
             import train_yolo
-            A = train_yolo.build_parser().parse_args([os.path.join(WORK, 'dataset.zip'), '--out', os.path.join(WORK, 'out')])
+            A = train_yolo.build_parser().parse_args([src, '--out', os.path.join(WORK, 'out')])
         else:
-            A = train_torch.build_parser().parse_args([os.path.join(WORK, 'dataset.zip'), '--out', os.path.join(WORK, 'out')])
+            A = train_torch.build_parser().parse_args([src, '--out', os.path.join(WORK, 'out')])
         for k, v in settings.items():  # only known numeric/string options from the browser
             k = k.replace('-', '_')
             if hasattr(A, k) and k not in ('zips', 'out', 'workers') and v is not None: setattr(A, k, (float if isinstance(getattr(A, k), (int, float)) and isinstance(v, float) else type(getattr(A, k)))(v))
@@ -139,6 +140,14 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path); q = parse_qs(u.query)
         if not self.authed(): return
         n = int(self.headers.get('Content-Length') or 0)
+        if u.path == '/ds/file':  # ?id=<dataset id>&path=images/x.png   body: file bytes
+            rel = q['path'][0]
+            if not re.fullmatch(r'(images|instances|meta)/[A-Za-z0-9_.\-]+\.(png|json)', rel): return self.reply(400, dict(error='bad path'))
+            d = os.path.join(WORK, 'ds'); idf = os.path.join(d, '.id')
+            if not os.path.exists(idf) or open(idf).read() != q['id'][0]: return self.reply(409, dict(error='call /ds/begin first'))
+            fp = os.path.join(d, rel); os.makedirs(os.path.dirname(fp), exist_ok=True)
+            with open(fp + '.part', 'wb') as f: f.write(self.rfile.read(n))
+            os.replace(fp + '.part', fp); return self.reply(200, dict(ok=True))
         if u.path == '/upload':  # ?part=i&parts=N  (chunks in order; part 0 starts a new dataset)
             if STATE['state'] == 'running': return self.reply(409, dict(error='training is running — stop it first'))
             part, parts = int(q['part'][0]), int(q['parts'][0])
@@ -171,9 +180,22 @@ class H(BaseHTTPRequestHandler):
             except Exception as e: return self.reply(400, dict(error=str(e)))
             return self.reply(200, dict(ok=True, cfg=cfg))
         body = json.loads(self.rfile.read(n) or b'{}') if n else {}
+        if u.path == '/ds/begin':  # {id, files:[names]} -> files still missing (re-uploads resume; an identical dataset is skipped)
+            if STATE['state'] == 'running': return self.reply(409, dict(error='training is running — stop it first'))
+            d = os.path.join(WORK, 'ds'); idf = os.path.join(d, '.id')
+            if not (os.path.exists(idf) and open(idf).read() == body['id']):
+                shutil.rmtree(d, ignore_errors=True); os.makedirs(d); open(idf, 'w').write(body['id'])
+            have = {os.path.relpath(os.path.join(r, f), d).replace(os.sep, '/') for r, _, fs in os.walk(d) for f in fs}
+            missing = [f for f in body['files'] if f not in have]
+            if not missing: open(os.path.join(d, '.complete'), 'w').write('1')
+            elif os.path.exists(os.path.join(d, '.complete')): os.remove(os.path.join(d, '.complete'))
+            return self.reply(200, dict(missing=missing))
+        if u.path == '/ds/done':
+            d = os.path.join(WORK, 'ds'); open(os.path.join(d, '.complete'), 'w').write('1'); return self.reply(200, dict(ok=True))
         if u.path == '/train':
             if STATE['state'] == 'running': return self.reply(409, dict(error='already training'))
-            if not os.path.exists(os.path.join(WORK, 'dataset.zip')): return self.reply(400, dict(error='upload a dataset first'))
+            src_ok = os.path.exists(os.path.join(WORK, 'ds', '.complete')) if body.get('settings', {}).get('source') == 'files' else os.path.exists(os.path.join(WORK, 'dataset.zip'))
+            if not src_ok: return self.reply(400, dict(error='upload a dataset first'))
             shutil.rmtree(os.path.join(WORK, 'out'), ignore_errors=True); STOP.clear()
             with LOCK: STATE.update(state='running', log=[], hist=[], error=None, started=time.time(), finished=None, model=None)
             threading.Thread(target=train_job, args=(body.get('settings', {}),), daemon=True).start()

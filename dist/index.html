@@ -858,7 +858,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       ['Start from scratch', 'on/off', 'On: new model. Off: continue training the current (or loaded) model, e.g. fine-tune on new data.'],
       ['Backend', 'auto · webgpu · webgl · cpu · default auto', 'Auto tries WebGPU (fastest; recent Chrome/Edge), then WebGL (graphics card), then CPU. The active backend is shown at the top of the page; on CPU a warning appears, because training is 10–50× slower (hours instead of minutes). Training always runs in a background worker, so the page stays responsive; the first step can take a few seconds while the GPU programs compile. For large datasets, the Python trainer (Model export below) is the fastest option.'],
       ['Train / Stop', '—', 'Stop keeps the best weights found so far.'],
-      ['Remote GPU (Google Colab)', 'address · password', 'Trains on a Colab GPU instead of this computer. <b>From the site (recommended):</b> once, on this computer, install Google’s Colab CLI (<code>uv tool install google-colab-cli</code>), sign in with <code>colab sessions</code>, and run <code>python3 tools/hh_gpu.py install --site &lt;your HarvestHawk address&gt;</code> in the HarvestHawk folder. This adds a small helper that runs in the background (macOS login item, only reachable from this computer and only from that site). Then: enter the password, pick the GPU, <b>Start Colab GPU</b> (about 1–2 min), <b>Train on remote GPU</b>, and <b>Release GPU</b> when done so no compute units are wasted. Remove the helper with <code>hh_gpu.py uninstall</code>. Use Chrome and allow local-network access if asked. <b>From a terminal:</b> install Google’s Colab CLI (<code>uv tool install google-colab-cli</code>, Linux/macOS), sign in once with <code>colab sessions</code>, then run <code>python3 tools/hh_gpu.py up --site &lt;your HarvestHawk address&gt;</code> (<code>--gpu L4|A100|H100</code> with the matching Colab plan). It provisions the GPU, installs the server, opens the tunnel and opens HarvestHawk with the address filled in; keep it running while training and press Ctrl-C (or <code>hh_gpu.py down</code>) to release the GPU. <b>Or from the browser:</b> open <code>tools/colab_gpu.ipynb</code> in Colab (the link in the panel) with the Google account that has the GPU quota, choose Runtime → Change runtime type → GPU, store the password as the Colab secret <code>HH_PASSWORD</code> (or type it when asked) and Run all. The last cell prints a <code>https://….trycloudflare.com</code> address. Paste it here, enter the same password and click Connect; the panel shows the GPU. <b>Train on remote GPU</b> uploads the loaded dataset .zip (or this session’s captures) in 48 MB parts, trains with the settings above (at least 300 steps per epoch and batch 16 on the GPU), shows progress in the chart and loads the finished model automatically. Stop keeps the best weights. Every request carries the password and wrong ones are delayed and locked out after 10 tries. The password is never stored in the site, the repository or the notebook; the browser keeps only the address. The address changes each time the notebook restarts. Use the deployed site, because the claude.ai preview blocks connections to other servers.'],
+      ['Remote GPU (Google Colab)', 'address · password', 'Trains on a Colab GPU instead of this computer. <b>From the site (recommended):</b> once, on this computer, install Google’s Colab CLI (<code>uv tool install google-colab-cli</code>), sign in with <code>colab sessions</code>, and run <code>python3 tools/hh_gpu.py install --site &lt;your HarvestHawk address&gt;</code> in the HarvestHawk folder. This adds a small helper that runs in the background (macOS login item, only reachable from this computer and only from that site). Then: enter the password, pick the GPU, <b>Start Colab GPU</b> (about 1–2 min), <b>Train on remote GPU</b>, and <b>Release GPU</b> when done so no compute units are wasted. Remove the helper with <code>hh_gpu.py uninstall</code>. Use Chrome and allow local-network access if asked. <b>From a terminal:</b> install Google’s Colab CLI (<code>uv tool install google-colab-cli</code>, Linux/macOS), sign in once with <code>colab sessions</code>, then run <code>python3 tools/hh_gpu.py up --site &lt;your HarvestHawk address&gt;</code> (<code>--gpu L4|A100|H100</code> with the matching Colab plan). It provisions the GPU, installs the server, opens the tunnel and opens HarvestHawk with the address filled in; keep it running while training and press Ctrl-C (or <code>hh_gpu.py down</code>) to release the GPU. <b>Or from the browser:</b> open <code>tools/colab_gpu.ipynb</code> in Colab (the link in the panel) with the Google account that has the GPU quota, choose Runtime → Change runtime type → GPU, store the password as the Colab secret <code>HH_PASSWORD</code> (or type it when asked) and Run all. The last cell prints a <code>https://….trycloudflare.com</code> address. Paste it here, enter the same password and click Connect; the panel shows the GPU. <b>Train on remote GPU</b> uploads the loaded dataset .zip in 48 MB parts, or this session’s captures file by file (6 in parallel; files the GPU already has are skipped, so retraining on the same captures uploads nothing and an interrupted upload resumes), converts it on all of the GPU machine’s CPU cores, trains with the settings above (at least 300 steps per epoch and batch 16 on the GPU), shows progress in the chart and loads the finished model automatically. Stop keeps the best weights. Every request carries the password and wrong ones are delayed and locked out after 10 tries. The password is never stored in the site, the repository or the notebook; the browser keeps only the address. The address changes each time the notebook restarts. Use the deployed site, because the claude.ai preview blocks connections to other servers.'],
       ['Chart', '—', 'Orange: training loss (scaled). Blue: validation pixel IoU. Green: validation instance F1. Gold: panoptic quality.']] },
     { id: 'gpu', title: 'Train & test · Set up your own Colab GPU', text: `
 <p>Anyone with a Google account can train HarvestHawk models on their own Colab GPU. Training runs on Google's machine and uses that account's Colab plan and compute units. Your data, settings, progress chart and the finished model stay in this page. You choose your own password. It protects your GPU server and is never stored in this site or its code.</p>
@@ -2619,10 +2619,15 @@ async function chooseScale(getBlobs, n) {
   for (let i = 0; i < k; i++) { const [a, b, g] = await getBlobs(Math.floor(i * n / k)); probe.push(await sampleFrom(a, b, 'probe', g)); }
   const e = medEar(probe); T.scale = isFinite(e) ? clamp(Math.round(EAR_TARGET / e * 20) / 20, 0.25, 1) : old; syncInputs();
 }
+// the browser only decodes a random subset (enough for in-browser training and the stats);
+// the remote GPU always receives the full dataset
+const BROWSER_MAX = 600;
+function pickSubset(n) { if (n <= BROWSER_MAX) return [...Array(n).keys()]; const r = rng(T.seed * 31 + 7), idx = [...Array(n).keys()]; for (let i = n - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [idx[i], idx[j]] = [idx[j], idx[i]]; } return idx.slice(0, BROWSER_MAX).sort((a, b) => a - b); }
 async function loadSessionData() {
   const ds = HH.dataset; if (!ds.length) throw new Error('No captured images in this session. Fly a survey in the Simulator tab, or load a dataset .zip.');
   status('dataStatus', 'Measuring ear size to pick the working scale…'); await chooseScale(async i => [ds[i].rgb, ds[i].ins, ds[i].meta.camera.gsd_ground_mm], ds.length);
-  const out = []; for (let i = 0; i < ds.length; i++) { const r = ds[i]; status('dataStatus', `Decoding ${i + 1} / ${ds.length}…`); out.push(await sampleFrom(r.rgb, r.ins, r.name, r.meta.camera.gsd_ground_mm)); if (i % 4 === 3) await sleep(0); }
+  S_.dsTotal = ds.length; const pick = pickSubset(ds.length);
+  const out = []; for (let q = 0; q < pick.length; q++) { const i = pick[q], r = ds[i]; status('dataStatus', `Decoding ${q + 1} / ${pick.length}…`); out.push(await sampleFrom(r.rgb, r.ins, r.name, r.meta.camera.gsd_ground_mm)); if (i % 4 === 3) await sleep(0); }
   return out;
 }
 async function loadZipData(file) {
@@ -2631,9 +2636,10 @@ async function loadZipData(file) {
   const pairs = imgs.filter(k => zip.file(`instances/${k.slice(7, -4)}.png`));
   status('dataStatus', 'Measuring ear size to pick the working scale…');
   await chooseScale(async i => { const k = pairs[i], base = k.slice(7, -4); return [await zip.file(k).async('blob'), await zip.file(`instances/${base}.png`).async('blob'), null]; }, pairs.length);
-  for (let i = 0; i < imgs.length; i++) {
-    const k = imgs[i]; const base = k.slice(7, -4); const insF = zip.file(`instances/${base}.png`); if (!insF) continue;
-    status('dataStatus', `Decoding ${i + 1} / ${imgs.length}…`);
+  S_.dsTotal = pairs.length; const pick = pickSubset(pairs.length);
+  for (let q = 0; q < pick.length; q++) {
+    const k = pairs[pick[q]]; const base = k.slice(7, -4); const insF = zip.file(`instances/${base}.png`); const i = q;
+    status('dataStatus', `Decoding ${q + 1} / ${pick.length}…`);
     let gsd = null; const mf = zip.file(`meta/${base}.json`); if (mf) { try { gsd = JSON.parse(await mf.async('string')).camera?.gsd_ground_mm ?? null; } catch { } }
     out.push(await sampleFrom(await zip.file(k).async('blob'), await insF.async('blob'), base, gsd)); if (i % 4 === 3) await sleep(0);
   }
@@ -2645,7 +2651,8 @@ function splitData() {
   if (!S_.train.length) { S_.train = S_.val; }
   const g = S_.samples.map(s => s.gsd).filter(x => x).sort((a, b) => a - b); S_.trainGsd = g.length ? g[g.length >> 1] : null;
   const ears = S_.samples.reduce((s, x) => s + x.ears, 0); S_.earSize = medEar(S_.samples); S_.dataScale = T.scale;
-  status('dataStatus', `${S_.samples.length} images (${S_.train.length} train / ${S_.val.length} validation) · ${ears.toLocaleString()} ears · working size ${S_.samples[0].W}×${S_.samples[0].H} px (scale ×${T.scale.toFixed(2)})${S_.trainGsd ? ` · ground resolution ${(S_.trainGsd / T.scale).toFixed(2)} mm/px after scaling` : ''} · median ear ${isFinite(S_.earSize) ? S_.earSize.toFixed(1) : '?'} px${S_.earSize < 6 ? ' — small: raise the working scale' : ''}`);
+  const tot = S_.dsTotal || S_.samples.length, sub = tot > S_.samples.length ? ` · ${tot.toLocaleString()} images in total — the remote GPU trains on all of them; this browser uses a random ${S_.samples.length}` : '';
+  status('dataStatus', `${S_.samples.length} images (${S_.train.length} train / ${S_.val.length} validation)${sub} · ${ears.toLocaleString()} ears · working size ${S_.samples[0].W}×${S_.samples[0].H} px (scale ×${T.scale.toFixed(2)})${S_.trainGsd ? ` · ground resolution ${(S_.trainGsd / T.scale).toFixed(2)} mm/px after scaling` : ''} · median ear ${isFinite(S_.earSize) ? S_.earSize.toFixed(1) : '?'} px${S_.earSize < 6 ? ' — small: raise the working scale' : ''}`);
   drawDataPreview(); dataSent = false;
 }
 function drawDataPreview() {
@@ -2851,23 +2858,49 @@ async function rgConnect() {
   } catch (e) { status('rgInfo', 'Not connected: ' + e.message); }
   rgUI();
 }
-async function sessionZip() { // minimal dataset zip from this session's captures
-  const zip = new window.JSZip();
-  HH.dataset.forEach(r => { zip.file(`images/${r.name}.png`, r.rgb); zip.file(`instances/${r.name}.png`, r.ins); zip.file(`meta/${r.name}.json`, JSON.stringify(r.meta)); });
-  return zip.generateAsync({ type: 'blob', compression: 'STORE' });
+async function rgUploadZip(blob) {
+  const CH = 48 << 20, parts = Math.max(1, Math.ceil(blob.size / CH)); const t0 = performance.now();
+  for (let i = 0; i < parts; i++) {
+    await rgFetch(`/upload?part=${i}&parts=${parts}`, { method: 'POST', body: blob.slice(i * CH, (i + 1) * CH) });
+    const done = Math.min(blob.size, (i + 1) * CH) / 1e6, sec = (performance.now() - t0) / 1000;
+    status('rgInfo', `Uploading dataset ${done.toFixed(0)} / ${(blob.size / 1e6).toFixed(0)} MB (${(done / sec).toFixed(1)} MB/s, ~${Math.round((blob.size / 1e6 - done) / Math.max(0.01, done / sec) / 60)} min left)…`);
+  }
+}
+// session captures: sent file by file, 6 in parallel, no repacking; the server skips files it already has,
+// so retraining on the same captures uploads nothing and an interrupted upload resumes
+async function rgUploadSession() {
+  const files = []; let h = 2166136261 >>> 0; const mix = (str) => { for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619) >>> 0; };
+  for (const r of HH.dataset) {
+    const meta = JSON.stringify(r.meta);
+    files.push([`images/${r.name}.png`, r.rgb], [`instances/${r.name}.png`, r.ins], [`meta/${r.name}.json`, new Blob([meta], { type: 'application/json' })]);
+    mix(r.name + ':' + r.rgb.size + ':' + r.ins.size);
+  }
+  const id = h.toString(16) + '-' + files.length;
+  status('rgInfo', 'Checking which captures the GPU already has…');
+  const { missing } = await (await rgFetch('/ds/begin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, files: files.map(f => f[0]) }) })).json();
+  const need = new Set(missing); const todo = files.filter(f => need.has(f[0])); if (!todo.length) { status('rgInfo', 'The GPU already has this dataset — skipping upload.'); return; }
+  const total = todo.reduce((a, f) => a + f[1].size, 0); let sent = 0, k = 0; const t0 = performance.now();
+  const worker = async () => {
+    while (k < todo.length) {
+      const [path, blob] = todo[k++];
+      for (let tries = 0; ; tries++) {
+        try { await rgFetch(`/ds/file?id=${id}&path=${encodeURIComponent(path)}`, { method: 'POST', body: blob }); break; }
+        catch (e) { if (tries >= 4) throw e; await sleep(2000 * (tries + 1)); }
+      }
+      sent += blob.size; const sec = (performance.now() - t0) / 1000, rate = sent / 1e6 / sec;
+      status('rgInfo', `Uploading captures ${(sent / 1e6).toFixed(0)} / ${(total / 1e6).toFixed(0)} MB (${rate.toFixed(1)} MB/s, ~${Math.max(0, Math.round((total - sent) / 1e6 / Math.max(0.01, rate) / 60))} min left)${missing.length < files.length ? ' · resuming' : ''}…`);
+    }
+  };
+  await Promise.all(Array.from({ length: 6 }, worker));
+  await rgFetch('/ds/done', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
 }
 async function rgTrain() {
   if (!RG.ok || S_.busy) return;
-  let blob = S_.zipFile; if (!blob) { if (!HH.dataset.length) { status('rgInfo', 'Load training data first (step 1): a dataset .zip or this session’s captures.'); return; } status('rgInfo', 'Packing this session’s captures…'); blob = await sessionZip(); }
-  S_.busy = true; setBusyUI(true); rgUI();
+  const zipF = S_.zipFile; if (!zipF && !HH.dataset.length) { status('rgInfo', 'Load training data first (step 1): a dataset .zip or this session’s captures.'); return; }
+  S_.busy = true; setBusyUI(true); rgUI(); let source = 'zip';
   try {
-    const CH = 48 << 20, parts = Math.max(1, Math.ceil(blob.size / CH)); const t0 = performance.now();
-    for (let i = 0; i < parts; i++) {
-      await rgFetch(`/upload?part=${i}&parts=${parts}`, { method: 'POST', body: blob.slice(i * CH, (i + 1) * CH) });
-      const done = Math.min(blob.size, (i + 1) * CH) / 1e6, sec = (performance.now() - t0) / 1000;
-      status('rgInfo', `Uploading dataset ${done.toFixed(0)} / ${(blob.size / 1e6).toFixed(0)} MB (${(done / sec).toFixed(1)} MB/s)…`);
-    }
-    const settings = { model: T.model, size: T.yoloSize, width: T.width, epochs: T.epochs, steps: Math.max(T.maxSteps, 300), batch: T.model === 'yolo' ? Math.max(T.batch, 8) : Math.max(T.batch, 16), crop: T.crop, lr: T.lr, aug: T.aug, scale_jit: T.scaleJit, ear_bias: T.earBias, val: T.valFrac, label: S_.cls, seed: T.seed, scale: T.model === 'yolo' || T.autoScale ? 0 : T.scale };
+    if (zipF) await rgUploadZip(zipF); else { await rgUploadSession(); source = 'files'; }
+    const settings = { source, model: T.model, size: T.yoloSize, width: T.width, epochs: T.epochs, steps: Math.max(T.maxSteps, 300), batch: T.model === 'yolo' ? Math.max(T.batch, 8) : Math.max(T.batch, 16), crop: T.crop, lr: T.lr, aug: T.aug, scale_jit: T.scaleJit, ear_bias: T.earBias, val: T.valFrac, label: S_.cls, seed: T.seed, scale: T.model === 'yolo' || T.autoScale ? 0 : T.scale };
     await rgFetch('/train', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings }) });
     S_.hist = []; drawTrainChart(); RG.logLen = 0; status('rgInfo', 'Training on the remote GPU…'); rgPoll();
   } catch (e) { status('rgInfo', 'Remote training failed: ' + e.message); S_.busy = false; setBusyUI(false); rgUI(); }

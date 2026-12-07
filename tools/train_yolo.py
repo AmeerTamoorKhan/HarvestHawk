@@ -26,18 +26,31 @@ EAR_TARGET = 16.0        # median ear sqrt(area) in px at working scale; YOLO's 
 MAX_IMGSZ = 1280
 
 
-def read_pairs(path):
-    z = zipfile.ZipFile(path); names = set(z.namelist())
-    for k in sorted(n for n in names if n.startswith('images/') and n.lower().endswith('.png')):
-        base = k[7:-4]; ins = f'instances/{base}.png'
-        if ins not in names: continue
+# ---------------------------------------------------------------- dataset sources: .zip files or extracted folders
+class Source:
+    """images/ + instances/ (+ meta/) inside a .zip or a folder"""
+    def __init__(self, path):
+        self.path = path; self.zip = None
+        if os.path.isdir(path):
+            names = {os.path.relpath(os.path.join(r, f), path).replace(os.sep, '/') for r, _, fs in os.walk(path) for f in fs}
+        else:
+            self.zip = zipfile.ZipFile(path); names = set(self.zip.namelist())
+        self.bases = sorted(n[7:-4] for n in names if n.startswith('images/') and n.lower().endswith('.png') and f'instances/{n[7:-4]}.png' in names)
+        self.meta = {n[5:-5] for n in names if n.startswith('meta/') and n.endswith('.json')}
+
+    def read(self, name):
+        if self.zip is None:
+            with open(os.path.join(self.path, name), 'rb') as f: return f.read()
+        return self.zip.read(name)
+
+    def load(self, base):
+        rgb = Image.open(io.BytesIO(self.read(f'images/{base}.png'))).convert('RGB')
+        m = np.asarray(Image.open(io.BytesIO(self.read(f'instances/{base}.png'))).convert('RGB')).astype(np.uint32)
         gsd = None
-        if f'meta/{base}.json' in names:
-            try: gsd = json.loads(z.read(f'meta/{base}.json'))['camera']['gsd_ground_mm']
+        if base in self.meta:
+            try: gsd = json.loads(self.read(f'meta/{base}.json'))['camera']['gsd_ground_mm']
             except Exception: pass
-        rgb = Image.open(io.BytesIO(z.read(k))).convert('RGB')
-        m = np.asarray(Image.open(io.BytesIO(z.read(ins))).convert('RGB')).astype(np.uint32)
-        yield base, rgb, m[..., 0] | (m[..., 1] << 8) | (m[..., 2] << 16), gsd
+        return rgb, m[..., 0] | (m[..., 1] << 8) | (m[..., 2] << 16), gsd
 
 
 def ear_size(ids):
@@ -46,48 +59,73 @@ def ear_size(ids):
 
 
 def polygons(ids):
+    """one outline per ear; linear in image size (each ear is processed inside its own bounding box)"""
     import cv2
+    from scipy import ndimage
+    _, lab = np.unique(ids, return_inverse=True); lab = lab.reshape(ids.shape).astype(np.int32)
+    if ids.flat[0] != 0 and not (ids == 0).any(): lab += 1   # no background pixel at all: keep labels > 0
     out = []
-    for v in np.unique(ids):
-        if v == 0: continue
-        m = (ids == v).astype(np.uint8)
+    for k, sl in enumerate(ndimage.find_objects(lab), start=1):
+        if sl is None or not ids[sl][lab[sl] == k].any(): continue
+        m = (lab[sl] == k).astype(np.uint8)
         if m.sum() < 4: continue
-        cs, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        cs, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE, offset=(sl[1].start, sl[0].start))
         if not cs: continue
-        c = max(cs, key=cv2.contourArea)
+        c = max(cs, key=cv2.contourArea).reshape(-1, 2)
         if len(c) < 3:
-            x, y, w, h = cv2.boundingRect(c); c = np.array([[[x, y]], [[x + w, y]], [[x + w, y + h]], [[x, y + h]]])
-        out.append(c.reshape(-1, 2))
+            x0, y0 = c.min(0); x1, y1 = c.max(0) + 1; c = np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]])
+        out.append(c)
     return out
 
 
-def build_dataset(zips, root, scale=0.0, val=0.15, seed=1, log=print):
-    shutil.rmtree(root, ignore_errors=True)
-    items = [p for z in zips for p in read_pairs(z)]
-    if not items: raise ValueError('No images/ + instances/ pairs found in the dataset.')
-    e0 = np.nanmedian([ear_size(ids) for _, _, ids, _ in items[:12]])
-    if not scale: scale = float(np.clip(round(EAR_TARGET / e0 * 20) / 20, 0.25, 2.0))
-    random.Random(seed).shuffle(items); nv = max(1, round(len(items) * val))
-    sizes, ears, gsds = [], [], []
-    for i, (base, rgb, ids, gsd) in enumerate(items):
-        split = 'val' if i < nv else 'train'
-        W, H = rgb.size; w, h = max(32, round(W * scale)), max(32, round(H * scale))
-        im = rgb.resize((w, h), Image.BILINEAR)
+_W = {}
+def _init(srcs, root, scale):
+    _W.update(srcs=[Source(p) for p in srcs], root=root, scale=scale)
+
+
+def _convert(task):
+    si, base, split = task
+    rgb, ids, gsd = _W['srcs'][si].load(base); scale = _W['scale']; root = _W['root']
+    W, H = rgb.size; w, h = max(32, round(W * scale)), max(32, round(H * scale))
+    if (w, h) != (W, H):
+        rgb = rgb.resize((w, h), Image.BILINEAR)
         ys = np.minimum(H - 1, ((np.arange(h) + .5) * H / h).astype(int)); xs = np.minimum(W - 1, ((np.arange(w) + .5) * W / w).astype(int))
-        lab = ids[ys][:, xs]
-        os.makedirs(f'{root}/images/{split}', exist_ok=True); os.makedirs(f'{root}/labels/{split}', exist_ok=True)
-        im.save(f'{root}/images/{split}/{base}.png')
-        with open(f'{root}/labels/{split}/{base}.txt', 'w') as f:
-            for p in polygons(lab):
-                f.write('0 ' + ' '.join(f'{x / w:.5f} {y / h:.5f}' for x, y in p) + '\n')
-        sizes.append(max(w, h)); ears.append(ear_size(lab))
-        if gsd: gsds.append(gsd)
+        ids = ids[ys][:, xs]
+    name = f'{si}_{base}'
+    rgb.save(f'{root}/images/{split}/{name}.jpg', quality=95)
+    with open(f'{root}/labels/{split}/{name}.txt', 'w') as f:
+        for p in polygons(ids):
+            f.write('0 ' + ' '.join(f'{x / w:.5f} {y / h:.5f}' for x, y in p) + '\n')
+    return max(w, h), ear_size(ids), gsd
+
+
+def build_dataset(srcs, root, scale=0.0, val=0.15, seed=1, log=print):
+    from multiprocessing import get_context
+    shutil.rmtree(root, ignore_errors=True)
+    S = [Source(p) for p in srcs]
+    tasks = [(si, b) for si, s_ in enumerate(S) for b in s_.bases]
+    if not tasks: raise ValueError('No images/ + instances/ pairs found in the dataset.')
+    probe = [S[si].load(b)[1] for si, b in tasks[:: max(1, len(tasks) // 12)][:12]]
+    e0 = np.nanmedian([ear_size(x) for x in probe])
+    if not scale: scale = float(np.clip(round(EAR_TARGET / e0 * 20) / 20, 0.25, 2.0))
+    random.Random(seed).shuffle(tasks); nv = max(1, round(len(tasks) * val))
+    for sp in ('train', 'val'):
+        os.makedirs(f'{root}/images/{sp}', exist_ok=True); os.makedirs(f'{root}/labels/{sp}', exist_ok=True)
+    jobs = [(si, b, 'val' if i < nv else 'train') for i, (si, b) in enumerate(tasks)]
+    n_proc = max(1, min(16, os.cpu_count() or 2)); res = []; t0 = time.time()
+    log(f'converting {len(jobs)} images to YOLO format on {n_proc} CPU cores (scale x{scale:.2f})…')
+    with get_context('fork').Pool(n_proc, initializer=_init, initargs=(srcs, root, scale)) as pool:
+        for k, r in enumerate(pool.imap_unordered(_convert, jobs, chunksize=8), 1):
+            res.append(r)
+            if k % 250 == 0 or k == len(jobs):
+                el = time.time() - t0; log(f'converted {k}/{len(jobs)} · {el:.0f} s, ~{el / k * (len(jobs) - k):.0f} s left')
     with open(f'{root}/data.yaml', 'w') as f:
         f.write(f'path: {root}\ntrain: images/train\nval: images/val\nnames:\n  0: ear\n')
+    sizes = [r[0] for r in res]; gsds = sorted(r[2] for r in res if r[2])
     imgsz = int(min(MAX_IMGSZ, math.ceil(max(sizes) / 32) * 32))
-    info = dict(scale=scale, imgsz=imgsz, earPx=float(np.nanmedian(ears)), n=len(items), nVal=nv,
-                trainGsdMM=(sorted(gsds)[len(gsds) // 2] if gsds else None))
-    log(f"{len(items)} images ({len(items) - nv} train / {nv} val) · scale x{scale:.2f} · image size {imgsz} · median ear {info['earPx']:.1f} px")
+    info = dict(scale=scale, imgsz=imgsz, earPx=float(np.nanmedian([r[1] for r in res])), n=len(jobs), nVal=nv,
+                trainGsdMM=(gsds[len(gsds) // 2] if gsds else None))
+    log(f"{len(jobs)} images ({len(jobs) - nv} train / {nv} val) · image size {imgsz} · median ear {info['earPx']:.1f} px")
     return info
 
 
