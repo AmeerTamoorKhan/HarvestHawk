@@ -55,7 +55,16 @@ function showBackend(r) {
   const w = $('trWarn'); if (w) { w.hidden = r.backend !== 'cpu'; }
   status('trStatus', `Ready (${r.backend} backend).`);
 }
-async function blobToBitmap(b) { return await createImageBitmap(b); }
+async function blobToBitmap(b) {
+  if (!b || !b.size) throw new Error('empty file');
+  try { return await createImageBitmap(b); }
+  catch (e) {
+    const url = URL.createObjectURL(b);
+    try { const im = new Image(); im.src = url; await im.decode(); return await createImageBitmap(im); }
+    catch { throw new Error('could not be decoded (' + (b.type || 'unknown type') + ', ' + (b.size / 1024).toFixed(0) + ' kB) — use PNG or JPEG'); }
+    finally { URL.revokeObjectURL(url); }
+  }
+}
 function bitmapRGB(bmp, W, H, smooth = true) { const c = new OffscreenCanvas(W, H); const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingEnabled = smooth; g.imageSmoothingQuality = 'high'; g.drawImage(bmp, 0, 0, W, H); return g.getImageData(0, 0, W, H).data; }
 function rgbaToRGB(d) { const o = new Uint8Array(d.length / 4 * 3); for (let i = 0, j = 0; i < d.length; i += 4, j += 3) { o[j] = d[i]; o[j + 1] = d[i + 1]; o[j + 2] = d[i + 2]; } return o; }
 function idsNearest(bmp, W, H) { // full-res read, then nearest-neighbour downsample (never blend ids)
@@ -88,7 +97,7 @@ function medEar(samples) { return median(samples.map(s => s.earSize).filter(x =>
 async function chooseScale(getBlobs, n) {
   if (!T.autoScale || !n) return;
   const k = Math.min(n, 6); const old = T.scale; T.scale = 1; const probe = [];
-  for (let i = 0; i < k; i++) { const [a, b, g] = await getBlobs(Math.floor(i * n / k)); probe.push(await sampleFrom(a, b, 'probe', g)); }
+  for (let i = 0; i < k; i++) { try { const [a, b, g] = await getBlobs(Math.floor(i * n / k)); probe.push(await sampleFrom(a, b, 'probe', g)); } catch { } }
   const e = medEar(probe); T.scale = isFinite(e) ? clamp(Math.round(EAR_TARGET / e * 20) / 20, 0.25, 1) : old; syncInputs();
 }
 // the browser only decodes a random subset (enough for in-browser training and the stats);
@@ -96,13 +105,15 @@ async function chooseScale(getBlobs, n) {
 const BROWSER_MAX = 600;
 function pickSubset(n) { if (n <= BROWSER_MAX) return [...Array(n).keys()]; const r = rng(T.seed * 31 + 7), idx = [...Array(n).keys()]; for (let i = n - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [idx[i], idx[j]] = [idx[j], idx[i]]; } return idx.slice(0, BROWSER_MAX).sort((a, b) => a - b); }
 async function loadSessionData() {
+  S_.skipped = [];
   const ds = HH.dataset; if (!ds.length) throw new Error('No captured images in this session. Fly a survey in the Simulator tab, or load a dataset .zip.');
   status('dataStatus', 'Measuring ear size to pick the working scale…'); await chooseScale(async i => [ds[i].rgb, ds[i].ins, ds[i].meta.camera.gsd_ground_mm], ds.length);
   S_.dsTotal = ds.length; const pick = pickSubset(ds.length);
-  const out = []; for (let q = 0; q < pick.length; q++) { const i = pick[q], r = ds[i]; status('dataStatus', `Decoding ${q + 1} / ${pick.length}…`); out.push(await sampleFrom(r.rgb, r.ins, r.name, r.meta.camera.gsd_ground_mm)); if (i % 4 === 3) await sleep(0); }
+  const out = []; for (let q = 0; q < pick.length; q++) { const i = pick[q], r = ds[i]; status('dataStatus', `Decoding ${q + 1} / ${pick.length}…`); try { out.push(await sampleFrom(r.rgb, r.ins, r.name, r.meta.camera.gsd_ground_mm)); } catch (e) { (S_.skipped = S_.skipped || []).push(r.name); console.warn('skipped', r.name, e); } if (i % 4 === 3) await sleep(0); }
   return out;
 }
 async function loadZipData(file) {
+  S_.skipped = [];
   const zip = await window.JSZip.loadAsync(file); const imgs = Object.keys(zip.files).filter(k => /^images\/.+\.png$/i.test(k)); if (!imgs.length) throw new Error('No images/ folder in this zip. Use a HarvestHawk dataset .zip.');
   const out = [];
   const pairs = imgs.filter(k => zip.file(`instances/${k.slice(7, -4)}.png`));
@@ -113,7 +124,7 @@ async function loadZipData(file) {
     const k = pairs[pick[q]]; const base = k.slice(7, -4); const insF = zip.file(`instances/${base}.png`); const i = q;
     status('dataStatus', `Decoding ${q + 1} / ${pick.length}…`);
     let gsd = null; const mf = zip.file(`meta/${base}.json`); if (mf) { try { gsd = JSON.parse(await mf.async('string')).camera?.gsd_ground_mm ?? null; } catch { } }
-    out.push(await sampleFrom(await zip.file(k).async('blob'), await insF.async('blob'), base, gsd)); if (i % 4 === 3) await sleep(0);
+    try { out.push(await sampleFrom(await zip.file(k).async('blob'), await insF.async('blob'), base, gsd)); } catch (e) { (S_.skipped = S_.skipped || []).push(base); console.warn('skipped', base, e); } if (i % 4 === 3) await sleep(0);
   }
   return out;
 }
@@ -123,8 +134,9 @@ function splitData() {
   if (!S_.train.length) { S_.train = S_.val; }
   const g = S_.samples.map(s => s.gsd).filter(x => x).sort((a, b) => a - b); S_.trainGsd = g.length ? g[g.length >> 1] : null;
   const ears = S_.samples.reduce((s, x) => s + x.ears, 0); S_.earSize = medEar(S_.samples); S_.dataScale = T.scale;
+  if (!S_.samples.length) throw new Error('none of the images could be decoded' + (S_.skipped && S_.skipped.length ? ` (e.g. ${S_.skipped[0]})` : ''));
   const tot = S_.dsTotal || S_.samples.length, sub = tot > S_.samples.length ? ` · ${tot.toLocaleString()} images in total — the remote GPU trains on all of them; this browser uses a random ${S_.samples.length}` : '';
-  status('dataStatus', `${S_.samples.length} images (${S_.train.length} train / ${S_.val.length} validation)${sub} · ${ears.toLocaleString()} ears · working size ${S_.samples[0].W}×${S_.samples[0].H} px (scale ×${T.scale.toFixed(2)})${S_.trainGsd ? ` · ground resolution ${(S_.trainGsd / T.scale).toFixed(2)} mm/px after scaling` : ''} · median ear ${isFinite(S_.earSize) ? S_.earSize.toFixed(1) : '?'} px${S_.earSize < 6 ? ' — small: raise the working scale' : ''}`);
+  status('dataStatus', `${S_.samples.length} images (${S_.train.length} train / ${S_.val.length} validation)${sub}${S_.skipped && S_.skipped.length ? ` · skipped ${S_.skipped.length} unreadable image(s), e.g. ${S_.skipped[0]}` : ''} · ${ears.toLocaleString()} ears · working size ${S_.samples[0].W}×${S_.samples[0].H} px (scale ×${T.scale.toFixed(2)})${S_.trainGsd ? ` · ground resolution ${(S_.trainGsd / T.scale).toFixed(2)} mm/px after scaling` : ''} · median ear ${isFinite(S_.earSize) ? S_.earSize.toFixed(1) : '?'} px${S_.earSize < 6 ? ' — small: raise the working scale' : ''}`);
   drawDataPreview(); dataSent = false;
 }
 function drawDataPreview() {
@@ -190,7 +202,7 @@ const baseName = (n) => n.replace(/\.[^.]+$/, '');
 async function predictAt(bmp, scale, gtFile) {
   const W = Math.max(16, Math.round(bmp.width * scale)), H = Math.max(16, Math.round(bmp.height * scale));
   const rgb = rgbaToRGB(bitmapRGB(bmp, W, H, true));
-  let gt = null, sem = false; if (gtFile) { const mb = await createImageBitmap(gtFile); const g = gtFromMask(mb, W, H); gt = g.ids; sem = g.semantic; }
+  let gt = null, sem = false; if (gtFile) { const mb = await blobToBitmap(gtFile); const g = gtFromMask(mb, W, H); gt = g.ids; sem = g.semantic; }
   let r;
   if ((S_.cfg || {}).kind === 'yolo') {
     if (!RG.ok) throw new Error('this YOLO model runs on the remote GPU — start or connect it in step 2');
@@ -204,12 +216,13 @@ async function predictAt(bmp, scale, gtFile) {
 }
 // score a scale without ground truth: confident ear pixels, and predicted ears close to the size the model was trained on
 async function runTest() {
+  S_.testSkipped = [];
   if (!S_.hasModel) { status('teStatus', 'Train or load a model first.'); return; } if (!testFiles.imgs.length) { status('teStatus', 'Add test images first.'); return; }
   await ensureTF(); S_.busy = true; setBusyUI(true); const host = $('teGallery'); host.innerHTML = ''; S_.tests = [];
   const cfg = S_.cfg || {};
   try {
     for (let i = 0; i < testFiles.imgs.length; i++) {
-      const f = testFiles.imgs[i]; const bmp = await createImageBitmap(f); const gtFile = testFiles.masks.get(baseName(f.name));
+      const f = testFiles.imgs[i]; let bmp; try { bmp = await blobToBitmap(f); } catch (e) { S_.testSkipped = (S_.testSkipped || []).concat(f.name); host.appendChild(card(document.createElement('canvas'), f.name, 'skipped: ' + e.message)); continue; } const gtFile = testFiles.masks.get(baseName(f.name));
       // same pipeline as training: the model's working scale, corrected for this image's ground resolution
       const g = await testGsd(f, cfg); let sc = (cfg.inputScale || T.scale) * (cfg.trainGsdMM ? g.gsd / cfg.trainGsdMM : 1);
       sc = clamp(sc, 0.05, 2); while (bmp.width * sc * bmp.height * sc > 9e6) sc *= 0.9;
@@ -218,10 +231,11 @@ async function runTest() {
       const rec = { name: f.name, W: p.W, H: p.H, w0: bmp.width, h0: bmp.height, lab: p.lab, n: p.n, ms: p.ms, m, scale: p.scale }; S_.tests.push(rec);
       host.appendChild(card(overlay(p.rgb, p.W, p.H, p.lab, p.n, p.gt), f.name, `${p.n} ears at ×${p.scale.toFixed(2)}${m ? ` · ${m.nGt} true · F1 ${pct(m.F1)} · IoU ${pct(m.iou)}` : ''} · ${p.ms.toFixed(0)} ms · ${tried[0]}`));
     }
+    if (!S_.tests.length) throw new Error('none of the test images could be decoded — use PNG or JPEG files');
     const withGt = S_.tests.filter(t => t.m); const tot = S_.tests.reduce((s, t) => s + t.n, 0);
     let html = `<tr><th>Images</th><th>Ears predicted</th><th>Mean per image</th><th>Mean inference</th></tr><tr><td>${S_.tests.length}</td><td>${tot}</td><td>${(tot / S_.tests.length).toFixed(1)}</td><td>${(S_.tests.reduce((s, t) => s + t.ms, 0) / S_.tests.length).toFixed(0)} ms</td></tr>`;
     if (withGt.length) { const a = aggregate(withGt.map(t => t.m)); html += `<tr><th>Pixel IoU</th><th>Dice</th><th>F1 (IoU≥0.5)</th><th>Count MAE · RMSE · R²</th></tr><tr><td>${pct(a.iou)}</td><td>${pct(a.dice)}</td><td>${pct(a.F1)} (P ${pct(a.P)}, R ${pct(a.R)})</td><td>${a.mae.toFixed(1)} · ${a.rmse.toFixed(1)} · ${isNaN(a.r2) ? '–' : a.r2.toFixed(2)}</td></tr>`; if (withGt.some(t => t.m.semantic)) html += `<tr><td colspan="4" class="note">Ground truth given as semantic masks: true instances were taken as connected regions, so touching ears count as one — instance scores are a lower bound.</td></tr>`; }
-    $('teTable').innerHTML = html; $('teSave').disabled = false; const emptyGt = withGt.length && withGt.every(t => t.m.nGt === 0); status('teStatus', `Done${withGt.length ? ` — ${withGt.length} image(s) scored against your masks${emptyGt ? ' (note: these masks contain no labelled ears, so accuracy cannot be measured — only false positives are counted)' : ''}` : ' — add masks with the same file names to get accuracy scores'}.`);
+    $('teTable').innerHTML = html; $('teSave').disabled = false; const emptyGt = withGt.length && withGt.every(t => t.m.nGt === 0); status('teStatus', `${S_.testSkipped.length ? `Skipped ${S_.testSkipped.length} unreadable file(s). ` : ''}Done${withGt.length ? ` — ${withGt.length} image(s) scored against your masks${emptyGt ? ' (note: these masks contain no labelled ears, so accuracy cannot be measured — only false positives are counted)' : ''}` : ' — add masks with the same file names to get accuracy scores'}.`);
   } catch (e) { console.error(e); status('teStatus', 'Testing failed: ' + e.message); }
   S_.busy = false; setBusyUI(false);
 }

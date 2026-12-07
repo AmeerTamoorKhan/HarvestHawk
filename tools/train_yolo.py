@@ -85,7 +85,11 @@ def _init(srcs, root, scale):
 
 def _convert(task):
     si, base, split = task
-    rgb, ids, gsd = _W['srcs'][si].load(base); scale = _W['scale']; root = _W['root']
+    try:
+        rgb, ids, gsd = _W['srcs'][si].load(base)
+    except Exception as e:
+        return ('skip', base, str(e))
+    scale = _W['scale']; root = _W['root']
     W, H = rgb.size; w, h = max(32, round(W * scale)), max(32, round(H * scale))
     if (w, h) != (W, H):
         rgb = rgb.resize((w, h), Image.BILINEAR)
@@ -105,7 +109,10 @@ def build_dataset(srcs, root, scale=0.0, val=0.15, seed=1, log=print):
     S = [Source(p) for p in srcs]
     tasks = [(si, b) for si, s_ in enumerate(S) for b in s_.bases]
     if not tasks: raise ValueError('No images/ + instances/ pairs found in the dataset.')
-    probe = [S[si].load(b)[1] for si, b in tasks[:: max(1, len(tasks) // 12)][:12]]
+    probe = []
+    for si, b in tasks[:: max(1, len(tasks) // 12)][:12]:
+        try: probe.append(S[si].load(b)[1])
+        except Exception: pass
     e0 = np.nanmedian([ear_size(x) for x in probe])
     if not scale: scale = float(np.clip(round(EAR_TARGET / e0 * 20) / 20, 0.25, 2.0))
     random.Random(seed).shuffle(tasks); nv = max(1, round(len(tasks) * val))
@@ -115,17 +122,21 @@ def build_dataset(srcs, root, scale=0.0, val=0.15, seed=1, log=print):
     n_proc = max(1, min(16, os.cpu_count() or 2)); res = []; t0 = time.time()
     log(f'converting {len(jobs)} images to YOLO format on {n_proc} CPU cores (scale x{scale:.2f})…')
     with get_context('fork').Pool(n_proc, initializer=_init, initargs=(srcs, root, scale)) as pool:
+        skipped = []
         for k, r in enumerate(pool.imap_unordered(_convert, jobs, chunksize=8), 1):
+            if r[0] == 'skip': skipped.append(r[1]); continue
             res.append(r)
             if k % 250 == 0 or k == len(jobs):
                 el = time.time() - t0; log(f'converted {k}/{len(jobs)} · {el:.0f} s, ~{el / k * (len(jobs) - k):.0f} s left')
+    if skipped: log(f'skipped {len(skipped)} unreadable image(s), e.g. {skipped[0]}')
+    if not res: raise ValueError('none of the images could be read')
     with open(f'{root}/data.yaml', 'w') as f:
         f.write(f'path: {root}\ntrain: images/train\nval: images/val\nnames:\n  0: ear\n')
     sizes = [r[0] for r in res]; gsds = sorted(r[2] for r in res if r[2])
     imgsz = int(min(MAX_IMGSZ, math.ceil(max(sizes) / 32) * 32))
-    info = dict(scale=scale, imgsz=imgsz, earPx=float(np.nanmedian([r[1] for r in res])), n=len(jobs), nVal=nv,
+    info = dict(scale=scale, imgsz=imgsz, earPx=float(np.nanmedian([r[1] for r in res])), n=len(res), nVal=nv,
                 trainGsdMM=(gsds[len(gsds) // 2] if gsds else None))
-    log(f"{len(jobs)} images ({len(jobs) - nv} train / {nv} val) · image size {imgsz} · median ear {info['earPx']:.1f} px")
+    log(f"{len(res)} images ({len(res) - nv} train / {nv} val) · image size {imgsz} · median ear {info['earPx']:.1f} px")
     return info
 
 

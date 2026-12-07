@@ -43,8 +43,11 @@ def read_zip(path):
         if mk in names:
             try: gsd = json.loads(rd(mk))['camera']['gsd_ground_mm']
             except Exception: pass
-        rgb = np.asarray(Image.open(io.BytesIO(rd(k))).convert('RGB'))
-        m = np.asarray(Image.open(io.BytesIO(rd(ins))).convert('RGB')).astype(np.uint32)
+        try:
+            rgb = np.asarray(Image.open(io.BytesIO(rd(k))).convert('RGB'))
+            m = np.asarray(Image.open(io.BytesIO(rd(ins))).convert('RGB')).astype(np.uint32)
+        except Exception as e:
+            print(f'skipping unreadable {base}: {e}', flush=True); continue
         ids = m[..., 0] | (m[..., 1] << 8) | (m[..., 2] << 16)
         out.append(dict(name=base, rgb=rgb, ids=ids, gsd=gsd))
     return out
