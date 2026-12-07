@@ -30,6 +30,7 @@ import argparse, getpass, hmac, json, threading, os, re, shutil, subprocess, sys
 
 SESSION = 'harvesthawk'
 REPO = 'https://github.com/AmeerTamoorKhan/HarvestHawk'
+DEFAULT_SITE = 'https://harvest-hawk.atkhan.info'
 
 REMOTE = r'''
 import os, re, subprocess, sys, threading, time
@@ -115,7 +116,7 @@ def up(a):
     print(f'Address: {url}')
     print('Paste it into HarvestHawk → Train & test → Remote GPU, enter the password, Connect.')
     print('=' * 64 + '\n', flush=True)
-    site = a.site or os.environ.get('HH_SITE')
+    site = a.site or os.environ.get('HH_SITE') or DEFAULT_SITE
     if site:
         webbrowser.open(site.rstrip('/') + '/#gpu=' + url)
     # follow the server and keep the session in use until Ctrl-C
@@ -175,7 +176,7 @@ def keepalive():
 
 def agent(a):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-    allowed = {o.rstrip('/') for o in (a.site or os.environ.get('HH_SITE') or '').split(',') if o}
+    allowed = {o.rstrip('/') for o in (a.site or os.environ.get('HH_SITE') or DEFAULT_SITE).split(',') if o}
     allowed = {re.match(r'https?://[^/]+', o).group(0) for o in allowed if re.match(r'https?://[^/]+', o)}
 
     class H(BaseHTTPRequestHandler):
@@ -237,8 +238,7 @@ PLIST = os.path.expanduser('~/Library/LaunchAgents/com.harvesthawk.gpu.plist')
 
 
 def install(a):
-    site = a.site or os.environ.get('HH_SITE')
-    if not site: sys.exit('Give your HarvestHawk address:  hh_gpu.py install --site https://…')
+    site = a.site or os.environ.get('HH_SITE') or DEFAULT_SITE
     if sys.platform != 'darwin': sys.exit('install sets up a macOS login item; on Linux run  hh_gpu.py agent --site …  (e.g. as a systemd user service).')
     col = shutil.which('colab')
     if not col: sys.exit('Install the Colab CLI first:  uv tool install google-colab-cli   then sign in once with  colab sessions')
