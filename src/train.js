@@ -14,7 +14,7 @@ let tf = null; // only a flag on the page: TensorFlow.js runs in the worker
 
 const T = { // training / test settings (all documented in the Docs tab)
   source: 'session', valFrac: 0.15, scale: 0.5, crop: 256, width: 16, epochs: 20, batch: 8, lr: 0.002, aug: 0.6, earBias: 0.7,
-  thrFg: 0.5, thrB: 0.5, minArea: 6, backend: 'auto', model: 'unet', yoloSize: 's', testSettings: 'auto', arch: 'conv', scaleJit: 0.5, maxSteps: 150, autoScale: true, testGsd: 1.5, testMode: 'sweep', cam: 'mavic3', alt: 10, seed: 1
+  thrFg: 0.5, thrB: 0.5, minArea: 6, backend: 'auto', model: 'unet', yoloSize: 's', gsdMode: 'auto', arch: 'conv', scaleJit: 0.5, maxSteps: 150, autoScale: true, testGsd: 1.5, testMode: 'sweep', cam: 'mavic3', alt: 10, seed: 1
 };
 const S_ = { samples: [], train: [], val: [], model: null, cfg: null, hist: [], stop: false, busy: false, tests: [], trainGsd: null, cls: 'wheat' };
 
@@ -196,30 +196,24 @@ async function predictAt(bmp, scale, gtFile) {
   return { W, H, rgb, gt, lab: r.lab, n: r.n, ms: r.ms, m: r.m, conf: r.conf, size: median([...cnt.values()].map(Math.sqrt)), scale };
 }
 // score a scale without ground truth: confident ear pixels, and predicted ears close to the size the model was trained on
-function sweepScore(p, earPx) { if (!p.n) return -1; const sz = isFinite(p.size) && earPx ? Math.abs(Math.log(p.size / earPx)) : 0; return p.conf - 0.35 * sz; }
 async function runTest() {
   if (!S_.hasModel) { status('teStatus', 'Train or load a model first.'); return; } if (!testFiles.imgs.length) { status('teStatus', 'Add test images first.'); return; }
   await ensureTF(); S_.busy = true; setBusyUI(true); const host = $('teGallery'); host.innerHTML = ''; S_.tests = [];
-  const cfg = S_.cfg || {}; const base = (cfg.inputScale || T.scale) * (cfg.trainGsdMM ? T.testGsd / cfg.trainGsdMM : 1);
-  const factors = T.testMode === 'sweep' ? [0.5, 0.7, 1, 1.4, 2] : [1];
+  const cfg = S_.cfg || {};
   try {
     for (let i = 0; i < testFiles.imgs.length; i++) {
       const f = testFiles.imgs[i]; const bmp = await createImageBitmap(f); const gtFile = testFiles.masks.get(baseName(f.name));
-      let best = null, tried = [];
-      for (const k of factors) {
-        const sc = clamp(base * k, 0.08, 2); if (bmp.width * sc < 32 || bmp.width * sc * bmp.height * sc > 9e6) continue;
-        status('teStatus', `Predicting ${i + 1} / ${testFiles.imgs.length} at scale ×${sc.toFixed(2)}…`); await new Promise(r => setTimeout(r, 0));
-        const p = await predictAt(bmp, sc, gtFile); p.score = sweepScore(p, cfg.earPx); tried.push(`×${sc.toFixed(2)}: ${p.n}`);
-        if (!best || p.score > best.score) best = p;
-      }
-      const p = best; const m = p.m;
+      // same pipeline as training: the model's working scale, corrected for this image's ground resolution
+      const g = await testGsd(f, cfg); let sc = (cfg.inputScale || T.scale) * (cfg.trainGsdMM ? g.gsd / cfg.trainGsdMM : 1);
+      sc = clamp(sc, 0.05, 2); while (bmp.width * sc * bmp.height * sc > 9e6) sc *= 0.9;
+      status('teStatus', `Predicting ${i + 1} / ${testFiles.imgs.length} (${g.gsd.toFixed(2)} mm/px ${g.src} → scale ×${sc.toFixed(2)})…`); await new Promise(r => setTimeout(r, 0));
+      const p = await predictAt(bmp, sc, gtFile); const m = p.m; const tried = [`${g.gsd.toFixed(2)} mm/px (${g.src})`];
       const rec = { name: f.name, W: p.W, H: p.H, w0: bmp.width, h0: bmp.height, lab: p.lab, n: p.n, ms: p.ms, m, scale: p.scale }; S_.tests.push(rec);
-      host.appendChild(card(overlay(p.rgb, p.W, p.H, p.lab, p.n, p.gt), f.name, `${p.n} ears at ×${p.scale.toFixed(2)}${m ? ` · ${m.nGt} true · F1 ${pct(m.F1)} · IoU ${pct(m.iou)}` : ''} · ${p.ms.toFixed(0)} ms${factors.length > 1 ? ` · tried ${tried.join(', ')}` : ''}`));
+      host.appendChild(card(overlay(p.rgb, p.W, p.H, p.lab, p.n, p.gt), f.name, `${p.n} ears at ×${p.scale.toFixed(2)}${m ? ` · ${m.nGt} true · F1 ${pct(m.F1)} · IoU ${pct(m.iou)}` : ''} · ${p.ms.toFixed(0)} ms · ${tried[0]}`));
     }
     const withGt = S_.tests.filter(t => t.m); const tot = S_.tests.reduce((s, t) => s + t.n, 0);
     let html = `<tr><th>Images</th><th>Ears predicted</th><th>Mean per image</th><th>Mean inference</th></tr><tr><td>${S_.tests.length}</td><td>${tot}</td><td>${(tot / S_.tests.length).toFixed(1)}</td><td>${(S_.tests.reduce((s, t) => s + t.ms, 0) / S_.tests.length).toFixed(0)} ms</td></tr>`;
     if (withGt.length) { const a = aggregate(withGt.map(t => t.m)); html += `<tr><th>Pixel IoU</th><th>Dice</th><th>F1 (IoU≥0.5)</th><th>Count MAE · RMSE · R²</th></tr><tr><td>${pct(a.iou)}</td><td>${pct(a.dice)}</td><td>${pct(a.F1)} (P ${pct(a.P)}, R ${pct(a.R)})</td><td>${a.mae.toFixed(1)} · ${a.rmse.toFixed(1)} · ${isNaN(a.r2) ? '–' : a.r2.toFixed(2)}</td></tr>`; if (withGt.some(t => t.m.semantic)) html += `<tr><td colspan="4" class="note">Ground truth given as semantic masks: true instances were taken as connected regions, so touching ears count as one — instance scores are a lower bound.</td></tr>`; }
-    if (factors.length > 1 && cfg.trainGsdMM) { const sc = median(S_.tests.map(t => t.scale)); html += `<tr><td colspan="4" class="note">Scale sweep: best median scale ×${sc.toFixed(2)}, i.e. your images behave like ${(cfg.trainGsdMM * sc / (cfg.inputScale || 1)).toFixed(2)} mm/px relative to training — set this as the ground resolution and switch to fixed scale for consistent counts.</td></tr>`; }
     $('teTable').innerHTML = html; $('teSave').disabled = false; const emptyGt = withGt.length && withGt.every(t => t.m.nGt === 0); status('teStatus', `Done${withGt.length ? ` — ${withGt.length} image(s) scored against your masks${emptyGt ? ' (note: these masks contain no labelled ears, so accuracy cannot be measured — only false positives are counted)' : ''}` : ' — add masks with the same file names to get accuracy scores'}.`);
   } catch (e) { console.error(e); status('teStatus', 'Testing failed: ' + e.message); }
   S_.busy = false; setBusyUI(false);
@@ -270,8 +264,8 @@ async function benchmark() {
 // ------------------------------------------------------------ UI wiring
 function syncInputs() { S_.syncing = true; try { syncInputs_(); } finally { S_.syncing = false; } }
 function syncInputs_() { for (const [id, key] of BIND) { const el = $(id); if (!el) continue; if (el.type === 'checkbox') el.checked = T[key]; else el.value = T[key]; el.dispatchEvent(new Event('input')); } }
-const BIND = [['trValFrac', 'valFrac'], ['trScale', 'scale'], ['trCrop', 'crop'], ['trWidth', 'width'], ['trEpochs', 'epochs'], ['trBatch', 'batch'], ['trLr', 'lr'], ['trAug', 'aug'], ['trEarBias', 'earBias'], ['trThrFg', 'thrFg'], ['trThrB', 'thrB'], ['trMinA', 'minArea'], ['teGsd', 'testGsd'], ['trBackend', 'backend'], ['trArch', 'arch'], ['trScaleJit', 'scaleJit'], ['trMaxSteps', 'maxSteps'], ['trAutoScale', 'autoScale'], ['teMode', 'testMode'], ['teCam', 'cam'], ['teAlt', 'alt'], ['trModel', 'model'], ['trYoloSize', 'yoloSize'], ['teSettings', 'testSettings']];
-const FMT = { valFrac: v => Math.round(v * 100) + ' %', scale: v => '×' + (+v).toFixed(2), crop: v => v + ' px', width: v => v + ' base filters', epochs: v => v, batch: v => v, lr: v => (+v).toExponential(1), aug: v => Math.round(v * 100) + ' %', earBias: v => Math.round(v * 100) + ' %', thrFg: v => (+v).toFixed(2), thrB: v => (+v).toFixed(2), minArea: v => v + ' px', testGsd: v => (+v).toFixed(2) + ' mm/px', backend: v => v, arch: v => v, scaleJit: v => '±' + Math.round(v * 100) + ' %', maxSteps: v => v + ' steps', autoScale: v => v, testMode: v => v, cam: v => v, alt: v => (+v).toFixed(1) + ' m', model: v => v, yoloSize: v => v, testSettings: v => v };
+const BIND = [['trValFrac', 'valFrac'], ['trScale', 'scale'], ['trCrop', 'crop'], ['trWidth', 'width'], ['trEpochs', 'epochs'], ['trBatch', 'batch'], ['trLr', 'lr'], ['trAug', 'aug'], ['trEarBias', 'earBias'], ['trThrFg', 'thrFg'], ['trThrB', 'thrB'], ['trMinA', 'minArea'], ['teGsd', 'testGsd'], ['trBackend', 'backend'], ['trArch', 'arch'], ['trScaleJit', 'scaleJit'], ['trMaxSteps', 'maxSteps'], ['trAutoScale', 'autoScale'], ['teGsdMode', 'gsdMode'], ['teCam', 'cam'], ['teAlt', 'alt'], ['trModel', 'model'], ['trYoloSize', 'yoloSize']];
+const FMT = { valFrac: v => Math.round(v * 100) + ' %', scale: v => '×' + (+v).toFixed(2), crop: v => v + ' px', width: v => v + ' base filters', epochs: v => v, batch: v => v, lr: v => (+v).toExponential(1), aug: v => Math.round(v * 100) + ' %', earBias: v => Math.round(v * 100) + ' %', thrFg: v => (+v).toFixed(2), thrB: v => (+v).toFixed(2), minArea: v => v + ' px', testGsd: v => (+v).toFixed(2) + ' mm/px', backend: v => v, arch: v => v, scaleJit: v => '±' + Math.round(v * 100) + ' %', maxSteps: v => v + ' steps', autoScale: v => v, gsdMode: v => v, cam: v => v, alt: v => (+v).toFixed(1) + ' m', model: v => v, yoloSize: v => v };
 // ---------------- remote GPU (tools/colab_gpu.ipynb · tools/gpu_server.py)
 const RG = { url: '', key: '', ok: false, polling: false, logLen: 0 };
 try { RG.url = localStorage.getItem('hh_rg_url') || ''; } catch { }
@@ -345,7 +339,7 @@ async function rgTrain() {
       const done = Math.min(blob.size, (i + 1) * CH) / 1e6, sec = (performance.now() - t0) / 1000;
       status('rgInfo', `Uploading dataset ${done.toFixed(0)} / ${(blob.size / 1e6).toFixed(0)} MB (${(done / sec).toFixed(1)} MB/s)…`);
     }
-    const settings = { model: T.model, size: T.yoloSize, width: T.width, epochs: T.epochs, steps: Math.max(T.maxSteps, 300), batch: T.model === 'yolo' ? Math.max(T.batch, 8) : Math.max(T.batch, 16), crop: T.crop, lr: T.lr, aug: T.aug, scale_jit: T.scaleJit, ear_bias: T.earBias, val: T.valFrac, label: S_.cls, seed: T.seed, scale: T.autoScale ? 0 : T.scale };
+    const settings = { model: T.model, size: T.yoloSize, width: T.width, epochs: T.epochs, steps: Math.max(T.maxSteps, 300), batch: T.model === 'yolo' ? Math.max(T.batch, 8) : Math.max(T.batch, 16), crop: T.crop, lr: T.lr, aug: T.aug, scale_jit: T.scaleJit, ear_bias: T.earBias, val: T.valFrac, label: S_.cls, seed: T.seed, scale: T.model === 'yolo' || T.autoScale ? 0 : T.scale };
     await rgFetch('/train', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings }) });
     S_.hist = []; drawTrainChart(); RG.logLen = 0; status('rgInfo', 'Training on the remote GPU…'); rgPoll();
   } catch (e) { status('rgInfo', 'Remote training failed: ' + e.message); S_.busy = false; setBusyUI(false); rgUI(); }
@@ -373,29 +367,49 @@ async function rgPoll() {
 }
 // ---------------- model choice, automatic test settings
 function modelUI() {
-  const y = T.model === 'yolo'; $('trYoloRow').hidden = !y; $('trArchRow').hidden = y; $('trRun').disabled = y || S_.busy;
+  const y = T.model === 'yolo'; $('trYoloRow').hidden = !y; document.querySelectorAll('.unet-only').forEach(el => el.hidden = y); $('trRun').disabled = y || S_.busy;
   $('trModelNote').textContent = y ? 'YOLO26-seg (Ultralytics, COCO-pretrained, fine-tuned here) trains and tests on the remote GPU. Images are scaled so the median ear is about 16 px. Licence: AGPL-3.0.' : 'Small U-Net (≈0.1 M parameters) for CPUs and edge devices; trains here or on the remote GPU and tests in this browser.';
   const ky = (S_.cfg || {}).kind === 'yolo';
   $('thrFgLbl').textContent = ky ? 'Confidence threshold' : 'Ear threshold'; $('thrBRow').hidden = ky;
   $('lgB').textContent = y ? 'Mask mAP50' : 'Pixel IoU'; $('lgY').textContent = y ? 'Mask mAP50-95' : 'Panoptic quality'; $('lgG').hidden = y;
 }
-// test settings follow the model and the flight plan it was trained on, unless the user switches to manual
+// Testing reuses the training pipeline: the model's own scale and thresholds always apply.
+// The only thing that can differ is the ground resolution of the real images.
 function applyModelSettings() {
-  const c = S_.cfg || {}; if (T.testSettings !== 'auto' || !S_.hasModel) { testAutoNote(); return; }
+  const c = S_.cfg || {}; if (!S_.hasModel) { testAutoNote(); return; }
   if (c.kind === 'yolo') { T.thrFg = c.conf ?? 0.25; T.minArea = c.minArea ?? 4; }
   else if (c.thrFg != null) { T.thrFg = c.thrFg; T.thrB = c.thrB; T.minArea = c.minArea; }
-  if (c.trainGsdMM) T.testGsd = Math.round(c.trainGsdMM * 100) / 100;
-  T.testMode = 'fixed'; syncInputs(); testAutoNote();
+  syncInputs(); testAutoNote();
+}
+// ground resolution of one test image: DJI metadata (altitude + camera) → else the training flight plan
+const CAM_MODELS = [[/\bM3E\b|\bM3M\b|Mavic ?3 ?E|Mavic ?3 ?M|\bL2\b/i, 'mavic3'], [/FC6310|FC6360|Phantom ?4/i, 'p4rtk'], [/\bM3T\b|Mavic ?3 ?T/i, 'm3t'], [/\bM30T?\b/i, 'm30'], [/ZenmuseP1|Zenmuse ?P1/i, 'p1_35'], [/FC3582|FC8482|Mini ?[34]/i, 'mini']];
+async function droneMeta(file) {
+  try {
+    const txt = new TextDecoder('latin1').decode(await file.slice(0, 262144).arrayBuffer());
+    const alt = /drone-dji:RelativeAltitude="?\+?(-?[\d.]+)/.exec(txt); if (!alt) return null;
+    const cam = CAM_MODELS.find(([re]) => re.test(txt)); const a = +alt[1]; if (!(a > 0.5)) return null;
+    return { alt: a, cam: cam ? cam[1] : null };
+  } catch { return null; }
+}
+async function testGsd(file, cfg) {
+  if (T.gsdMode === 'value') return { gsd: T.testGsd, src: 'entered' };
+  if (T.gsdMode === 'camera') return { gsd: CAMS[T.cam][1] * T.alt, src: `${CAMS[T.cam][0].split(' (')[0]} at ${T.alt} m` };
+  const md = await droneMeta(file);
+  if (md && md.cam) return { gsd: CAMS[md.cam][1] * md.alt, src: `metadata: ${md.alt.toFixed(1)} m, ${CAMS[md.cam][0].split(' (')[0]}` };
+  if (cfg.trainGsdMM) return { gsd: cfg.trainGsdMM, src: 'training flight plan' };
+  return { gsd: T.testGsd, src: 'default' };
 }
 function testAutoNote() {
   const c = S_.cfg || {}, el = $('teAuto'); if (!el) return;
-  if (!S_.hasModel) { el.textContent = 'Train or load a model — its settings are then applied here.'; return; }
-  el.textContent = T.testSettings === 'auto'
-    ? `Using the model’s settings: ${c.kind === 'yolo' ? `${c.model || 'YOLO'} · confidence ${T.thrFg}` : `U-Net · ear ${T.thrFg} / boundary ${T.thrB}`} · min. ${T.minArea} px · test images flown like the training survey (${c.trainGsdMM ? c.trainGsdMM.toFixed(2) + ' mm/px' : 'resolution unknown — set it below'}) → scale ×${((c.inputScale || 1) * (c.trainGsdMM ? T.testGsd / c.trainGsdMM : 1)).toFixed(2)}. Different camera or altitude? Use the calculator or switch to Manual.`
-    : 'Manual: the resolution, scale mode and thresholds below are used as set.';
+  $('teCamBox').hidden = T.gsdMode !== 'camera'; $('teValBox').hidden = T.gsdMode !== 'value';
+  if (!S_.hasModel) { el.textContent = 'Train or load a model first — its scale and thresholds are applied here automatically.'; return; }
+  const plan = c.trainGsdMM ? `${c.trainGsdMM.toFixed(2)} mm/px` : 'unknown';
+  el.textContent = T.gsdMode === 'auto'
+    ? `Per image: altitude and camera from the photo’s DJI metadata; without metadata (e.g. crops), the training flight plan (${plan}) is assumed. Then scaled like training (model scale ×${(c.inputScale || 1).toFixed(2)}).`
+    : T.gsdMode === 'camera' ? `${(CAMS[T.cam][1] * T.alt).toFixed(2)} mm/px for every image (training flight plan: ${plan}).` : `Every image at ${T.testGsd.toFixed(2)} mm/px (training flight plan: ${plan}).`;
 }
-function toManual() { if (T.testSettings === 'auto') { T.testSettings = 'manual'; syncInputs(); testAutoNote(); } }
 function bind() {
+  const camSel = $('teCam'); if (!camSel.options.length) for (const [k, [name]] of Object.entries(CAMS)) { const o = document.createElement('option'); o.value = k; o.textContent = name; camSel.appendChild(o); }
   for (const [id, key] of BIND) { const el = $(id); if (!el) continue; const out = el.parentElement.querySelector('output'); if (el.type === 'checkbox') el.checked = !!T[key]; else el.value = T[key]; const upd = () => { const v = el.type === 'checkbox' ? el.checked : el.tagName === 'SELECT' ? el.value : +el.value; T[key] = v; if (out) out.textContent = FMT[key](v); }; upd(); el.addEventListener(el.tagName === 'SELECT' || el.type === 'checkbox' ? 'change' : 'input', upd); }
   $('trBackend').addEventListener('change', async () => { if (!worker || S_.busy) return; worker.postMessage({ cmd: 'backend', url: TF_URL, gpuUrl: GPU_URL, backend: T.backend }); });
   const lab = $('trClass'); for (const [k, l] of Object.entries(HH.LABELS)) { const o = document.createElement('option'); o.value = k; o.textContent = l.name; lab.appendChild(o); } lab.onchange = () => { S_.cls = lab.value; };
@@ -413,15 +427,13 @@ function bind() {
   $('rgTrain').onclick = rgTrain; $('rgStop').onclick = async () => { try { await rgFetch('/stop', { method: 'POST' }); status('rgInfo', 'Stopping after the current step — the best weights so far will be downloaded…'); } catch (e) { status('rgInfo', e.message); } };
   rgUI();
   $('trModel').addEventListener('change', () => { if (T.model === 'yolo' && T.epochs < 40) { T.epochs = 60; syncInputs(); } modelUI(); });
-  $('teSettings').addEventListener('change', applyModelSettings);
-  for (const id of ['teGsd', 'teMode', 'trThrFg', 'trThrB', 'trMinA']) $(id).addEventListener('input', () => { if (!S_.syncing) toManual(); });
-  $('teMode').addEventListener('change', () => { if (!S_.syncing) toManual(); });
+  for (const id of ['teGsdMode', 'teCam']) $(id).addEventListener('change', testAutoNote);
+  for (const id of ['teAlt', 'teGsd']) $(id).addEventListener('input', testAutoNote);
+  $('thrReset').onclick = (e) => { e.preventDefault(); applyModelSettings(); };
   modelUI(); testAutoNote();
   $('teRun').onclick = runTest; $('teSave').onclick = savePredictions; $('mdSave').onclick = saveModel; $('mdBench').onclick = benchmark;
   $('mdLoad').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) { try { await loadModel(f); } catch (err) { status('modelInfo', 'Could not load model: ' + err.message); } } };
-  const camSel = $('teCam'); for (const [k, [name]] of Object.entries(CAMS)) { const o = document.createElement('option'); o.value = k; o.textContent = name; camSel.appendChild(o); } camSel.value = T.cam;
-  $('teGsdCalc').onclick = () => { T.testGsd = Math.round(CAMS[T.cam][1] * T.alt * 100) / 100; syncInputs(); toManual(); };
-  $('teGsdFromMatch').onclick = () => { T.testGsd = HH.view.matchGsd; syncInputs(); toManual(); };
+  $('teGsdFromMatch').onclick = () => { T.testGsd = HH.view.matchGsd; syncInputs(); testAutoNote(); };
   new ResizeObserver(drawTrainChart).observe($('trChart')); drawTrainChart(); setBusyUI(false);
   HH.onTab = (t) => { if (t === 'train') { ensureTF().catch(e => status('trStatus', e.message)); if (HH.dataset.length && !S_.samples.length) status('dataStatus', `${HH.dataset.length} images captured in this session — click “Use this session's captures”.`); } };
 }
