@@ -1277,7 +1277,7 @@ buildField();
 { const i = W.findIndex(d => d.date.getUTCMonth() === 5 && d.date.getUTCDate() === 20); gIdx = i > 0 ? i : 300; view.campFrom = W.findIndex(d => d.date.getUTCMonth() === 4 && d.date.getUTCDate() === 25); view.campTo = W.findIndex(d => d.date.getUTCMonth() === 7 && d.date.getUTCDate() === 5); ['cFrom', 'cTo'].forEach(id => { $(id).max = W.length - 1; }); $('cFrom').value = view.campFrom; $('cTo').value = view.campTo; $('cFrom').dispatchEvent(new Event('input')); $('cTo').dispatchEvent(new Event('input')); }
 if (innerWidth < 600) { document.querySelector('.hud.a').classList.add('mini'); $('hudBtn').textContent = 'More'; }
 selectPlot(7, false); setDay(gIdx); renderEvents(); setCamMode('orbit'); setDroneUI(); showMission(); updateDatasetUI(); resize(); loop();
-window.HH = Object.assign(window.HH || {}, { dataset, saveFile, LABELS, view, S });
+window.HH = Object.assign(window.HH || {}, { dataset, saveFile, LABELS, view, S, setTab });
 function setTab(t) {
   document.body.dataset.tab = t; document.querySelectorAll('[data-tab-btn]').forEach(b => b.setAttribute('aria-selected', b.dataset.tabBtn === t));
   if (t === 'sim') { resize(); clock.getDelta(); } if (window.HH.onTab) window.HH.onTab(t);
@@ -1285,5 +1285,5 @@ function setTab(t) {
 }
 document.querySelectorAll('[data-tab-btn]').forEach(b => b.onclick = () => setTab(b.dataset.tabBtn));
 window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (['train', 'docs'].includes(h)) setTab(h); });
-{ const h = location.hash.slice(1); setTab(['train', 'docs'].includes(h) ? h : 'sim'); }
+{ const h = location.hash.slice(1); if (/^gpu=/.test(h)) window.__hhGpu = h; setTab(['train', 'docs'].includes(h) ? h : /^gpu=/.test(h) ? 'train' : 'sim'); }
 window.__fs = { setTab, loadReal, runMatch, realImgs, captureImpostor, frame, dcamPose, showMission, view, gcfg, plots, D, camera, renderer, scene, setDay, setCamMode, selectPlot, runMission, capture, flushAll, buildField, dataset, takeoff, downloadDataset, renderOnce: () => { scheduler(1e9); updateShadowCam(); renderer.render(scene, camera); }, get gIdx() { return gIdx; }, controls };

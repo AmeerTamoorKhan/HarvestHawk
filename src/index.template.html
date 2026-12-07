@@ -315,7 +315,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       <p class="note" id="modelInfo"></p>
       <div class="rgbox">
        <h4><span id="rgLock" aria-hidden="true">🔒</span> Remote GPU (Google Colab)</h4>
-       <p class="note">Train on a Colab GPU instead of this computer: open <a href="https://colab.research.google.com/github/AmeerTamoorKhan/HarvestHawk/blob/main/tools/colab_gpu.ipynb" target="_blank" rel="noopener">the HarvestHawk Colab notebook</a> with your Google account, select a GPU runtime and run all cells, then paste the address it prints.</p>
+       <p class="note">Train on a Colab GPU instead of this computer. From a terminal (Colab CLI, no notebook tab): <code>python3 tools/hh_gpu.py up --site &lt;this page’s address&gt;</code> — the address is filled in for you. Or open <a href="https://colab.research.google.com/github/AmeerTamoorKhan/HarvestHawk/blob/main/tools/colab_gpu.ipynb" target="_blank" rel="noopener">the Colab notebook</a>, run all cells and paste the address it prints.</p>
        <label class="row select"><span>Server address</span><input id="rgUrl" type="url" placeholder="https://….trycloudflare.com" autocomplete="off" spellcheck="false"></label>
        <label class="row select"><span>GPU password</span><input id="rgKey" type="password" autocomplete="current-password"></label>
        <div class="btns"><button class="btn ghost" id="rgConnect">Connect</button><button class="btn" id="rgTrain" disabled>Train on remote GPU</button><button class="btn ghost" id="rgStop" disabled>Stop</button></div>
