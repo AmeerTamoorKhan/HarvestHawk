@@ -65,7 +65,8 @@
       ['Random time of day per photo', 'on/off', 'Picks 8–17 h for each photo: varies sun angle and shadows (domain randomisation).'],
       ['Show drone camera feed', 'on/off', 'Picture-in-picture of what the drone camera sees while flying.'],
       ['Capture one photo now', '—', 'Takes a single photo from the current drone pose.'],
-      ['Download dataset (.zip) / Clear', '—', 'See “Dataset format” below.']] },
+      ['Where captures are kept', 'this computer', 'Every capture is written to the browser’s private storage on disk as it is taken, so surveys of thousands of images do not run the tab out of memory, and the captures are still there after a reload or a crash (the status line says how many were restored). They stay on this computer until you press Clear.'],
+      ['Download dataset (.zip) / Clear', '—', 'The zip is written to disk piece by piece (uncompressed Zip64; the PNGs are already compressed), so multi-GB datasets download fine. Clear deletes all stored captures. See “Dataset format” below.']] },
     { id: 'weather', title: 'Simulator · Season & weather (whole field)', rows: [
       ['Climate', 'Taastrup DK · Alnarp SE · Uppsala SE · Central Germany · Pannonian', 'Monthly normals (temperature, rainfall, wet-day frequency, reference evapotranspiration, diurnal range, wind) used to generate daily weather.'],
       ['Harvest year', '2018–2032', 'Calendar year of harvest (affects dates and day length only).'],

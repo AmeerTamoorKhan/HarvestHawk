@@ -808,7 +808,45 @@ async function runCampaign() {
 }
 
 // ================================================================ capture (RGB + masks + COCO)
-const dataset = []; // {name, rgb, sem, ins, meta, anns}
+const dataset = []; // {name, rgb, sem, ins, meta, anns|null, nAnn, key}
+// Captures are written to the browser's private disk storage (OPFS) as they are taken; the dataset keeps
+// disk-backed File handles plus small metadata, so large surveys do not exhaust the tab's memory and
+// survive a page reload.
+const STORE = { dir: null, seq: 0 };
+async function storeInit() {
+  try {
+    if (!navigator.storage || !navigator.storage.getDirectory) return;
+    try { await navigator.storage.persist(); } catch { }
+    STORE.dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('hh_captures', { create: true });
+  } catch (e) { console.warn('disk storage unavailable, captures stay in memory', e); STORE.dir = null; }
+}
+async function storeWrite(name, data) { const fh = await STORE.dir.getFileHandle(name, { create: true }); const w = await fh.createWritable(); await w.write(data); await w.close(); return fh.getFile(); }
+async function persist(rec) {
+  if (!STORE.dir) return { ...rec, nAnn: rec.anns.length };
+  try {
+    const key = String(++STORE.seq).padStart(6, '0') + '_' + rec.name;
+    const rgb = await storeWrite(key + '.rgb.png', rec.rgb), sem = await storeWrite(key + '.sem.png', rec.sem), ins = await storeWrite(key + '.ins.png', rec.ins);
+    await storeWrite(key + '.json', JSON.stringify({ name: rec.name, meta: rec.meta, anns: rec.anns, g: rec.g }));
+    return { name: rec.name, rgb, sem, ins, meta: rec.meta, anns: null, nAnn: rec.anns.length, g: rec.g, key };
+  } catch (e) { console.warn('could not store capture on disk, keeping it in memory', e); return { ...rec, nAnn: rec.anns.length }; }
+}
+async function annsOf(r) { if (r.anns) return r.anns; const f = await (await STORE.dir.getFileHandle(r.key + '.json')).getFile(); return JSON.parse(await f.text()).anns; }
+async function storeClear() { if (!STORE.dir) return; try { const root = await navigator.storage.getDirectory(); await root.removeEntry('hh_captures', { recursive: true }); STORE.dir = await root.getDirectoryHandle('hh_captures', { create: true }); STORE.seq = 0; } catch (e) { console.warn(e); } }
+async function storeRestore() {
+  if (!STORE.dir) return 0;
+  const keys = []; for await (const [n] of STORE.dir.entries()) if (n.endsWith('.json') && !n.startsWith('_')) keys.push(n.slice(0, -5));
+  keys.sort(); let ok = 0;
+  for (const key of keys) {
+    try {
+      const j = JSON.parse(await (await (await STORE.dir.getFileHandle(key + '.json')).getFile()).text());
+      const f = async (x) => (await STORE.dir.getFileHandle(key + x)).getFile();
+      dataset.push({ name: j.name, rgb: await f('.rgb.png'), sem: await f('.sem.png'), ins: await f('.ins.png'), meta: j.meta, anns: null, nAnn: j.anns.length, g: j.g, key }); ok++;
+      STORE.seq = Math.max(STORE.seq, parseInt(key, 10) || 0);
+    } catch { }
+  }
+  try { const t = JSON.parse(await (await (await STORE.dir.getFileHandle('_truth.json')).getFile()).text()); for (const [k, v] of t) truth.set(k, v); } catch { }
+  return ok;
+}
 const maskRT = new THREE.WebGLRenderTarget(64, 64, { samples: 0, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false });
 function prepareCapture(cam) {
   // full detail for every plot the camera can see
@@ -885,9 +923,9 @@ async function capture(extra = {}) {
       drone: { position: D.pos.toArray().map(v => +v.toFixed(3)), yaw_deg: +(D.yaw / DEG).toFixed(2), gimbal_pitch_deg: view.gimbal, altitude_agl_m: +D.pos.y.toFixed(3) },
       camera: { hfov_deg: view.hfov, vfov_deg: +cam.fov.toFixed(3), fx: +fy.toFixed(3), fy: +fy.toFixed(3), cx: Wd / 2 - tx, cy: Hd / 2 - ty, gsd_ground_mm: +gsd.toFixed(3), position: cam.position.toArray().map(v => +v.toFixed(4)), quaternion: cam.quaternion.toArray().map(v => +v.toFixed(5)) },
       weather: { T: +w.T.toFixed(1), rain_mm: +w.rain.toFixed(1), wind_ms: +w.wind.toFixed(1), cloud: +w.cloud.toFixed(2) }, ears_in_image: anns.length, plots_in_view: plotsIn };
-    dataset.push({ name, rgb: await encodeRGB(img, tx, ty, tw, th, Wd) || await canvasPng(rgbC), sem: await pngRGB(tw, th, sem), ins: await pngRGB(tw, th, ins), meta, anns, g: gIdx });
+    dataset.push(await persist({ name, rgb: await encodeRGB(img, tx, ty, tw, th, Wd) || await canvasPng(rgbC), sem: await pngRGB(tw, th, sem), ins: await pngRGB(tw, th, ins), meta, anns, g: gIdx }));
   }
-  snapPlotTruth();
+  snapPlotTruth(); if (STORE.dir) storeWrite('_truth.json', JSON.stringify([...truth])).catch(() => { });
   flash(); updateDatasetUI(); D.lastCapMs = performance.now() - t0;
 }
 const truth = new Map(); // key date|plot -> row
@@ -905,14 +943,71 @@ async function saveFile(name, blob) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); return true;
 }
 function setStatus(t) { $('exStatus').textContent = t; }
+// Streams the dataset into a stored (uncompressed) Zip64 file on disk instead of building it in memory,
+// so multi-GB surveys can be downloaded. PNGs are already compressed, so storing them costs almost nothing.
+class ZipStream {
+  constructor(w) { this.w = w; this.off = 0; this.cd = []; }
+  async add(path, data) {
+    const name = new TextEncoder().encode(path); const buf = data instanceof Uint8Array ? data : new Uint8Array(await data.arrayBuffer());
+    const crc = crc32(buf); const h = new Uint8Array(30 + name.length); const v = new DataView(h.buffer);
+    v.setUint32(0, 0x04034b50, true); v.setUint16(4, 45, true); v.setUint16(6, 0x0800, true); v.setUint16(12, 0x21, true);
+    v.setUint32(14, crc, true); v.setUint32(18, buf.length, true); v.setUint32(22, buf.length, true); v.setUint16(26, name.length, true); h.set(name, 30);
+    this.cd.push({ name, crc, size: buf.length, off: this.off }); await this.w.write(h); await this.w.write(buf); this.off += h.length + buf.length;
+  }
+  async finish() {
+    const cdStart = this.off; const parts = []; let cdLen = 0;
+    for (const e of this.cd) {
+      const big = e.off > 0xfffffffe; const ex = big ? 12 : 0; const h = new Uint8Array(46 + e.name.length + ex); const v = new DataView(h.buffer);
+      v.setUint32(0, 0x02014b50, true); v.setUint16(4, 45, true); v.setUint16(6, 45, true); v.setUint16(8, 0x0800, true); v.setUint16(14, 0x21, true);
+      v.setUint32(16, e.crc, true); v.setUint32(20, e.size, true); v.setUint32(24, e.size, true); v.setUint16(28, e.name.length, true); v.setUint16(30, ex, true);
+      v.setUint32(42, big ? 0xffffffff : e.off, true); h.set(e.name, 46);
+      if (big) { v.setUint16(46 + e.name.length, 1, true); v.setUint16(48 + e.name.length, 8, true); v.setBigUint64(50 + e.name.length, BigInt(e.off), true); }
+      parts.push(h); cdLen += h.length;
+      if (parts.length >= 512) { await this.w.write(new Blob(parts)); parts.length = 0; }
+    }
+    if (parts.length) await this.w.write(new Blob(parts));
+    const n = this.cd.length, z64 = n > 65534 || cdStart > 0xfffffffe || cdLen > 0xfffffffe; const end = cdStart + cdLen;
+    if (z64) {
+      const r = new Uint8Array(76); const v = new DataView(r.buffer);
+      v.setUint32(0, 0x06064b50, true); v.setBigUint64(4, 44n, true); v.setUint16(12, 45, true); v.setUint16(14, 45, true); v.setBigUint64(24, BigInt(n), true); v.setBigUint64(32, BigInt(n), true); v.setBigUint64(40, BigInt(cdLen), true); v.setBigUint64(48, BigInt(cdStart), true);
+      v.setUint32(56, 0x07064b50, true); v.setBigUint64(64, BigInt(end), true); v.setUint32(72, 1, true); await this.w.write(r);
+    }
+    const e = new Uint8Array(22); const v = new DataView(e.buffer); v.setUint32(0, 0x06054b50, true);
+    v.setUint16(8, z64 ? 0xffff : n, true); v.setUint16(10, z64 ? 0xffff : n, true); v.setUint32(12, z64 ? 0xffffffff : cdLen, true); v.setUint32(16, z64 ? 0xffffffff : cdStart, true);
+    await this.w.write(e); await this.w.close();
+  }
+}
 async function downloadDataset() {
+  if (!(navigator.storage && navigator.storage.getDirectory)) return downloadDatasetMem();
+  if (!dataset.length) { setStatus('No images yet — fly a mission or press Capture.'); return; }
+  $('dlBtn').disabled = true; setStatus('Packing…');
+  try {
+    const root = await navigator.storage.getDirectory(); const fh = await root.getFileHandle('hh_export.zip', { create: true }); const zw = new ZipStream(await fh.createWritable());
+    const Q = []; const zip = { file: (n, d) => Q.push([n, d]) };
+    const flushQ = async () => { while (Q.length) { const [n, d] = Q.shift(); await zw.add(n, typeof d === 'string' ? new TextEncoder().encode(d) : d); } };
+    const coco = { info: { description: 'HarvestHawk — synthetic cereal trial drone survey', date_created: new Date().toISOString() }, categories: Object.values(LABELS).map(l => ({ id: l.id, name: l.name, supercategory: 'ear', color: l.rgb })), images: [], annotations: [] };
+    let aid = 1;
+    for (let i = 0; i < dataset.length; i++) { const r = dataset[i]; zip.file(`images/${r.name}.png`, r.rgb); zip.file(`masks/${r.name}.png`, r.sem); zip.file(`instances/${r.name}.png`, r.ins); zip.file(`meta/${r.name}.json`, JSON.stringify(r.meta, null, 1)); coco.images.push({ id: i + 1, file_name: `images/${r.name}.png`, width: r.meta.width, height: r.meta.height, date: r.meta.date }); for (const a of await annsOf(r)) coco.annotations.push(Object.assign({ id: aid++, image_id: i + 1 }, a));  await flushQ(); if (i % 50 === 49) setStatus(`Packing ${i + 1} / ${dataset.length}…`); }
+    zip.file('annotations_coco.json', JSON.stringify(coco));
+    zip.file('plots.csv', csv([...truth.values()]));
+    zip.file('images.csv', csv(dataset.map(r => ({ file: r.meta.file, date: r.meta.date, mission: r.meta.mission, waypoint: r.meta.waypoint, x: r.meta.drone.position[0], y_alt: r.meta.drone.position[1], z: r.meta.drone.position[2], yaw_deg: r.meta.drone.yaw_deg, gsd_mm: r.meta.camera.gsd_ground_mm, ears: r.meta.ears_in_image, plots: r.meta.plots_in_view.join(' ') }))));
+    zip.file('label_classes.json', JSON.stringify(Object.values(LABELS).map(l => ({ name: l.name, png_index: l.rgb })), null, 1));
+    zip.file('trial_design.json', JSON.stringify({ global: gcfg, field: { rows: view.rows, cols: view.cols, plot_len_m: view.plotX, plot_width_m: view.plotZ, path_x_m: view.pathX, path_z_m: view.pathZ }, plots: plots.map(p => ({ plot: p.name, row: p.row, col: p.col, x: p.cx, z: p.cz, ...p.over })) }, null, 1));
+    zip.file('README.txt', 'HarvestHawk drone survey of a synthetic cereal trial.\nimages/     RGB (PNG)\nmasks/      semantic: ear pixels in class colour on black (wheat F7C703, barley EC7172, rye E043D9, triticale 08EF3B)\ninstances/  24-bit id = R + 256 G + 65536 B; plot index = (id >> 18) - 1\nmeta/       per-image drone pose, camera intrinsics, GSD, weather, plots in view\nannotations_coco.json  boxes + uncompressed column-major RLE, each with its plot\nplots.csv   per-plot ground truth per survey date (BBCH, ears/m2, height, stresses, projected and final yield)\nimages.csv  flight log\nCoordinates: metres, x east, y up, z south; field centred at origin.\nAwns ' + (view.exAwns ? 'included in' : 'excluded from') + ' ear masks; occluded ear parts are not labelled.\n');
+    await flushQ(); await zw.finish(); const blob = await fh.getFile();
+    const fname = `harvesthawk_${dataset.length}img.zip`; setStatus(`Ready (${(blob.size / 1e6).toFixed(1)} MB) — saving…`);
+    if (await saveFile(fname, blob)) setStatus(`Saved ${fname}`);
+  } catch (e) { console.error(e); setStatus('Packing failed: ' + e.message); }
+  $('dlBtn').disabled = false;
+}
+async function downloadDatasetMem() {
   if (!dataset.length) { setStatus('No images yet — fly a mission or press Capture.'); return; }
   $('dlBtn').disabled = true; setStatus('Packing…');
   try {
     const zip = new window.JSZip();
     const coco = { info: { description: 'HarvestHawk — synthetic cereal trial drone survey', date_created: new Date().toISOString() }, categories: Object.values(LABELS).map(l => ({ id: l.id, name: l.name, supercategory: 'ear', color: l.rgb })), images: [], annotations: [] };
     let aid = 1;
-    dataset.forEach((r, i) => { zip.file(`images/${r.name}.png`, r.rgb); zip.file(`masks/${r.name}.png`, r.sem); zip.file(`instances/${r.name}.png`, r.ins); zip.file(`meta/${r.name}.json`, JSON.stringify(r.meta, null, 1)); coco.images.push({ id: i + 1, file_name: `images/${r.name}.png`, width: r.meta.width, height: r.meta.height, date: r.meta.date }); for (const a of r.anns) coco.annotations.push(Object.assign({ id: aid++, image_id: i + 1 }, a)); });
+    dataset.forEach((r, i) => { zip.file(`images/${r.name}.png`, r.rgb); zip.file(`masks/${r.name}.png`, r.sem); zip.file(`instances/${r.name}.png`, r.ins); zip.file(`meta/${r.name}.json`, JSON.stringify(r.meta, null, 1)); coco.images.push({ id: i + 1, file_name: `images/${r.name}.png`, width: r.meta.width, height: r.meta.height, date: r.meta.date }); for (const a of (r.anns || [])) coco.annotations.push(Object.assign({ id: aid++, image_id: i + 1 }, a)); });
     zip.file('annotations_coco.json', JSON.stringify(coco));
     zip.file('plots.csv', csv([...truth.values()]));
     zip.file('images.csv', csv(dataset.map(r => ({ file: r.meta.file, date: r.meta.date, mission: r.meta.mission, waypoint: r.meta.waypoint, x: r.meta.drone.position[0], y_alt: r.meta.drone.position[1], z: r.meta.drone.position[2], yaw_deg: r.meta.drone.yaw_deg, gsd_mm: r.meta.camera.gsd_ground_mm, ears: r.meta.ears_in_image, plots: r.meta.plots_in_view.join(' ') }))));
@@ -925,7 +1020,7 @@ async function downloadDataset() {
   } catch (e) { console.error(e); setStatus('Packing failed: ' + e.message); }
   $('dlBtn').disabled = false;
 }
-function updateDatasetUI() { const n = dataset.length, a = dataset.reduce((s, r) => s + r.anns.length, 0); const mb = dataset.reduce((s, r) => s + r.rgb.size + r.sem.size + r.ins.size, 0) / 1e6; $('dsInfo').textContent = n ? `${n} images · ${a.toLocaleString()} ear instances · ${mb.toFixed(1)} MB` : 'No images captured yet'; $('tDs').textContent = n; }
+function updateDatasetUI() { const n = dataset.length, a = dataset.reduce((s, r) => s + (r.nAnn ?? r.anns.length), 0); const mb = dataset.reduce((s, r) => s + r.rgb.size + r.sem.size + r.ins.size, 0) / 1e6; $('dsInfo').textContent = n ? `${n} images · ${a.toLocaleString()} ear instances · ${mb.toFixed(1)} MB` : 'No images captured yet'; $('tDs').textContent = n; }
 function flash() { const f = $('flash'); f.classList.remove('on'); void f.offsetWidth; f.classList.add('on'); }
 
 // ================================================================ HUD, plot list, charts
@@ -1095,7 +1190,7 @@ function bindUI() {
   bindR('cFrom', 'campFrom', null, dl); bindR('cTo', 'campTo', null, dl); bindR('cEvery', 'campEvery', null, v => `every ${v} d`);
   $('btTake').onclick = takeoff; $('btLand').onclick = land; $('btHome').onclick = returnHome;
   $('btMis').onclick = () => runMission(); $('btCamp').onclick = runCampaign; $('btAbort').onclick = () => { D.abort = true; };
-  $('btShot').onclick = () => capture({ mission: 0 }); $('dlBtn').onclick = downloadDataset; $('clrBtn').onclick = () => { dataset.length = 0; truth.clear(); updateDatasetUI(); drawCharts(); setStatus('Cleared.'); };
+  $('btShot').onclick = () => capture({ mission: 0 }); $('dlBtn').onclick = downloadDataset; $('clrBtn').onclick = async () => { dataset.length = 0; truth.clear(); await storeClear(); updateDatasetUI(); drawCharts(); setStatus('Cleared.'); };
   $('panelBtn').onclick = () => document.body.classList.toggle('panel-open');
   $('hudBtn').onclick = () => { const c = document.querySelector('.hud.a').classList.toggle('mini'); $('hudBtn').textContent = c ? 'More' : 'Less'; };
   canvas.addEventListener('pointerdown', (e) => { canvas._pd = [e.clientX, e.clientY]; });
@@ -1277,6 +1372,7 @@ buildField();
 { const i = W.findIndex(d => d.date.getUTCMonth() === 5 && d.date.getUTCDate() === 20); gIdx = i > 0 ? i : 300; view.campFrom = W.findIndex(d => d.date.getUTCMonth() === 4 && d.date.getUTCDate() === 25); view.campTo = W.findIndex(d => d.date.getUTCMonth() === 7 && d.date.getUTCDate() === 5); ['cFrom', 'cTo'].forEach(id => { $(id).max = W.length - 1; }); $('cFrom').value = view.campFrom; $('cTo').value = view.campTo; $('cFrom').dispatchEvent(new Event('input')); $('cTo').dispatchEvent(new Event('input')); }
 if (innerWidth < 600) { document.querySelector('.hud.a').classList.add('mini'); $('hudBtn').textContent = 'More'; }
 selectPlot(7, false); setDay(gIdx); renderEvents(); setCamMode('orbit'); setDroneUI(); showMission(); updateDatasetUI(); resize(); loop();
+(async () => { await storeInit(); const n = await storeRestore(); if (n) { updateDatasetUI(); try { drawCharts(); } catch { } setStatus(`Restored ${n} captures from your last session (kept on this computer). Clear starts fresh.`); } })();
 window.HH = Object.assign(window.HH || {}, { dataset, saveFile, LABELS, view, S, setTab });
 function setTab(t) {
   document.body.dataset.tab = t; document.querySelectorAll('[data-tab-btn]').forEach(b => b.setAttribute('aria-selected', b.dataset.tabBtn === t));
