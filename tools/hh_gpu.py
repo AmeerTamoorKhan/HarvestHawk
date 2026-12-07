@@ -59,7 +59,7 @@ import gpu_server
 import urllib.request, urllib.error
 def _alive(u):
     try:
-        urllib.request.urlopen(urllib.request.Request(u + '/ping', headers={{'X-HH-Key': 'probe'}}), timeout=8); return True
+        urllib.request.urlopen(urllib.request.Request(u + '/ping', headers={{'X-HH-Key': 'probe'}}), timeout=4); return True
     except urllib.error.HTTPError as e:
         return e.code in (401, 429)   # the server answered through the tunnel
     except Exception:
@@ -67,19 +67,19 @@ def _alive(u):
 if not g.get('_hh_url') or g['_hh_tun'].poll() is not None or not _alive(g['_hh_url']):
     if g.get('_hh_tun') and g['_hh_tun'].poll() is None: g['_hh_tun'].kill()
     tun = subprocess.Popen(['cloudflared', 'tunnel', '--no-autoupdate', '--url', 'http://localhost:8765'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    url = None; t0 = time.time()
-    for line in tun.stdout:
+    url = None; reg = False; t0 = time.time()
+    for line in tun.stdout:   # wait for the address, then for cloudflared to register the tunnel at the edge
         m = re.search(r'https://[a-z0-9-]+\.trycloudflare\.com', line)
-        if m: url = m.group(0); break
-        if time.time() - t0 > 90: break
+        if m and not url: url = m.group(0)
+        if 'Registered tunnel connection' in line: reg = True
+        if (url and reg) or time.time() - t0 > 60: break
     threading.Thread(target=lambda: [None for _ in tun.stdout], daemon=True).start()  # keep draining the pipe
     g['_hh_tun'], g['_hh_url'] = tun, url
-    # wait until the tunnel answers from the internet side, so the browser never looks it up too early
     ok = False
-    for _ in range(40):
+    for _ in range(10):   # short end-to-end check (about 30 s at most)
         if url and _alive(url): ok = True; break
-        time.sleep(3)
-    print('HH_TUNNEL', 'ok' if ok else 'not reachable after 2 min')
+        time.sleep(2)
+    print('HH_TUNNEL', 'ok' if ok else ('registered' if reg else 'not registered'))
 print('HH_GPU', gpu_server.gpu_info()['name'])
 print('HH_URL', g['_hh_url'])
 '''
@@ -120,6 +120,7 @@ def provision(gpu_type, pw, log=print):
     out = r.stdout + r.stderr
     gpu = re.search(r'HH_GPU (.+)', out); url = re.search(r'HH_URL (https://\S+)', out)
     if not url: raise Fail('Could not open the tunnel. Runtime output: ' + out[-800:])
+    tn = re.search(r'HH_TUNNEL (.+)', out); log(f'tunnel {tn.group(1).strip() if tn else "?"}')
     return (gpu.group(1).strip() if gpu else '?'), url.group(1)
 
 
@@ -178,11 +179,14 @@ AG_LOCK = threading.Lock()
 
 def agent_job(gpu_type, key):
     def log(m):
+        print(time.strftime('%H:%M:%S'), m, flush=True)
         with AG_LOCK: AG['msg'] = m
     try:
         name, url = provision(gpu_type, key, log)
-        with AG_LOCK: AG.update(state='up', gpu=name, url=url, msg=f'{name} ready', key=key)
+        with AG_LOCK: tmsg = AG['msg']; AG.update(state='up', gpu=name, url=url, msg=f'{name} ready ({tmsg})', key=key)
+        print(time.strftime('%H:%M:%S'), 'up', name, url, tmsg, flush=True)
     except Exception as e:
+        print(time.strftime('%H:%M:%S'), 'error', e, flush=True)
         with AG_LOCK: AG.update(state='error', msg=str(e))
 
 
