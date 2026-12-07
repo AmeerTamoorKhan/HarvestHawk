@@ -40,7 +40,7 @@ if not os.path.isdir('/content/HarvestHawk'):
     sh('git clone -q --depth 1 {repo} /content/HarvestHawk')
 else:
     sh('cd /content/HarvestHawk && git pull -q')
-sh('pip -q install scipy pillow onnx')
+sh('pip -q install scipy pillow onnx onnxslim "ultralytics>=8.4"')
 if not os.path.exists('/usr/local/bin/cloudflared'):
     sh('wget -q -O /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 && chmod +x /usr/local/bin/cloudflared')
 sys.path.insert(0, '/content/HarvestHawk/tools')
@@ -52,8 +52,8 @@ if old is not None and old.STATE['state'] == 'running':
 else:
     if g.get('_hh_httpd'):
         g['_hh_httpd'].shutdown(); g['_hh_httpd'].server_close()
-    import train_torch, gpu_server
-    importlib.reload(train_torch); gpu_server = importlib.reload(gpu_server)   # pick up the code just pulled
+    import train_torch, train_yolo, gpu_server
+    importlib.reload(train_torch); importlib.reload(train_yolo); gpu_server = importlib.reload(gpu_server)   # pick up the code just pulled
     g['_hh_httpd'] = gpu_server.serve(8765, password={pw!r}, background=True)
 import gpu_server
 import urllib.request, urllib.error

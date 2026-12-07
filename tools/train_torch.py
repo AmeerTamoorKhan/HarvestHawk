@@ -259,7 +259,7 @@ def decode_count(prob, thr=0.5, thrb=0.5, min_area=6):
 def build_parser():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('zips', nargs='+'); ap.add_argument('--out', default='.')
-    ap.add_argument('--scale', type=float, default=0, help='working scale (0 = auto: median ear ~10 px)')
+    ap.add_argument('--scale', type=float, default=0.0, help='working scale (0 = auto: median ear ~10 px)')
     ap.add_argument('--width', type=int, default=16); ap.add_argument('--epochs', type=int, default=30)
     ap.add_argument('--steps', type=int, default=300, help='steps per epoch'); ap.add_argument('--batch', type=int, default=16)
     ap.add_argument('--crop', type=int, default=256); ap.add_argument('--lr', type=float, default=2e-3)

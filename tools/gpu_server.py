@@ -11,19 +11,22 @@ Every request must send the header  X-HH-Key: <password>.  Wrong keys are delaye
 rate-limited. Only one training job runs at a time. Standard library only (plus torch etc.
 for training).
 """
-import argparse, hmac, json, os, shutil, sys, threading, time, traceback, types
+import argparse, hmac, json, os, shutil, sys, threading, time, traceback, types, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import train_torch  # noqa: E402
+import numpy as np  # noqa: E402
 
 WORK = os.environ.get('HH_WORK', '/tmp/hh_gpu')
 MAX_UPLOAD = 8 << 30  # 8 GB total per dataset
 PASSWORD = os.environ.get('HH_PASSWORD', '')
 STATE = dict(state='idle', log=[], hist=[], error=None, started=None, finished=None, model=None, params=None)
+PRED = dict(p=None, cfg=None)  # YOLO model kept on the GPU for testing
 LOCK = threading.Lock()
 STOP = threading.Event()
+LOCK_GPU = threading.Lock()
 FAILS = {}  # ip -> (count, last_time)
 
 
@@ -41,16 +44,33 @@ def log(msg):
     print(msg, flush=True)
 
 
+def load_predictor(zp):
+    import train_yolo
+    d = os.path.join(WORK, 'pred'); shutil.rmtree(d, ignore_errors=True); os.makedirs(d)
+    with zipfile.ZipFile(zp) as z: z.extractall(d)
+    cfg = json.load(open(os.path.join(d, 'harvesthawk_model.json')))
+    if cfg.get('kind') != 'yolo': raise ValueError('not a YOLO model zip')
+    PRED.update(p=train_yolo.Predictor(os.path.join(d, 'best.pt'), cfg), cfg=cfg)
+    return cfg
+
+
 def train_job(settings):
     try:
-        A = train_torch.build_parser().parse_args([os.path.join(WORK, 'dataset.zip'), '--out', os.path.join(WORK, 'out')])
+        if settings.get('model') == 'yolo':
+            import train_yolo
+            A = train_yolo.build_parser().parse_args([os.path.join(WORK, 'dataset.zip'), '--out', os.path.join(WORK, 'out')])
+        else:
+            A = train_torch.build_parser().parse_args([os.path.join(WORK, 'dataset.zip'), '--out', os.path.join(WORK, 'out')])
         for k, v in settings.items():  # only known numeric/string options from the browser
             k = k.replace('-', '_')
-            if hasattr(A, k) and k not in ('zips', 'out', 'workers'): setattr(A, k, type(getattr(A, k))(v))
+            if hasattr(A, k) and k not in ('zips', 'out', 'workers') and v is not None: setattr(A, k, (float if isinstance(getattr(A, k), (int, float)) and isinstance(v, float) else type(getattr(A, k)))(v))
         A.workers = min(8, os.cpu_count() or 2)
         def on_epoch(h):
             with LOCK: STATE['hist'].append(h)
-        zp = train_torch.run(A, log=log, stop=STOP.is_set, on_epoch=on_epoch)
+        if settings.get('model') == 'yolo':
+            zp = train_yolo.run(A, log=log, stop=STOP.is_set, on_epoch=on_epoch); load_predictor(zp); log('model loaded on the GPU for testing')
+        else:
+            zp = train_torch.run(A, log=log, stop=STOP.is_set, on_epoch=on_epoch)
         with LOCK: STATE.update(state='done', model=zp, finished=time.time())
         log('finished')
     except Exception as e:
@@ -69,6 +89,7 @@ class H(BaseHTTPRequestHandler):
         self.send_header('Access-Control-Allow-Headers', 'X-HH-Key, Content-Type')
         self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
         self.send_header('Access-Control-Max-Age', '600')
+        self.send_header('Access-Control-Expose-Headers', 'X-HH-N, X-HH-Conf, X-HH-Ms')
         self.send_header('Vary', 'Origin')
 
     def reply(self, code, obj=None, body=None, ctype='application/json'):
@@ -95,7 +116,7 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if not self.authed(): return
         if u.path == '/ping':
-            return self.reply(200, dict(ok=True, **gpu_info(), state=STATE['state']))
+            return self.reply(200, dict(ok=True, **gpu_info(), state=STATE['state'], yolo=PRED['cfg']))
         if u.path == '/status':
             q = parse_qs(u.query); since = int(q.get('since', ['0'])[0])
             with LOCK:
@@ -127,6 +148,22 @@ class H(BaseHTTPRequestHandler):
                     f.write(b); left -= len(b)
             if part == parts - 1: os.replace(fp, os.path.join(WORK, 'dataset.zip'))
             return self.reply(200, dict(ok=True, received=part + 1, of=parts))
+        if u.path == '/predict':  # ?w&h  body: raw RGB uint8  -> raw int32 label map (little-endian)
+            if PRED['p'] is None: return self.reply(409, dict(error='no YOLO model on the GPU — train one or load it in step 5'))
+            w, h = int(q['w'][0]), int(q['h'][0]); raw = self.rfile.read(n)
+            if len(raw) != w * h * 3: return self.reply(400, dict(error='bad image size'))
+            g = lambda k: float(q[k][0]) if k in q else None
+            with LOCK_GPU:
+                lab, cnt, conf, ms = PRED['p'](np.frombuffer(raw, np.uint8).reshape(h, w, 3), g('conf'), g('iou'), g('minArea'))
+            body = lab.astype('<i4').tobytes()
+            self.send_response(200); self.cors(); self.send_header('Content-Type', 'application/octet-stream'); self.send_header('Content-Length', str(len(body)))
+            self.send_header('X-HH-N', str(cnt)); self.send_header('X-HH-Conf', f'{conf:.4f}'); self.send_header('X-HH-Ms', f'{ms:.1f}'); self.end_headers(); self.wfile.write(body); return
+        if u.path == '/loadmodel':  # body: harvesthawk_model_yolo.zip
+            fp = os.path.join(WORK, 'loaded_model.zip'); os.makedirs(WORK, exist_ok=True)
+            with open(fp, 'wb') as f: f.write(self.rfile.read(n))
+            try: cfg = load_predictor(fp)
+            except Exception as e: return self.reply(400, dict(error=str(e)))
+            return self.reply(200, dict(ok=True, cfg=cfg))
         body = json.loads(self.rfile.read(n) or b'{}') if n else {}
         if u.path == '/train':
             if STATE['state'] == 'running': return self.reply(409, dict(error='already training'))
