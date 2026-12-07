@@ -20,10 +20,45 @@ html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 Inter,system-ui,sans-serif;display:grid;grid-template-columns:340px minmax(0,1fr);overflow:hidden}
 h1,h2{font-family:"Inter Tight",Inter,sans-serif;margin:0}
 button,select,input{font:inherit;color:inherit}
+
+.tabs{display:flex;gap:2px;padding:6px 10px 0;background:var(--panel);border-bottom:1px solid var(--line)}
+.tabs button{background:none;border:0;border-bottom:2px solid transparent;color:var(--mute);padding:9px 14px;font:600 13.5px 'Inter Tight',Inter,sans-serif;cursor:pointer;min-height:40px}
+.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--straw)}
+.tabs .tbrand{display:none;align-items:center;gap:8px;margin-right:12px;font:700 16px 'Inter Tight';color:var(--ink)}.tabs .tbrand svg{width:28px;height:28px}
+body:not([data-tab=sim]){grid-template-columns:1fr}body:not([data-tab=sim]) aside{display:none}body:not([data-tab=sim]) .tabs .tbrand{display:flex}
+main{grid-template-rows:auto minmax(0,1fr) auto!important}
+body:not([data-tab=sim]) .stage,body:not([data-tab=sim]) .tl{display:none}
+.page{display:none;overflow-y:auto;grid-row:2 / span 2}
+body[data-tab=train] #page-train,body[data-tab=docs] #page-docs{display:block}
+.page .wrap{max-width:1180px;margin:0 auto;padding:22px clamp(14px,3vw,36px) 60px}
+.page h2{font:700 22px/1.2 'Inter Tight';margin:0 0 6px}.page h3{font:600 15px 'Inter Tight';margin:18px 0 6px}
+.page p{max-width:78ch}.lead{color:var(--mute);margin:0 0 18px}
+.steps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.stepc{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;display:grid;gap:10px;align-content:start}
+.stepc.wide{grid-column:1/-1}
+.stepc h3{margin:0;display:flex;gap:10px;align-items:center}.stepc h3 i{font-style:normal;width:24px;height:24px;border-radius:50%;background:var(--straw);color:#1b1610;display:grid;place-items:center;font-size:13px}
+.stepc .row{padding:0}.stepc .note{margin:0}
+.filebtn{position:relative;overflow:hidden;display:inline-flex;align-items:center;justify-content:center}.filebtn input{position:absolute;inset:0;opacity:0;cursor:pointer}
+#trChart{width:100%;height:220px;display:block;background:var(--panel2);border-radius:8px}
+#dataPrev{width:100%;height:auto;max-height:130px;object-fit:contain;border-radius:8px;background:var(--panel2)}
+.mt{width:100%;border-collapse:collapse;font-size:12.5px}.mt th,.mt td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left}.mt th{color:var(--mute);font-weight:500}
+.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+figure.res{margin:0;background:var(--panel2);border-radius:10px;overflow:hidden}figure.res .resimg{width:100%;height:auto;display:block}figure.res figcaption{padding:7px 9px;display:grid;font-size:12px}figure.res figcaption b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}figure.res figcaption span{color:var(--mute)}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--mute)}.legend span::before{content:"";display:inline-block;width:10px;height:3px;margin-right:6px;vertical-align:middle;background:var(--c)}
+.docgrid{display:grid;grid-template-columns:220px minmax(0,1fr);gap:28px}
+#docNav{position:sticky;top:10px;align-self:start;display:grid;gap:2px;max-height:calc(100vh - 120px);overflow-y:auto}
+#docNav a{color:var(--mute);text-decoration:none;font-size:13px;padding:5px 8px;border-radius:6px}#docNav a:hover{background:var(--panel2);color:var(--ink)}
+#docSearch{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:9px 11px;min-height:40px;margin-bottom:8px;font-size:16px}
+section.doc{padding:6px 0 18px;border-bottom:1px solid var(--line);scroll-margin-top:12px}section.doc h2{font-size:19px;margin:14px 0 8px}
+section.doc table{width:100%;border-collapse:collapse;font-size:13px}section.doc th,section.doc td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}section.doc th{color:var(--mute);font-weight:500}
+table.opts td:nth-child(1){width:22%}table.opts td:nth-child(2){width:22%;color:var(--straw)}
+section.doc code{background:var(--panel2);padding:1px 5px;border-radius:4px;font-size:12px}
+.flow li{margin:6px 0}.scroll{overflow-x:auto}
+@media (max-width:860px){.steps{grid-template-columns:1fr}.docgrid{grid-template-columns:1fr}#docNav{position:static;display:flex;flex-wrap:wrap;max-height:none}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
-<body>
+<body data-tab="sim">
 <style>
 aside{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;height:100vh;overflow:hidden}
 .brand{padding:16px 18px 12px;border-bottom:1px solid var(--line)}
@@ -150,7 +185,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
 </aside>
 
 <style>
-main{display:grid;grid-template-rows:minmax(0,1fr) auto;height:100vh}
+main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-width:0}
 .stage{position:relative;overflow:hidden;background:#b9c4cc}
 #view{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
 .hud{position:absolute;pointer-events:none;background:rgba(20,18,15,.74);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:12px 14px}
@@ -201,6 +236,7 @@ main{display:grid;grid-template-rows:minmax(0,1fr) auto;height:100vh}
 @media (max-width:520px){.hud.a{padding:9px 10px}.mets{grid-template-columns:repeat(3,1fr)}.bars{display:none}}
 </style>
 <main>
+  <nav class="tabs" role="tablist" aria-label="Sections"><span class="tbrand"><svg class="tmark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="hgt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F7DA86"/><stop offset=".55" stop-color="#E2B54F"/><stop offset="1" stop-color="#B7832A"/></linearGradient><radialGradient id="bgm" cx=".5" cy=".42" r=".7"><stop offset="0" stop-color="#2A3A22"/><stop offset="1" stop-color="#141710"/></radialGradient></defs><circle cx="32" cy="31" r="25.5" fill="none" stroke="#9BD06E" stroke-width="1.6" stroke-dasharray="7 5" stroke-linecap="round" opacity=".85"/><path d="M57.50 31.00L61.50 31.00" stroke="#9BD06E" stroke-width="2.2" stroke-linecap="round"/><path d="M32.00 56.50L32.00 60.50" stroke="#9BD06E" stroke-width="2.2" stroke-linecap="round"/><path d="M6.50 31.00L2.50 31.00" stroke="#9BD06E" stroke-width="2.2" stroke-linecap="round"/><path d="M32.00 5.50L32.00 1.50" stroke="#9BD06E" stroke-width="2.2" stroke-linecap="round"/><path d="M32.0 10.5 L33.6 11.6 L34.6 13.8 L34.9 16.6 L36.6 20.2 L41.0 21.4 L47.0 20.6 L53.0 20.4 L57.2 21.6 L60.2 23.6 L57.4 24.4 L60.4 26.2 L57.0 26.8 L59.4 29.0 L55.6 28.9 L56.6 31.2 L52.2 30.4 L46.5 31.3 L41.5 33.0 L37.6 35.6 L36.4 39.5 L38.6 45.2 L37.4 47.6 L35.0 46.6 L33.6 49.6 L32.0 48.6 L32.0 48.6 L30.4 49.6 L29.0 46.6 L26.6 47.6 L25.4 45.2 L27.6 39.5 L26.4 35.6 L22.5 33.0 L17.5 31.3 L11.8 30.4 L7.4 31.2 L8.4 28.9 L4.6 29.0 L7.0 26.8 L3.6 26.2 L6.6 24.4 L3.8 23.6 L6.8 21.6 L11.0 20.4 L17.0 20.6 L23.0 21.4 L27.4 20.2 L29.1 16.6 L29.4 13.8 L30.4 11.6Z" fill="url(#hgt)" stroke="#5E3F10" stroke-width=".6" stroke-linejoin="round"/><ellipse cx="33.35" cy="17.50" rx="1.55" ry="2.7" transform="rotate(24 33.35 17.50)" fill="#7A5418" opacity=".75"/><ellipse cx="30.65" cy="21.10" rx="1.55" ry="2.7" transform="rotate(-24 30.65 21.10)" fill="#7A5418" opacity=".75"/><ellipse cx="33.35" cy="24.70" rx="1.55" ry="2.7" transform="rotate(24 33.35 24.70)" fill="#7A5418" opacity=".75"/><ellipse cx="30.65" cy="28.30" rx="1.55" ry="2.7" transform="rotate(-24 30.65 28.30)" fill="#7A5418" opacity=".75"/><ellipse cx="33.35" cy="31.90" rx="1.55" ry="2.7" transform="rotate(24 33.35 31.90)" fill="#7A5418" opacity=".75"/><ellipse cx="30.65" cy="35.50" rx="1.55" ry="2.7" transform="rotate(-24 30.65 35.50)" fill="#7A5418" opacity=".75"/><ellipse cx="33.35" cy="39.10" rx="1.55" ry="2.7" transform="rotate(24 33.35 39.10)" fill="#7A5418" opacity=".75"/><path d="M30.8 16.4 L29.4 11.6" stroke="#7A5418" stroke-width=".7" stroke-linecap="round" opacity=".7"/><path d="M33.2 16.4 L34.6 11.6" stroke="#7A5418" stroke-width=".7" stroke-linecap="round" opacity=".7"/></svg>HarvestHawk</span><button role="tab" data-tab-btn="sim" aria-selected="true">Simulator</button><button role="tab" data-tab-btn="train" aria-selected="false">Train &amp; test</button><button role="tab" data-tab-btn="docs" aria-selected="false">Docs</button></nav>
   <div class="stage">
     <canvas id="view" aria-label="3D trial view"></canvas>
     <div class="seg viewseg" role="group" aria-label="View"><button data-cam="orbit" aria-pressed="true">Orbit</button><button data-cam="chase" aria-pressed="false">Chase drone</button><button data-cam="drone" aria-pressed="false">Drone camera</button></div>
@@ -238,15 +274,93 @@ main{display:grid;grid-template-rows:minmax(0,1fr) auto;height:100vh}
     </div>
     <div class="fig"><canvas id="charts" aria-label="Season charts: BBCH, weather, water, nitrogen, disease, yield"></canvas></div>
   </div>
+
+  <section class="page" id="page-train" aria-label="Train and test">
+   <div class="wrap">
+    <h2>Train &amp; test an ear-segmentation model</h2>
+    <p class="lead">A small CPU-friendly instance-segmentation network is trained in your browser on the simulated photos, then tested on your real images. <span id="tfInfo">TensorFlow.js loads when this tab opens.</span></p>
+    <div class="steps">
+     <div class="stepc">
+      <h3><i>1</i>Training data</h3>
+      <div class="btns"><button class="btn" id="dataSession">Use this session's captures</button><label class="btn ghost filebtn">Load dataset .zip<input id="dataZip" type="file" accept=".zip"></label></div>
+      <label class="row select"><span>Label class for predicted masks</span><select id="trClass"></select></label>
+      <label class="row"><span>Validation share</span><output></output><input id="trValFrac" type="range" min="0.05" max="0.4" step="0.05"></label>
+      <label class="row"><span>Working scale</span><output></output><input id="trScale" type="range" min="0.25" max="1" step="0.05"></label>
+      <p class="note" id="dataStatus" role="status">No data loaded.</p>
+      <canvas id="dataPrev" width="720" height="120" aria-label="Sample training images with ear labels in yellow"></canvas>
+     </div>
+     <div class="stepc">
+      <h3><i>2</i>Model &amp; training</h3>
+      <label class="row"><span>Crop size</span><output></output><input id="trCrop" type="range" min="128" max="384" step="32"></label>
+      <label class="row"><span>Model width</span><output></output><input id="trWidth" type="range" min="8" max="32" step="4"></label>
+      <label class="row"><span>Epochs</span><output></output><input id="trEpochs" type="range" min="1" max="100" step="1"></label>
+      <label class="row"><span>Batch size</span><output></output><input id="trBatch" type="range" min="2" max="16" step="1"></label>
+      <label class="row"><span>Learning rate</span><output></output><input id="trLr" type="range" min="0.0001" max="0.01" step="0.0001"></label>
+      <label class="row"><span>Augmentation strength</span><output></output><input id="trAug" type="range" min="0" max="1" step="0.05"></label>
+      <label class="row"><span>Ear-centred crops</span><output></output><input id="trEarBias" type="range" min="0" max="1" step="0.05"></label>
+      <label class="row select"><span>Backend</span><select id="trBackend"><option value="webgl">WebGL (graphics card)</option><option value="cpu">CPU</option></select></label>
+      <label class="row chk"><input id="trFresh" type="checkbox" checked><span>Start from scratch (untick to fine-tune the current model)</span></label>
+      <div class="btns"><button class="btn" id="trRun">Train</button><button class="btn ghost" id="trStop" disabled>Stop</button></div>
+      <p class="note" id="modelInfo"></p>
+     </div>
+     <div class="stepc wide">
+      <h3><i>3</i>Progress &amp; validation</h3>
+      <p class="note" id="trStatus" role="status">Not started.</p>
+      <canvas id="trChart" aria-label="Training loss and validation scores per epoch"></canvas>
+      <div class="legend"><span style="--c:#ef8a5a">Training loss (scaled)</span><span style="--c:#6aa5e0">Pixel IoU</span><span style="--c:#9fcf6a">Instance F1</span><span style="--c:#e2c46b">Panoptic quality</span></div>
+      <table class="mt" id="valTable"></table>
+      <div class="gallery" id="valGallery"></div>
+     </div>
+     <div class="stepc wide">
+      <h3><i>4</i>Test on your real images</h3>
+      <p class="note">Add your images and, optionally, their masks (same file names; semantic masks in your label colours or instance masks). Predicted ears are coloured with yellow outlines; true ears (if given) are outlined in green.</p>
+      <div class="btns"><label class="btn filebtn">Add test images<input id="teImgs" type="file" accept="image/*" multiple></label><label class="btn ghost filebtn">Add ground-truth masks<input id="teMasks" type="file" accept="image/png" multiple></label><button class="btn ghost" id="teClear">Clear</button></div>
+      <p class="note" id="teCount">No test images</p>
+      <div class="steps">
+       <div style="display:grid;gap:8px">
+        <label class="row"><span>Ground resolution of test images</span><output></output><input id="teGsd" type="range" min="0.4" max="6" step="0.1"></label>
+        <button class="btn ghost" id="teGsdFromMatch">Use matched value from Simulator</button>
+       </div>
+       <div style="display:grid;gap:8px">
+        <label class="row"><span>Ear threshold</span><output></output><input id="trThrFg" type="range" min="0.1" max="0.9" step="0.05"></label>
+        <label class="row"><span>Boundary threshold</span><output></output><input id="trThrB" type="range" min="0.1" max="0.9" step="0.05"></label>
+        <label class="row"><span>Min. ear size</span><output></output><input id="trMinA" type="range" min="1" max="60" step="1"></label>
+       </div>
+      </div>
+      <div class="btns"><button class="btn" id="teRun" disabled>Run test</button><button class="btn ghost" id="teSave" disabled>Download predictions (.zip)</button></div>
+      <p class="note" id="teStatus" role="status"></p>
+      <table class="mt" id="teTable"></table>
+      <div class="gallery" id="teGallery"></div>
+     </div>
+     <div class="stepc wide">
+      <h3><i>5</i>Model file</h3>
+      <div class="btns"><button class="btn" id="mdSave" disabled>Download model (.zip)</button><label class="btn ghost filebtn">Load model .zip<input id="mdLoad" type="file" accept=".zip"></label><button class="btn ghost" id="mdBench" disabled>CPU benchmark</button></div>
+      <p class="note" id="benchOut">The model downloads as TensorFlow.js files with settings and a guide to convert it to ONNX for CPU devices.</p>
+     </div>
+    </div>
+   </div>
+  </section>
+  <section class="page" id="page-docs" aria-label="Documentation">
+   <div class="wrap docgrid">
+    <nav id="docNav" aria-label="Documentation sections"></nav>
+    <div><h2>HarvestHawk documentation</h2><p class="lead">Every option in the Simulator and in Train &amp; test, the crop model, the dataset format and the metrics.</p><input id="docSearch" type="search" placeholder="Search options, e.g. overlap, BBCH, threshold" aria-label="Search documentation"><div id="docBody"></div></div>
+   </div>
+  </section>
 </main>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
 /*SIM*/
 </script>
+<script>
+/*DOCS*/
+</script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 <script type="module">
 /*APP*/
+</script>
+<script type="module">
+/*TRAIN*/
 </script>
 </body>
 </html>

@@ -41,6 +41,17 @@ It simulates wheat, barley, rye and triticale plot by plant, using a daily proce
   - rebuilds the trial as all-matched-crop plots with varied treatments and sowing dates, then sets a survey campaign over the estimated stage window
 
   A side-by-side image and a statistics table show how close the match is.
+- **Train & test tab (in the browser, no install).** Trains a CPU-friendly instance-segmentation model on the captured data or a dataset .zip. The model is a depthwise-separable U-Net with about 10–250 k parameters, under 1 MB, built with TensorFlow.js on WebGL.
+  - It predicts two maps, ear foreground and ear boundary. Instances are decoded bottom-up: (ear − boundary) cores, then connected components grown back over the ear map.
+  - Training uses augmentation, ear-centred crops, a cosine learning-rate schedule and best-checkpoint selection.
+  - A live chart shows loss plus validation pixel IoU, instance F1 (IoU ≥ 0.5), panoptic quality and count MAE.
+  - **Test on real images**, optionally with ground-truth masks (palette semantic or instance). It reports pixel IoU, Dice, precision, recall, F1, PQ, and count MAE, RMSE and R², with overlays per image.
+  - Test images are rescaled to the training ground resolution.
+  - Downloadable outputs:
+    - predictions in your mask format, plus a CSV
+    - the model (TF.js), with a guide to convert it to Keras/ONNX for onnxruntime on CPU
+  - Saved models can be loaded again, and a CPU benchmark is included.
+- **Docs tab.** Searchable documentation of every option, the crop model (with parameter and phenology tables generated from the code), dataset format, metrics and limits.
 - **Dataset export (.zip)**, per image:
   - `images/`: RGB PNG, optionally tiled into 640 or 512 px patches (`_patch_r_c`)
   - `masks/`: semantic RGB masks. Wheat `#F7C703`, barley `#EC7172`, rye `#E043D9`, triticale `#08EF3B`.
@@ -59,7 +70,7 @@ It simulates wheat, barley, rye and triticale plot by plant, using a daily proce
 
 ## Run locally
 
-The app is one static HTML file. three.js r160 and JSZip load from a CDN.
+The app is one static HTML file. three.js r160, JSZip and TensorFlow.js 4.22 (loaded when the Train & test tab opens) come from a CDN.
 
 ```bash
 python3 build.py                 # src/*.js + src/index.template.html -> dist/index.html
@@ -81,7 +92,9 @@ Connect the repository and use these settings:
 
 ```
 src/sim.js               crop process model (pure JS, also runs in Node)
-src/app.js               renderer, trial, drone, mission planner, dataset export (ES module)
+src/app.js               renderer, trial, drone, mission planner, dataset export, image matching (ES module)
+src/train.js             TF.js model, training, validation, testing, model export (ES module)
+src/docs.js              documentation tab
 src/index.template.html  UI shell and styles
 build.py                 inlines src into dist/index.html
 dist/index.html          deployable build

@@ -1124,7 +1124,7 @@ function updateTelemetry() { const fp = footprint(Math.max(0.1, D.pos.y)); $('tA
 function updateFootprint() { const cam = dcamPose(); const ndc = [[-1, -1], [1, -1], [1, 1], [-1, 1]]; const a = footLine.geometry.attributes.position.array; const ray = new THREE.Ray(); ndc.forEach(([x, y], i) => { const v = new THREE.Vector3(x, y, 0.5).unproject(cam); ray.set(cam.position, v.sub(cam.position).normalize()); const t = ray.direction.y < -1e-3 ? (0.02 - ray.origin.y) / ray.direction.y : 30; const pt = ray.at(Math.min(t, 40), new THREE.Vector3()); a.set([pt.x, 0.03, pt.z], i * 3); }); footLine.geometry.attributes.position.needsUpdate = true; footLine.visible = D.mode !== 'landed'; }
 function loop() {
   const dt = Math.min(0.1, clock.getDelta());
-  if (!window.__pause) frame(dt);
+  if (!window.__pause && document.body.dataset.tab === 'sim') frame(dt);
   requestAnimationFrame(loop);
 }
 function frame(dt) {
@@ -1277,4 +1277,13 @@ buildField();
 { const i = W.findIndex(d => d.date.getUTCMonth() === 5 && d.date.getUTCDate() === 20); gIdx = i > 0 ? i : 300; view.campFrom = W.findIndex(d => d.date.getUTCMonth() === 4 && d.date.getUTCDate() === 25); view.campTo = W.findIndex(d => d.date.getUTCMonth() === 7 && d.date.getUTCDate() === 5); ['cFrom', 'cTo'].forEach(id => { $(id).max = W.length - 1; }); $('cFrom').value = view.campFrom; $('cTo').value = view.campTo; $('cFrom').dispatchEvent(new Event('input')); $('cTo').dispatchEvent(new Event('input')); }
 if (innerWidth < 600) { document.querySelector('.hud.a').classList.add('mini'); $('hudBtn').textContent = 'More'; }
 selectPlot(7, false); setDay(gIdx); renderEvents(); setCamMode('orbit'); setDroneUI(); showMission(); updateDatasetUI(); resize(); loop();
-window.__fs = { loadReal, runMatch, realImgs, captureImpostor, frame, dcamPose, showMission, view, gcfg, plots, D, camera, renderer, scene, setDay, setCamMode, selectPlot, runMission, capture, flushAll, buildField, dataset, takeoff, downloadDataset, renderOnce: () => { scheduler(1e9); updateShadowCam(); renderer.render(scene, camera); }, get gIdx() { return gIdx; }, controls };
+window.HH = Object.assign(window.HH || {}, { dataset, saveFile, LABELS, view, S });
+function setTab(t) {
+  document.body.dataset.tab = t; document.querySelectorAll('[data-tab-btn]').forEach(b => b.setAttribute('aria-selected', b.dataset.tabBtn === t));
+  if (t === 'sim') { resize(); clock.getDelta(); } if (window.HH.onTab) window.HH.onTab(t);
+  try { history.replaceState(null, '', t === 'sim' ? location.pathname + location.search : '#' + t); } catch { }
+}
+document.querySelectorAll('[data-tab-btn]').forEach(b => b.onclick = () => setTab(b.dataset.tabBtn));
+window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (['train', 'docs'].includes(h)) setTab(h); });
+{ const h = location.hash.slice(1); setTab(['train', 'docs'].includes(h) ? h : 'sim'); }
+window.__fs = { setTab, loadReal, runMatch, realImgs, captureImpostor, frame, dcamPose, showMission, view, gcfg, plots, D, camera, renderer, scene, setDay, setCamMode, selectPlot, runMission, capture, flushAll, buildField, dataset, takeoff, downloadDataset, renderOnce: () => { scheduler(1e9); updateShadowCam(); renderer.render(scene, camera); }, get gIdx() { return gIdx; }, controls };

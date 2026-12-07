@@ -1,0 +1,185 @@
+// HarvestHawk — documentation tab. Every control in the app is described here; crop tables are generated from the model.
+(() => {
+  const S = window.CropSim;
+  const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // [name, range / default, description]
+  const SECTIONS = [
+    { id: 'start', title: 'Workflow at a glance', text: `
+<ol class="flow">
+<li><b>Match</b> — in <i>Simulator → Match my real images</i>, upload a few of the drone images you want to test on, pick their crop and their ground resolution, and click <i>Analyse &amp; match</i>. The trial, date window, light, colours and camera are set to resemble your field.</li>
+<li><b>Collect</b> — fly a survey (<i>Drone &amp; mission → Fly survey</i>) or a whole campaign over several dates (<i>Fly matched campaign</i>). Every photo is stored with exact ear masks.</li>
+<li><b>Train</b> — open <i>Train &amp; test</i>, click <i>Use this session's captures</i> (or load a dataset .zip), then <i>Train</i>. A small CPU-friendly segmentation network learns to find ears; validation scores update after each epoch.</li>
+<li><b>Test</b> — upload your real images (and, if you have them, their masks with the same file names). Ears are segmented and counted; with masks you also get accuracy scores.</li>
+<li><b>Export</b> — download the model (TensorFlow.js, convertible to ONNX for CPU devices) and the predictions in the same mask format as your labels.</li>
+</ol>
+<p>Tip: download your dataset .zip regularly — captured images live in browser memory and disappear when the page is closed.</p>` },
+    { id: 'match', title: 'Simulator · Match my real images', rows: [
+      ['Crop in the images', 'Winter wheat, spring wheat, winter barley (6-row), spring barley (2-row), winter rye, winter triticale', 'Crop model used for the matched trial. All plots become this crop. Choose the closest type; 2-row vs 6-row barley and winter vs spring types differ in ear shape, tillering and timing.'],
+      ['Drop images / choose files', 'JPEG or PNG, any size, several at once', 'Real images you will test the model on. Only simple image statistics are computed in the browser; nothing is uploaded anywhere. Remove an image with its × button.'],
+      ['Ground resolution of your images', '0.4–6 mm/px · default 1.5', 'Ground size of one pixel in your photos (flight altitude × sensor pixel pitch ÷ focal length, or ground footprint width ÷ image width). Sets survey altitude and field of view so simulated ears have the same size in pixels as yours. The most important number to get right.'],
+      ['Sowing spread between plots', '0–20 days · default ±6', 'Random sowing-date offset per plot in the matched trial. Larger values mix neighbouring growth stages in one survey, which makes the trained model more tolerant of stage differences.'],
+      ['Analyse & match', '—', 'Renders the chosen crop on a reference plot at 22 growth stages, compares each of your photos with those renders and estimates its BBCH stage. Clear cues gate the search first: visible bright ear-like spots ⇒ heading or later; strong yellowing ⇒ ripening; lots of bare soil ⇒ early growth. Then sets lighting (sunny or overcast from shadow contrast), exposure, canopy / ear / soil colour balance, ground resolution, patch size (if your images are 512 or 640 px squares), a matched trial design and a campaign window spanning your stages ±4 BBCH.'],
+      ['Reset calibration', '—', 'Removes the colour, exposure and lighting corrections (keeps the trial and dates).'],
+      ['Comparison image and table', '—', 'Left: your first image. Right: the simulation at the matched stage and ground resolution. The table compares fractions of ear-like bright spots, green cover, yellow/ripe tissue, pale tissue, bare soil and deep shadow. Large gaps mean the domain gap is still big — consider adding a few real labelled images to training.'],
+      ['Fly matched campaign', '—', 'Runs a fast survey of the whole trial on every date in the campaign window (see Drone & mission). Use it to generate the training set in one click.']] },
+    { id: 'trial', title: 'Simulator · Trial layout', rows: [
+      ['Design', 'Diverse · Matched to my images · single-crop N × fungicide factorials', 'Diverse: six crops shuffled over the plots with random nitrogen (0–240 kg/ha scaled per crop), fungicide programme (0–4 sprays), seed rate (0.6–1.45×), sowing shift, variety traits, PGR, herbicide, insecticide, irrigation and soil water capacity. Matched: one crop, realistic management with natural variation. Factorials: one crop, nitrogen 0–240 across columns, fungicide programme across rows.'],
+      ['Rows / Columns', '1–6 × 1–8 · default 4 × 5 = 20 plots', 'Plot grid. Rows run east–west (x axis); plots are numbered P01… row by row.'],
+      ['Plot length / width', '1.5–6 m / 1–3 m · default 3 × 1.5 m', 'Plot size. Paths are 0.5 m between columns and 1.0 m between rows. Crop rows (12.5 cm apart) run along the plot length.'],
+      ['Design seed / Randomise treatments', '1–999', 'Random seed for the treatment assignment. Same seed ⇒ same trial.'],
+      ['Plot list', '—', 'Colour = label class (wheat, barley, rye, triticale). Shows crop, total N, number of fungicide sprays, irrigation and the current BBCH stage. Click a plot (here or in the 3D view) to select it.']] },
+    { id: 'plot', title: 'Simulator · Selected plot', text: '<p>Changes apply to the selected plot only and re-run its season simulation.</p>', rows: [
+      ['Crop', 'six crop types', 'Changes the crop of this plot (resets its seed rate to the crop default).'],
+      ['Seed rate', '120–600 seeds/m²', 'Seeds sown. Establishment (55–95 %) depends on seedbed moisture and temperature. More plants ⇒ fewer tillers per plant (density compensation) and fewer grains per ear.'],
+      ['Sowing date shift', '−30…+30 days', 'Offset from the crop default sowing date (winter crops mid-September, spring crops 1 April).'],
+      ['Variety height', '0.75–1.25×', 'Scales potential plant height (straw length). Taller crops lodge more easily.'],
+      ['Disease resistance', '0–1', 'Lower = more susceptible to leaf disease (Septoria/rust-type) and Fusarium head blight.'],
+      ['Lodging resistance', '0–1', 'Stem strength. Lower values lodge at weaker storms.'],
+      ['Earliness', '−2…+2', 'Speeds up (+) or slows (−) development by ~6 % per step.'],
+      ['Soil mineral N', '0–150 kg/ha', 'Nitrogen available in the soil at the start; mineralisation adds more with temperature.'],
+      ['N at tillering / stem elongation / flag leaf', '0–150 kg/ha each', 'Fertiliser splits applied when the crop reaches BBCH 22–25, 30–31 and 37–39 (winter crops: spring application). About 72 % is recovered by the crop, less in dry soil.'],
+      ['Fungicide T1 / T2 / T3', 'on/off', 'Sprays at BBCH 32, 39 (flag leaf, the most valuable) and 63 (ear spray, reduces Fusarium). Each protects ~90 % (T3 75 %) with ~24-day decay.'],
+      ['Herbicide early / spring', 'on/off', 'Early post-emergence kills ~93 % of weeds; spring (BBCH 25) ~90 % of survivors.'],
+      ['Weed pressure', '0–400 plants/m²', 'Weed seedbank. Surviving weeds reduce tillering and yield (rectangular hyperbola). Rendered as broadleaf rosettes and blackgrass with purple heads (hard negatives: they look a bit like ears but are never labelled).'],
+      ['Aphid insecticide', 'on/off', 'Cuts BYDV (barley yellow dwarf virus) infection by 85 %. BYDV shows as yellow, stunted patches.'],
+      ['Growth regulator BBCH 31', 'on/off', 'Shortens straw ~7.5 % and lowers lodging risk.'],
+      ['Irrigation', 'rain-fed / automatic', 'Automatic irrigation applies 25 mm whenever soil water depletion exceeds 55 % of the available water (BBCH 30–85).'],
+      ['Soil water capacity', '0.5–1.5×', 'Scales the soil\'s available water. Lower values make drought stress appear sooner.']] },
+    { id: 'drone', title: 'Simulator · Drone & mission', rows: [
+      ['Take off / Land / Return to pad', '—', 'Manual flight starts with Take off (climbs to 2 m). Land descends where the drone is (onto the pad if above it). Return to pad flies home at ≥3 m and lands.'],
+      ['Manual keys', 'W A S D · R F · Q E · Shift', 'Forward/left/back/right, climb/descend, rotate. Shift doubles speed. The drone always keeps 45 cm above the canopy.'],
+      ['Survey altitude', '1.5–15 m', 'Height above ground for missions. With the field of view and capture width it sets the ground resolution (shown live as “Ground res.”).'],
+      ['Speed', '0.5–8 m/s', 'Flight speed between photos.'],
+      ['Front / side overlap', '0–90 %', 'Overlap between consecutive photos along a line / between lines. 0 % gives the fewest, non-overlapping photos; 60–80 % is typical for mapping.'],
+      ['Camera horizontal FOV', '10–90°', 'Field of view across the image width. Narrow FOV + higher altitude ≈ near-orthographic views like crops of a high-resolution drone photo.'],
+      ['Gimbal pitch', '−90…−30°', '−90 = straight down (nadir). Oblique angles show ears side-on.'],
+      ['Survey area', 'whole trial / selected plot', 'Area covered by the lawnmower path (yellow line in the 3D view).'],
+      ['Fast capture', 'on/off', 'Skips the flight animation: the drone jumps from photo to photo. Use for large datasets.'],
+      ['Fly survey / Abort', '—', 'Takes off, flies the path, stops at each waypoint to take a photo, returns and lands. Abort finishes the current photo and returns home.'],
+      ['Season campaign: From / To / Interval', 'dates · 1–21 days', 'Flies a fast survey on every date in the window at the chosen interval, so the dataset covers several growth stages.']] },
+    { id: 'dataset', title: 'Simulator · Dataset', rows: [
+      ['Capture resolution', '640–2560 px wide (4:3)', 'Photo size. Higher resolution = finer ground resolution at the same altitude, but slower capture and bigger files.'],
+      ['Split into patches', 'full frames · 640 · 512', 'Cuts each photo into square patches named <code>…_patch_row_col</code>, matching your existing data layout.'],
+      ['Min. visible ear area', '0–300 px', 'Ears with fewer visible pixels (mostly hidden or cut at the edge) are left out of the masks and annotations.'],
+      ['Include awns in ear masks', 'off by default', 'Whether barley/triticale/rye awns are part of the ear label. Keep it consistent with how your real images are labelled.'],
+      ['Random time of day per photo', 'on/off', 'Picks 8–17 h for each photo: varies sun angle and shadows (domain randomisation).'],
+      ['Show drone camera feed', 'on/off', 'Picture-in-picture of what the drone camera sees while flying.'],
+      ['Capture one photo now', '—', 'Takes a single photo from the current drone pose.'],
+      ['Download dataset (.zip) / Clear', '—', 'See “Dataset format” below.']] },
+    { id: 'weather', title: 'Simulator · Season & weather (whole field)', rows: [
+      ['Climate', 'Taastrup DK · Alnarp SE · Uppsala SE · Central Germany · Pannonian', 'Monthly normals (temperature, rainfall, wet-day frequency, reference evapotranspiration, diurnal range, wind) used to generate daily weather.'],
+      ['Harvest year', '2018–2032', 'Calendar year of harvest (affects dates and day length only).'],
+      ['Weather & field seed', '1–99', 'Random seed for the daily weather and for plant positions. Same seed ⇒ identical field.'],
+      ['Soil', 'sandy · loam · clay loam', 'Water-holding capacity (85 / 155 / 180 mm per m of roots) and soil colour.'],
+      ['Temperature offset', '−4…+5 °C', 'Added to every day: faster development, more evapotranspiration, more heat stress.'],
+      ['Rainfall', '0–2×', 'Scales daily rain amounts.'],
+      ['Mean wind', '0.5–12 m/s', 'Average wind; also sets how much plants sway and lean.'],
+      ['Cloudiness bias', '−0.5…+0.5', 'Shifts daily cloud cover: affects light, shadows and evapotranspiration.'],
+      ['Heat wave (+ start, duration, intensity)', 'up to 14 days, +3…+14 °C', 'Extra warmth with no rain. Around flowering it cuts grains per ear; during grain fill it lowers grain weight and speeds senescence.'],
+      ['Drought spell (+ from, to)', 'dates', 'No rain in the window. Effects depend on soil and stage (fewer tillers, shorter plants, fewer/lighter grains, rolled grey-green leaves).'],
+      ['Storm event (+ date, gusts)', '12–34 m/s', 'Strong wind with heavy rain; tall, N-rich, unregulated crops lodge.']] },
+    { id: 'scene', title: 'Simulator · Scene and views', rows: [
+      ['Time of day', '4–21 h', 'Sun position (computed from latitude and date).'],
+      ['Wind motion', '0–2.5×', 'Visual sway amplitude only (does not change the crop model).'],
+      ['Show rain', 'on/off', 'Rain streaks on rainy days.'],
+      ['Shadows', 'on/off', 'Sun shadows. Captured photos always use high-resolution shadows when this is on.'],
+      ['Render quality', 'Performance · Balanced · Maximum', 'Presets for the two detail radii below.'],
+      ['Full-detail radius', '2–30 m', 'Plots closer than this and in view are drawn with full plant detail. Photos always use full detail for every visible plot.'],
+      ['Medium-detail radius', '5–60+ m', 'Plots within this distance use lighter (still 3D) plants; beyond it a flat stand-in.'],
+      ['Adaptive resolution', 'off by default', 'Lowers render resolution (never below 80 %) when the frame rate drops below 35 fps.'],
+      ['Orbit / Chase drone / Drone camera', '—', 'Free camera (drag, scroll; click a plot to select it) · camera following the drone · the drone camera itself.'],
+      ['Timeline', 'Play / ‹ › / stage buttons', 'Moves the date for the whole field; stage buttons jump to stages of the selected plot. Space plays the season (Orbit view).'],
+      ['Charts', '—', 'Season of the selected plot: BBCH, mean temperature and rain, water stress (Ks), N index, leaf disease, projected yield. Triangles mark treatments; blue ticks mark capture dates. Click to jump to a date.'],
+      ['Readout (top left)', '—', 'Selected plot: date, crop and treatments, BBCH stage, canopy height, plants/m², shoots or ears/m², grains per ear, thousand-grain weight, projected yield, and stress bars (water, N, disease, lodging, weeds).'],
+      ['Readout (top right)', '—', 'Weather of the day and drone telemetry (mode, altitude, speed, battery, ground resolution, photos taken).']] },
+    { id: 'train', title: 'Train & test · Data', rows: [
+      ["Use this session's captures", '—', 'Uses the photos captured in the Simulator during this visit.'],
+      ['Load dataset .zip', 'HarvestHawk dataset zip', 'Reads <code>images/</code>, <code>instances/</code> and <code>meta/</code> from a downloaded dataset, so you can train later or combine sessions.'],
+      ['Label class', 'wheat · barley · rye · triticale', 'Colour used when writing predicted semantic masks.'],
+      ['Validation share', '5–40 % · default 15 %', 'Images held out to measure progress after every epoch (never trained on).'],
+      ['Working scale', '0.25–1× · default 0.5', 'Images are resized by this factor before training and testing. Smaller = faster, but very small ears get harder to separate. Aim for ears at least ~4 px wide after scaling.']] },
+    { id: 'model', title: 'Train & test · Model and training', text: `<p>The model is a small U-Net built from depthwise-separable convolutions (≈30–250 k parameters, under 1 MB). It predicts two maps per pixel: <b>ear</b> (foreground) and <b>ear boundary</b>. Instances are recovered bottom-up: pixels that are ear but not boundary form cores; each connected core is one ear and is grown back over the ear map. This decoding is cheap on a CPU and separates touching ears. The network is fully convolutional, so it trains on crops and runs on whole images of any size.</p><p>Loss = binary cross-entropy + soft Dice on the ear map, plus 0.5 × boundary cross-entropy (boundary pixels weighted 4×). Optimiser: Adam with cosine learning-rate decay. The weights with the best validation (F1 + IoU) are kept.</p>`, rows: [
+      ['Crop size', '128–384 px · default 256', 'Size of random training crops.'],
+      ['Model width', '8–32 base filters · default 16', 'Network capacity. 16 ≈ 70 k parameters; 24 ≈ 150 k; 32 ≈ 260 k. Wider = more accurate but slower on CPU.'],
+      ['Epochs', '1–100 · default 20', 'Passes over the training set (each epoch draws about as many crops as fit in the training images).'],
+      ['Batch size', '2–16 · default 8', 'Crops per training step. Lower it if the browser runs out of GPU memory.'],
+      ['Learning rate', '1e-4–1e-2 · default 2e-3', 'Starting step size (decays to zero by the last epoch).'],
+      ['Augmentation strength', '0–100 % · default 60 %', 'Random brightness, contrast, saturation, colour tint and noise, plus flips and 90° rotations on every crop. Higher = more robust to real-camera differences.'],
+      ['Ear-centred crops', '0–100 % · default 70 %', 'Share of crops centred on an ear, so the model sees enough positives.'],
+      ['Start from scratch', 'on/off', 'On: new model. Off: continue training the current (or loaded) model, e.g. fine-tune on new data.'],
+      ['Backend', 'webgl · cpu', 'WebGL uses the graphics card (much faster). CPU works everywhere.'],
+      ['Train / Stop', '—', 'Stop keeps the best weights found so far.'],
+      ['Chart', '—', 'Orange: training loss (scaled). Blue: validation pixel IoU. Green: validation instance F1. Gold: panoptic quality.']] },
+    { id: 'post', title: 'Train & test · Decoding and testing', rows: [
+      ['Ear threshold', '0.1–0.9 · default 0.5', 'Probability above which a pixel counts as ear. Lower = more recall, more false positives.'],
+      ['Boundary threshold', '0.1–0.9 · default 0.5', 'Boundary probability above which a pixel splits ears. Lower = more splitting of touching ears.'],
+      ['Min. ear size', '1–60 px · default 6', 'Instances smaller than this (at working scale) are dropped.'],
+      ['Test images', 'JPEG/PNG', 'Your real photos.'],
+      ['Ground-truth masks (optional)', 'PNG, same file name as the image', 'Either semantic masks in the label colours (e.g. your <code>masks/</code> with #F7C703 for wheat) or instance masks (each ear a unique colour). Without masks you still get predictions and counts.'],
+      ['Ground resolution of test images', 'mm/px', 'Test images are rescaled by working scale × (test resolution ÷ training resolution), so ears have the same pixel size as in training. “Use matched value” copies it from the Simulator.'],
+      ['Run test / Download predictions', '—', 'Predictions zip: <code>masks/</code> (label colour on black, like your labels), <code>instances/</code> (24-bit ids), <code>predictions.csv</code> (counts, timings and scores per image) and the model settings.']] },
+    { id: 'export', title: 'Train & test · Model export', rows: [
+      ['Download model', '.zip', 'TensorFlow.js <code>model.json</code> + <code>weights.bin</code>, <code>harvesthawk_model.json</code> (scale, training resolution, thresholds) and <code>README_inference.md</code> with commands to convert to Keras and ONNX for CPU deployment (onnxruntime).'],
+      ['Load model', '.zip', 'Loads a previously downloaded model and its settings, e.g. to test new images or continue training.'],
+      ['CPU benchmark', '—', 'Times one 512 × 512 inference on the TF.js CPU backend (pessimistic; native ONNX Runtime is several times faster).']] },
+    { id: 'metrics', title: 'Metric definitions', rows: [
+      ['Pixel IoU', '0–100 %', 'Overlap of predicted and true ear pixels: TP / (TP + FP + FN).'],
+      ['Dice', '0–100 %', '2·TP / (2·TP + FP + FN) on pixels.'],
+      ['Precision / Recall / F1', 'instances', 'A predicted ear is correct if its IoU with a true ear is ≥ 0.5 (at most one match each). Precision = correct / predicted; recall = correct / true; F1 = harmonic mean.'],
+      ['PQ (panoptic quality)', '0–100 %', 'Mean IoU of matched ears × F1-like recognition quality; one number combining detection and mask quality.'],
+      ['Count MAE / RMSE / R²', 'ears per image', 'Errors of predicted vs true ear counts across images. Counts are what feeds yield estimation (ears/m² = count ÷ image ground area).']] },
+    { id: 'format', title: 'Dataset format', text: `<table><tr><th>Path</th><th>Contents</th></tr>
+<tr><td><code>images/*.png</code></td><td>RGB photos (or patches).</td></tr>
+<tr><td><code>masks/*.png</code></td><td>Semantic masks, RGB: ear pixels in the class colour (wheat #F7C703, barley #EC7172, rye #E043D9, triticale #08EF3B) on black — the same palette as <code>label_classes.json</code>.</td></tr>
+<tr><td><code>instances/*.png</code></td><td>Instance ids, 24-bit: id = R + 256·G + 65536·B (0 = background). Plot index = (id &gt;&gt; 18) − 1.</td></tr>
+<tr><td><code>meta/*.json</code></td><td>Date, mission, waypoint, drone pose, camera intrinsics (fx, fy, cx, cy), field of view, ground resolution, weather, ears in image, plots in view.</td></tr>
+<tr><td><code>annotations_coco.json</code></td><td>COCO: categories, images, annotations with bbox, area, plot and uncompressed column-major RLE masks.</td></tr>
+<tr><td><code>plots.csv</code></td><td>Per plot and survey date: crop, treatments, BBCH, height, plants/m², ears/m², grains per ear, TGW, N index, water stress, disease, FHB, lodging, weeds, projected and final yield (t/ha).</td></tr>
+<tr><td><code>images.csv</code></td><td>Flight log: file, date, position, yaw, ground resolution, ears, plots in view.</td></tr>
+<tr><td><code>trial_design.json</code>, <code>label_classes.json</code>, <code>README.txt</code></td><td>Trial layout and all settings; class palette; notes.</td></tr></table>
+<p>Coordinates are metres, x east, y up, z south, field centred at the origin. Occluded parts of ears are not labelled.</p>` },
+    { id: 'cropmodel', title: 'Crop model', text: `
+<p><b>Phenology.</b> Development units accumulate daily as mean temperature (base 0 °C, capped at 26 °C, reduced above 30 °C). Between BBCH 20 and 50 they are multiplied by a photoperiod factor (day length) and, for winter crops, a vernalisation factor (days at −1…10 °C, saturating at ~50 days). BBCH is interpolated from crop-specific stage tables (below), calibrated so winter wheat in Denmark heads in early June and is ripe in early–mid August. Drought and heat speed up grain filling.</p>
+<p><b>Water.</b> FAO-56 single crop coefficient bucket: Kc 0.4 → 1.15 (stem elongation to milk) → 0.25 at harvest; rooting depth 0.1 → 1.0 m; stress coefficient Ks falls linearly once depletion exceeds 55 % of available water.</p>
+<p><b>Nitrogen.</b> Supply = soil mineral N + mineralisation + recovered fertiliser (72 %, less when dry). N index = supply ÷ crop demand to date (demand curve rising to the crop total by BBCH 75). It controls tillering, tiller survival, height, leaf colour, grains per ear and disease and lodging susceptibility.</p>
+<p><b>Canopy.</b> Plants establish from seeds; tillers appear during BBCH 21–29 and the weakest abort during stem elongation (they yellow and disappear). Each plant has its own vigour (soil-variability field), emergence offset, lean and tiller count; each shoot its own phase lag. Leaves die back from the tip, lower leaves first; N deficiency, drought, heat and disease accelerate it.</p>
+<p><b>Stresses.</b> Leaf disease grows logistically on rainy, mild days, reduced by resistance and fungicide protection. Fusarium head blight builds with rain at flowering (bleached spikelets). BYDV infection depends on warm aphid days before stem elongation. Weeds follow a rectangular-hyperbola yield loss. Lodging risk combines height, N index, ear density, grain load, variety, PGR and disease, triggered by gusts &gt;11 m/s with rain after BBCH 45. Heat &gt;30 °C around flowering cuts grains per ear; &gt;32 °C during grain fill cuts grain weight; frost at heading cuts grain set.</p>
+<p><b>Yield.</b> ears/m² × grains per ear × thousand-grain weight, minus weed and lodging losses.</p>` },
+    { id: 'crops', title: 'Crop parameters (from the model)', gen: 'crops' },
+    { id: 'render', title: 'Rendering notes', text: `<p>Every shoot is real 3D geometry (instanced): stems, leaf blades with curvature, twist and per-leaf senescence/lesion shading, crop-specific ears built from spikelets with awns, swollen boots before heading, weeds. Plants sway in a wind field. Plots near the camera use full detail; farther plots use lighter geometry. Masks are rendered with the same geometry and wind state as the photo, so labels match pixels exactly, including occlusion by leaves and other ears.</p>` },
+    { id: 'keys', title: 'Keyboard shortcuts', rows: [
+      ['Space', 'Orbit view', 'Play / pause the season.'],
+      ['W A S D, R F, Q E, Shift', 'Manual flight', 'Move, climb/descend, rotate, faster.'],
+      ['Arrow keys', 'Manual flight', 'Climb/descend (↑/↓) and rotate (←/→).']] },
+    { id: 'limits', title: 'Limits and good practice', text: `<ul>
+<li>Model parameters come from the literature and are calibrated for Danish / southern Swedish conditions, not fitted to a specific trial.</li>
+<li>Masks are exact but plants are stylised. Expect a domain gap: use <i>Match my real images</i>, keep augmentation on, and if possible fine-tune with a few labelled real images (load them as a dataset zip with the same folder layout).</li>
+<li>Get the ground resolution right — a 2× scale error changes ear size by 2× and hurts accuracy more than colour differences.</li>
+<li>Browser training is limited by the graphics card; for large datasets, export the data and train the same architecture in Python.</li>
+</ul>` },
+    { id: 'refs', title: 'References', text: `<ul>
+<li>Allen et al. (1998) FAO Irrigation and Drainage Paper 56 — crop evapotranspiration and crop coefficients.</li>
+<li>Meier (2018) BBCH growth stages of mono- and dicotyledonous plants, Julius Kühn-Institut.</li>
+<li>AHDB Wheat and Barley growth guides; AHDB lodging guidance.</li>
+<li>Cousens (1985) A simple model relating yield loss to weed density.</li>
+<li>Ronneberger et al. (2015) U-Net; Howard et al. (2017) MobileNets (depthwise-separable convolutions); Kirillov et al. (2019) Panoptic quality.</li></ul>` }
+  ];
+  function cropTables() {
+    const keys = Object.keys(S.CROPS); const C = S.CROPS;
+    const rows = [['Label class', k => C[k].cls], ['Type', k => C[k].winter ? 'winter' : 'spring'], ['Default sowing', k => new Date(Date.UTC(2025, C[k].sow[0] - 1, C[k].sow[1])).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })], ['Seed rate (seeds/m²)', k => C[k].seedRate], ['Potential height (m)', k => C[k].Hpot], ['Max tillers per plant', k => C[k].tillPot], ['Tiller survival', k => C[k].tillSurv], ['Crop N demand (kg/ha)', k => C[k].Ntot], ['Potential grains per ear', k => C[k].gpsPot], ['Potential TGW (g)', k => C[k].tgwPot], ['Ear length × width (cm)', k => `${(C[k].spike.len * 100).toFixed(1)} × ${(C[k].spike.w * 100).toFixed(1)}`], ['Spikelets per ear', k => C[k].spike.n], ['Awn length (cm)', k => (C[k].spike.awn * 100).toFixed(0)], ['Leaf length × width (cm)', k => `${(C[k].leaf.len * 100).toFixed(0)} × ${(C[k].leaf.w * 100).toFixed(1)}`], ['FHB susceptibility', k => C[k].fhbSus], ['Lodging resistance', k => C[k].lodgeRes]];
+    let h = '<div class="scroll"><table><tr><th>Parameter</th>' + keys.map(k => `<th>${esc(C[k].name)}</th>`).join('') + '</tr>' + rows.map(([n, f]) => `<tr><td>${esc(n)}</td>${keys.map(k => `<td>${esc(f(k))}</td>`).join('')}</tr>`).join('') + '</table></div>';
+    const bb = [10, 21, 30, 39, 51, 61, 71, 85, 92];
+    h += '<h3>Development units (°Cd from sowing) to reach each stage</h3><div class="scroll"><table><tr><th>BBCH</th>' + keys.map(k => `<th>${esc(C[k].name)}</th>`).join('') + '</tr>' + bb.map(b => `<tr><td>${b} · ${esc(S.bbchText(b))}</td>${keys.map(k => { const st = C[k].stages.find(s => s[0] >= b); return `<td>${st ? st[1] : '–'}</td>`; }).join('')}</tr>`).join('') + '</table></div>';
+    h += '<p class="note">Between BBCH 20 and 50 the units are multiplied by photoperiod and vernalisation factors, so calendar dates depend on climate and sowing date.</p>';
+    return h;
+  }
+  function render() {
+    const host = document.getElementById('docBody'), nav = document.getElementById('docNav');
+    host.innerHTML = SECTIONS.map(s => `<section class="doc" id="doc-${s.id}"><h2>${esc(s.title)}</h2>${s.text || ''}${s.rows ? `<table class="opts"><thead><tr><th>Option</th><th>Range / default</th><th>What it does</th></tr></thead><tbody>${s.rows.map(r => `<tr><td><b>${esc(r[0])}</b></td><td>${esc(r[1])}</td><td>${r[2]}</td></tr>`).join('')}</tbody></table>` : ''}${s.gen === 'crops' ? cropTables() : ''}</section>`).join('');
+    nav.innerHTML = SECTIONS.map(s => `<a href="#doc-${s.id}">${esc(s.title.replace(/^.*· /, ''))}</a>`).join('');
+    nav.querySelectorAll('a').forEach(a => a.onclick = (e) => { e.preventDefault(); document.querySelector(a.getAttribute('href')).scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+    const q = document.getElementById('docSearch');
+    q.oninput = () => { const t = q.value.trim().toLowerCase(); document.querySelectorAll('section.doc').forEach(sec => { const title = !t || sec.querySelector('h2').textContent.toLowerCase().includes(t); let any = title; sec.querySelectorAll('table.opts tbody tr').forEach(tr => { const hit = title || tr.textContent.toLowerCase().includes(t); tr.hidden = !hit; if (hit) any = true; }); if (!any && sec.textContent.toLowerCase().includes(t)) any = true; sec.hidden = !any; }); };
+  }
+  render();
+})();
