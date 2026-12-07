@@ -317,7 +317,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
        <h4><span id="rgLock" aria-hidden="true">🔒</span> Remote GPU (Google Colab)</h4>
        <p class="note" id="agInfo">Checking for the HarvestHawk GPU helper on this computer…</p>
        <label class="row select"><span>GPU password</span><input id="rgKey" type="password" autocomplete="current-password"></label>
-       <label class="row select"><span>Colab GPU</span><select id="agGpu"><option value="T4">T4 · 16 GB (free tier)</option><option value="L4">L4 · 24 GB (Colab Pro)</option><option value="A100">A100 · 40 GB (Colab Pro)</option><option value="H100">H100 · 80 GB (Pro+)</option></select></label>
+       <label class="row select"><span>Colab GPU</span><select id="agGpu"><option value="L4" selected>L4 · 24 GB (recommended)</option><option value="T4">T4 · 16 GB (fewest compute units)</option><option value="A100">A100 · 40 GB</option><option value="H100">H100 · 80 GB</option></select></label>
        <div class="btns"><button class="btn" id="agStart" disabled>Start Colab GPU</button><button class="btn ghost" id="agStop" disabled>Release GPU</button></div>
        <div class="btns"><button class="btn" id="rgTrain" disabled>Train on remote GPU</button><button class="btn ghost" id="rgStop" disabled>Stop training</button></div>
        <p class="note" id="rgInfo" role="status">Not connected.</p>

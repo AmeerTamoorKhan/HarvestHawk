@@ -6,7 +6,7 @@ Uses Google's official Colab CLI (google-colab-cli, Linux + macOS):
   uv tool install google-colab-cli      # or: pip install google-colab-cli
   colab sessions                        # first run: sign in with the Google account that has the GPU quota
 
-  python3 tools/hh_gpu.py up            # T4 by default;  --gpu L4 | A100 | H100 (needs the matching Colab plan)
+  python3 tools/hh_gpu.py up            # L4 by default;  --gpu L4 | A100 | H100 (needs the matching Colab plan)
   python3 tools/hh_gpu.py status
   python3 tools/hh_gpu.py down          # release the GPU (stops compute-unit use)
 
@@ -269,7 +269,7 @@ def uninstall(a):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('cmd', choices=['up', 'status', 'down', 'agent', 'install', 'uninstall'])
-    ap.add_argument('--gpu', default='T4', choices=['T4', 'L4', 'G4', 'A100', 'H100'])
+    ap.add_argument('--gpu', default='L4', choices=['T4', 'L4', 'G4', 'A100', 'H100'])
     ap.add_argument('--site', default=None, help='your HarvestHawk URL; opens it with the GPU address pre-filled')
     a = ap.parse_args()
     {'up': up, 'status': status, 'down': down, 'agent': agent, 'install': install, 'uninstall': uninstall}[a.cmd](a)
