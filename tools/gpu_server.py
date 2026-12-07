@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""HarvestHawk remote GPU trainer: a small password-protected HTTP API around train_torch.run().
+
+Run it on a GPU machine (Google Colab: open tools/colab_gpu.ipynb) and connect from
+HarvestHawk -> Train & test -> "Remote GPU". The browser uploads the dataset in chunks,
+starts training, polls progress and downloads the finished model.
+
+  HH_PASSWORD=... python gpu_server.py --port 8765
+
+Every request must send the header  X-HH-Key: <password>.  Wrong keys are delayed and
+rate-limited. Only one training job runs at a time. Standard library only (plus torch etc.
+for training).
+"""
+import argparse, hmac, json, os, shutil, sys, threading, time, traceback, types
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import train_torch  # noqa: E402
+
+WORK = os.environ.get('HH_WORK', '/tmp/hh_gpu')
+MAX_UPLOAD = 8 << 30  # 8 GB total per dataset
+PASSWORD = os.environ.get('HH_PASSWORD', '')
+STATE = dict(state='idle', log=[], hist=[], error=None, started=None, finished=None, model=None, params=None)
+LOCK = threading.Lock()
+STOP = threading.Event()
+FAILS = {}  # ip -> (count, last_time)
+
+
+def gpu_info():
+    import torch
+    if torch.cuda.is_available():
+        p = torch.cuda.get_device_properties(0)
+        return dict(device='cuda', name=p.name, memory_gb=round(p.total_memory / 2 ** 30, 1), torch=torch.__version__)
+    return dict(device='cpu', name='no GPU (CPU only)', memory_gb=0, torch=torch.__version__)
+
+
+def log(msg):
+    with LOCK:
+        STATE['log'].append(time.strftime('%H:%M:%S ') + msg); STATE['log'] = STATE['log'][-300:]
+    print(msg, flush=True)
+
+
+def train_job(settings):
+    try:
+        A = train_torch.build_parser().parse_args([os.path.join(WORK, 'dataset.zip'), '--out', os.path.join(WORK, 'out')])
+        for k, v in settings.items():  # only known numeric/string options from the browser
+            k = k.replace('-', '_')
+            if hasattr(A, k) and k not in ('zips', 'out', 'workers'): setattr(A, k, type(getattr(A, k))(v))
+        A.workers = min(8, os.cpu_count() or 2)
+        def on_epoch(h):
+            with LOCK: STATE['hist'].append(h)
+        zp = train_torch.run(A, log=log, stop=STOP.is_set, on_epoch=on_epoch)
+        with LOCK: STATE.update(state='done', model=zp, finished=time.time())
+        log('finished')
+    except Exception as e:
+        traceback.print_exc()
+        with LOCK: STATE.update(state='error', error=str(e), finished=time.time())
+        log('error: ' + str(e))
+
+
+class H(BaseHTTPRequestHandler):
+    server_version = 'HarvestHawkGPU/1'
+
+    def log_message(self, *a): pass
+
+    def cors(self):
+        self.send_header('Access-Control-Allow-Origin', self.headers.get('Origin') or '*')
+        self.send_header('Access-Control-Allow-Headers', 'X-HH-Key, Content-Type')
+        self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+        self.send_header('Access-Control-Max-Age', '600')
+        self.send_header('Vary', 'Origin')
+
+    def reply(self, code, obj=None, body=None, ctype='application/json'):
+        data = body if body is not None else json.dumps(obj).encode()
+        self.send_response(code); self.cors()
+        self.send_header('Content-Type', ctype); self.send_header('Content-Length', str(len(data))); self.send_header('Cache-Control', 'no-store')
+        self.end_headers(); self.wfile.write(data)
+
+    def authed(self):
+        ip = self.headers.get('CF-Connecting-IP') or self.client_address[0]
+        n, t = FAILS.get(ip, (0, 0))
+        if n >= 10 and time.time() - t < 300:
+            self.reply(429, dict(error='too many wrong passwords — wait 5 minutes')); return False
+        key = self.headers.get('X-HH-Key', '')
+        if PASSWORD and hmac.compare_digest(key.encode(), PASSWORD.encode()):
+            FAILS.pop(ip, None); return True
+        FAILS[ip] = (n + 1, time.time()); time.sleep(1.0)
+        self.reply(401, dict(error='wrong password')); return False
+
+    def do_OPTIONS(self):
+        self.send_response(204); self.cors(); self.end_headers()
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        if not self.authed(): return
+        if u.path == '/ping':
+            return self.reply(200, dict(ok=True, **gpu_info(), state=STATE['state']))
+        if u.path == '/status':
+            q = parse_qs(u.query); since = int(q.get('since', ['0'])[0])
+            with LOCK:
+                s = dict(state=STATE['state'], hist=STATE['hist'], error=STATE['error'], log=STATE['log'][since:], logLen=len(STATE['log']),
+                         elapsed=(STATE['finished'] or time.time()) - STATE['started'] if STATE['started'] else 0)
+            return self.reply(200, s)
+        if u.path == '/model':
+            if STATE['state'] != 'done' or not STATE['model']: return self.reply(409, dict(error='no finished model yet'))
+            with open(STATE['model'], 'rb') as f: data = f.read()
+            return self.reply(200, body=data, ctype='application/zip')
+        self.reply(404, dict(error='not found'))
+
+    def do_POST(self):
+        u = urlparse(self.path); q = parse_qs(u.query)
+        if not self.authed(): return
+        n = int(self.headers.get('Content-Length') or 0)
+        if u.path == '/upload':  # ?part=i&parts=N  (chunks in order; part 0 starts a new dataset)
+            if STATE['state'] == 'running': return self.reply(409, dict(error='training is running — stop it first'))
+            part, parts = int(q['part'][0]), int(q['parts'][0])
+            os.makedirs(WORK, exist_ok=True); fp = os.path.join(WORK, 'dataset.zip.part')
+            if part == 0 and os.path.exists(fp): os.remove(fp)
+            size = os.path.getsize(fp) if os.path.exists(fp) else 0
+            if size + n > MAX_UPLOAD: return self.reply(413, dict(error='dataset too large'))
+            with open(fp, 'ab') as f:
+                left = n
+                while left:
+                    b = self.rfile.read(min(left, 1 << 20))
+                    if not b: break
+                    f.write(b); left -= len(b)
+            if part == parts - 1: os.replace(fp, os.path.join(WORK, 'dataset.zip'))
+            return self.reply(200, dict(ok=True, received=part + 1, of=parts))
+        body = json.loads(self.rfile.read(n) or b'{}') if n else {}
+        if u.path == '/train':
+            if STATE['state'] == 'running': return self.reply(409, dict(error='already training'))
+            if not os.path.exists(os.path.join(WORK, 'dataset.zip')): return self.reply(400, dict(error='upload a dataset first'))
+            shutil.rmtree(os.path.join(WORK, 'out'), ignore_errors=True); STOP.clear()
+            with LOCK: STATE.update(state='running', log=[], hist=[], error=None, started=time.time(), finished=None, model=None)
+            threading.Thread(target=train_job, args=(body.get('settings', {}),), daemon=True).start()
+            return self.reply(200, dict(ok=True))
+        if u.path == '/stop':
+            STOP.set(); return self.reply(200, dict(ok=True))
+        self.reply(404, dict(error='not found'))
+
+
+def serve(port=8765, password=None, background=False):
+    global PASSWORD
+    if password: PASSWORD = password
+    if not PASSWORD: raise SystemExit('Set a password: HH_PASSWORD env var or serve(password=...)')
+    httpd = ThreadingHTTPServer(('0.0.0.0', port), H)
+    print(f'HarvestHawk GPU server on port {port} · {gpu_info()["name"]}', flush=True)
+    if background:
+        threading.Thread(target=httpd.serve_forever, daemon=True).start(); return httpd
+    httpd.serve_forever()
+
+
+if __name__ == '__main__':
+    ap = argparse.ArgumentParser(); ap.add_argument('--port', type=int, default=8765); a = ap.parse_args()
+    serve(a.port)

@@ -135,7 +135,12 @@ async function train() {
   S_.busy = true; S_.stop = false; setBusyUI(true);
   if (!dataSent) { status('trStatus', 'Sending data to the training worker…'); const strip = (s) => ({ name: s.name, W: s.W, H: s.H, rgb: s.rgb, ids: s.ids, ears: s.ears }); worker.postMessage({ cmd: 'data', train: S_.train.map(strip), val: S_.val.map(strip) }); dataSent = true; }
   const fresh = $('trFresh').checked; if (fresh) { S_.hist = []; drawTrainChart(); }
-  worker.postMessage({ cmd: 'train', T: { ...T, scale: S_.dataScale || T.scale }, fresh });
+  const TT = { ...T, scale: S_.dataScale || T.scale };
+  if (tf && tf.backend === 'cpu') { // CPU: keep each step small so progress is visible; the remote GPU is the real fix
+    Object.assign(TT, { crop: Math.min(TT.crop, 128), batch: Math.min(TT.batch, 4), maxSteps: Math.min(TT.maxSteps, 40), arch: 'conv' });
+    status('trStatus', 'CPU backend: training with 128 px crops, batch 4, 40 steps per epoch so it stays usable. For real speed, use the Remote GPU below. The first step can take up to a minute…');
+  }
+  worker.postMessage({ cmd: 'train', T: TT, fresh });
 }
 async function onTrainDone(m) {
   S_.hasModel = true; S_.cfg = { ...m.cfg, inputScale: S_.dataScale || m.cfg.inputScale, trainGsdMM: S_.trainGsd, earPx: S_.earSize, labelClass: S_.cls }; S_.hist = m.hist; drawTrainChart(); renderValTable();
@@ -151,7 +156,7 @@ function drawTrainChart() {
   if (!h.length) { g.fillText('Loss and validation scores appear here after the first epoch.', 10, H / 2); return; }
   const L = 34, R = 10, T_ = 10, B = 22; const xs = (i) => L + (W - L - R) * (h.length === 1 ? 0.5 : i / (h.length - 1)); const lmax = Math.max(...h.map(x => x.loss)) * 1.1;
   g.strokeStyle = 'rgba(255,255,255,.08)'; for (let k = 0; k <= 4; k++) { const y = T_ + (H - T_ - B) * k / 4; g.beginPath(); g.moveTo(L, y); g.lineTo(W - R, y); g.stroke(); g.fillText((1 - k / 4).toFixed(2), 4, y + 4); }
-  const line = (key, col, sc = 1) => { g.strokeStyle = col; g.lineWidth = 2; g.beginPath(); h.forEach((x, i) => { const y = T_ + (H - T_ - B) * (1 - clamp(x[key] / sc, 0, 1)); i ? g.lineTo(xs(i), y) : g.moveTo(xs(i), y); }); g.stroke(); h.forEach((x, i) => { g.fillStyle = col; g.beginPath(); g.arc(xs(i), T_ + (H - T_ - B) * (1 - clamp(x[key] / sc, 0, 1)), 2.5, 0, 7); g.fill(); }); };
+  const line = (key, col, sc = 1) => { if (h.some(x => x[key] == null || isNaN(x[key]))) return; g.strokeStyle = col; g.lineWidth = 2; g.beginPath(); h.forEach((x, i) => { const y = T_ + (H - T_ - B) * (1 - clamp(x[key] / sc, 0, 1)); i ? g.lineTo(xs(i), y) : g.moveTo(xs(i), y); }); g.stroke(); h.forEach((x, i) => { g.fillStyle = col; g.beginPath(); g.arc(xs(i), T_ + (H - T_ - B) * (1 - clamp(x[key] / sc, 0, 1)), 2.5, 0, 7); g.fill(); }); };
   line('loss', '#ef8a5a', lmax); line('iou', '#6aa5e0'); line('F1', '#9fcf6a'); line('PQ', '#e2c46b');
   g.fillStyle = 'rgba(232,234,223,.7)'; g.fillText(`epoch 1 … ${h.length}`, L, H - 6);
 }
@@ -253,16 +258,75 @@ async function benchmark() {
 function syncInputs() { for (const [id, key] of BIND) { const el = $(id); if (!el) continue; if (el.type === 'checkbox') el.checked = T[key]; else el.value = T[key]; el.dispatchEvent(new Event('input')); } }
 const BIND = [['trValFrac', 'valFrac'], ['trScale', 'scale'], ['trCrop', 'crop'], ['trWidth', 'width'], ['trEpochs', 'epochs'], ['trBatch', 'batch'], ['trLr', 'lr'], ['trAug', 'aug'], ['trEarBias', 'earBias'], ['trThrFg', 'thrFg'], ['trThrB', 'thrB'], ['trMinA', 'minArea'], ['teGsd', 'testGsd'], ['trBackend', 'backend'], ['trArch', 'arch'], ['trScaleJit', 'scaleJit'], ['trMaxSteps', 'maxSteps'], ['trAutoScale', 'autoScale'], ['teMode', 'testMode'], ['teCam', 'cam'], ['teAlt', 'alt']];
 const FMT = { valFrac: v => Math.round(v * 100) + ' %', scale: v => '×' + (+v).toFixed(2), crop: v => v + ' px', width: v => v + ' base filters', epochs: v => v, batch: v => v, lr: v => (+v).toExponential(1), aug: v => Math.round(v * 100) + ' %', earBias: v => Math.round(v * 100) + ' %', thrFg: v => (+v).toFixed(2), thrB: v => (+v).toFixed(2), minArea: v => v + ' px', testGsd: v => (+v).toFixed(2) + ' mm/px', backend: v => v, arch: v => v, scaleJit: v => '±' + Math.round(v * 100) + ' %', maxSteps: v => v + ' steps', autoScale: v => v, testMode: v => v, cam: v => v, alt: v => (+v).toFixed(1) + ' m' };
+// ---------------- remote GPU (tools/colab_gpu.ipynb · tools/gpu_server.py)
+const RG = { url: '', key: '', ok: false, polling: false, logLen: 0 };
+try { RG.url = localStorage.getItem('hh_rg_url') || ''; } catch { }
+async function rgFetch(path, opt = {}) {
+  let r; try { r = await fetch(RG.url + path, { ...opt, headers: { ...(opt.headers || {}), 'X-HH-Key': RG.key } }); }
+  catch { throw new Error('cannot reach the GPU server — check the address and that the Colab cell is still running (the claude.ai preview blocks outside connections: use your deployed HarvestHawk site)'); }
+  if (!r.ok) { let m = r.status + ''; try { m = (await r.json()).error || m; } catch { } throw new Error(m); }
+  return r;
+}
+function rgUI() { $('rgTrain').disabled = !RG.ok || S_.busy; $('rgStop').disabled = !RG.ok || !RG.polling; $('rgLock').textContent = RG.ok ? '🔓' : '🔒'; }
+async function rgConnect() {
+  RG.url = $('rgUrl').value.trim().replace(/\/+$/, ''); RG.key = $('rgKey').value; RG.ok = false; rgUI();
+  if (!/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)[:/])/.test(RG.url + '/')) { status('rgInfo', 'Paste the https://….trycloudflare.com address printed by the Colab notebook.'); return; }
+  if (!RG.key) { status('rgInfo', 'Enter the GPU password.'); return; }
+  status('rgInfo', 'Connecting…');
+  try { const j = await (await rgFetch('/ping')).json(); RG.ok = true; try { localStorage.setItem('hh_rg_url', RG.url); } catch { }
+    status('rgInfo', `Connected: ${j.name}${j.memory_gb ? ` (${j.memory_gb} GB)` : ''} · PyTorch ${j.torch}${j.device === 'cpu' ? ' — no GPU on this runtime: in Colab choose Runtime → Change runtime type → GPU' : ''}${j.state === 'running' ? ' · a job is running, following it' : ''}`);
+    if (j.state === 'running' && !RG.polling) rgPoll();
+  } catch (e) { status('rgInfo', 'Not connected: ' + e.message); }
+  rgUI();
+}
+async function sessionZip() { // minimal dataset zip from this session's captures
+  const zip = new window.JSZip();
+  HH.dataset.forEach(r => { zip.file(`images/${r.name}.png`, r.rgb); zip.file(`instances/${r.name}.png`, r.ins); zip.file(`meta/${r.name}.json`, JSON.stringify(r.meta)); });
+  return zip.generateAsync({ type: 'blob', compression: 'STORE' });
+}
+async function rgTrain() {
+  if (!RG.ok || S_.busy) return;
+  let blob = S_.zipFile; if (!blob) { if (!HH.dataset.length) { status('rgInfo', 'Load training data first (step 1): a dataset .zip or this session’s captures.'); return; } status('rgInfo', 'Packing this session’s captures…'); blob = await sessionZip(); }
+  S_.busy = true; setBusyUI(true); rgUI();
+  try {
+    const CH = 48 << 20, parts = Math.max(1, Math.ceil(blob.size / CH)); const t0 = performance.now();
+    for (let i = 0; i < parts; i++) {
+      await rgFetch(`/upload?part=${i}&parts=${parts}`, { method: 'POST', body: blob.slice(i * CH, (i + 1) * CH) });
+      const done = Math.min(blob.size, (i + 1) * CH) / 1e6, sec = (performance.now() - t0) / 1000;
+      status('rgInfo', `Uploading dataset ${done.toFixed(0)} / ${(blob.size / 1e6).toFixed(0)} MB (${(done / sec).toFixed(1)} MB/s)…`);
+    }
+    const settings = { width: T.width, epochs: T.epochs, steps: Math.max(T.maxSteps, 300), batch: Math.max(T.batch, 16), crop: T.crop, lr: T.lr, aug: T.aug, scale_jit: T.scaleJit, ear_bias: T.earBias, val: T.valFrac, label: S_.cls, seed: T.seed, scale: T.autoScale ? 0 : T.scale };
+    await rgFetch('/train', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings }) });
+    S_.hist = []; drawTrainChart(); RG.logLen = 0; status('rgInfo', 'Training on the remote GPU…'); rgPoll();
+  } catch (e) { status('rgInfo', 'Remote training failed: ' + e.message); S_.busy = false; setBusyUI(false); rgUI(); }
+}
+async function rgPoll() {
+  RG.polling = true; S_.busy = true; setBusyUI(true); rgUI(); let errs = 0;
+  while (RG.polling) {
+    await sleep(3000);
+    try {
+      const j = await (await rgFetch('/status?since=' + RG.logLen)).json(); errs = 0;
+      RG.logLen = j.logLen; const last = j.log.at(-1); if (last) status('trStatus', 'Remote GPU · ' + last.slice(9));
+      S_.hist = j.hist.map(h => ({ loss: h.loss, iou: h.iou })); drawTrainChart();
+      if (j.state === 'done') { status('rgInfo', 'Finished — downloading the model…'); const b = await (await rgFetch('/model')).blob(); RG.polling = false; S_.busy = false; await loadModel(new File([b], 'harvesthawk_model_torch.zip')); status('rgInfo', `Done in ${(j.elapsed / 60).toFixed(1)} min · model loaded — test it in step 4, save it in step 5.`); break; }
+      if (j.state === 'error' || j.state === 'idle') { status('rgInfo', j.state === 'error' ? 'Remote training failed: ' + j.error : 'The server has no running job.'); break; }
+    } catch (e) { if (++errs >= 5) { status('rgInfo', 'Lost the GPU server: ' + e.message); break; } }
+  }
+  RG.polling = false; S_.busy = false; setBusyUI(false); rgUI();
+}
 function bind() {
   for (const [id, key] of BIND) { const el = $(id); if (!el) continue; const out = el.parentElement.querySelector('output'); if (el.type === 'checkbox') el.checked = !!T[key]; else el.value = T[key]; const upd = () => { const v = el.type === 'checkbox' ? el.checked : el.tagName === 'SELECT' ? el.value : +el.value; T[key] = v; if (out) out.textContent = FMT[key](v); }; upd(); el.addEventListener(el.tagName === 'SELECT' || el.type === 'checkbox' ? 'change' : 'input', upd); }
   $('trBackend').addEventListener('change', async () => { if (!worker || S_.busy) return; worker.postMessage({ cmd: 'backend', url: TF_URL, gpuUrl: GPU_URL, backend: T.backend }); });
   const lab = $('trClass'); for (const [k, l] of Object.entries(HH.LABELS)) { const o = document.createElement('option'); o.value = k; o.textContent = l.name; lab.appendChild(o); } lab.onchange = () => { S_.cls = lab.value; };
-  $('dataSession').onclick = async () => { try { S_.samples = await loadSessionData(); splitData(); } catch (e) { status('dataStatus', e.message); } };
-  $('dataZip').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { S_.samples = await loadZipData(f); splitData(); } catch (err) { status('dataStatus', 'Could not read zip: ' + err.message); } };
+  $('dataSession').onclick = async () => { try { S_.samples = await loadSessionData(); S_.zipFile = null; splitData(); } catch (e) { status('dataStatus', e.message); } };
+  $('dataZip').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { S_.samples = await loadZipData(f); S_.zipFile = f; splitData(); } catch (err) { status('dataStatus', 'Could not read zip: ' + err.message); } };
   $('trRun').onclick = train; $('trStop').onclick = () => { if (worker) worker.postMessage({ cmd: 'stop' }); status('trStatus', 'Stopping after the current step…'); };
   $('teImgs').onchange = (e) => { testFiles.imgs.push(...[...e.target.files].filter(f => f.type.startsWith('image/'))); e.target.value = ''; status('teCount', `${testFiles.imgs.length} image(s) · ${testFiles.masks.size} mask(s)`); };
   $('teMasks').onchange = (e) => { for (const f of e.target.files) testFiles.masks.set(baseName(f.name), f); e.target.value = ''; status('teCount', `${testFiles.imgs.length} image(s) · ${testFiles.masks.size} mask(s)`); };
   $('teClear').onclick = () => { testFiles.imgs = []; testFiles.masks.clear(); $('teGallery').innerHTML = ''; $('teTable').innerHTML = ''; status('teCount', 'No test images'); };
+  $('rgUrl').value = RG.url; $('rgConnect').onclick = rgConnect; $('rgKey').onkeydown = (e) => { if (e.key === 'Enter') rgConnect(); };
+  $('rgTrain').onclick = rgTrain; $('rgStop').onclick = async () => { try { await rgFetch('/stop', { method: 'POST' }); status('rgInfo', 'Stopping after the current step — the best weights so far will be downloaded…'); } catch (e) { status('rgInfo', e.message); } };
+  rgUI();
   $('teRun').onclick = runTest; $('teSave').onclick = savePredictions; $('mdSave').onclick = saveModel; $('mdBench').onclick = benchmark;
   $('mdLoad').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) { try { await loadModel(f); } catch (err) { status('modelInfo', 'Could not load model: ' + err.message); } } };
   const camSel = $('teCam'); for (const [k, [name]] of Object.entries(CAMS)) { const o = document.createElement('option'); o.value = k; o.textContent = name; camSel.appendChild(o); } camSel.value = T.cam;

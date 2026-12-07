@@ -191,7 +191,7 @@ def decode_count(prob, thr=0.5, thrb=0.5, min_area=6):
 
 
 # ---------------------------------------------------------------- main
-def main():
+def build_parser():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('zips', nargs='+'); ap.add_argument('--out', default='.')
     ap.add_argument('--scale', type=float, default=0, help='working scale (0 = auto: median ear ~10 px)')
@@ -202,33 +202,40 @@ def main():
     ap.add_argument('--ear-bias', type=float, default=0.7); ap.add_argument('--val', type=float, default=0.15)
     ap.add_argument('--label', default='wheat'); ap.add_argument('--device', default='auto'); ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--workers', type=int, default=min(8, os.cpu_count() or 2))
-    A = ap.parse_args()
+    return ap
+
+
+def run(A, log=print, stop=lambda: False, on_epoch=None):
+    """train; log(str) for messages, stop() -> True to end early (best weights kept), on_epoch(dict) per epoch."""
     random.seed(A.seed); np.random.seed(A.seed); torch.manual_seed(A.seed)
     apple_mps = torch.backends.mps.is_available() and platform.machine() == 'arm64'  # MPS on Intel-Mac AMD GPUs is unreliable: opt in with --device mps
     dev = A.device if A.device != 'auto' else ('cuda' if torch.cuda.is_available() else 'mps' if apple_mps else 'cpu')
     if dev == 'cpu': torch.set_num_threads(os.cpu_count() or 4)
 
     data = [s for z in A.zips for s in read_zip(z)]
-    if not data: raise SystemExit('No images/ + instances/ pairs found — pass HarvestHawk dataset .zip files.')
+    if not data: raise ValueError('No images/ + instances/ pairs found — pass HarvestHawk dataset .zip files.')
     e0 = np.nanmedian([ear_size(s['ids']) for s in data[:12]])
     scale = A.scale or float(np.clip(round(EAR_TARGET / e0 * 20) / 20, 0.25, 1.0))
     data = [rescale(s, scale) if scale != 1 else s for s in data]
     gsds = sorted(s['gsd'] for s in data if s['gsd']); train_gsd = gsds[len(gsds) // 2] if gsds else None
     ear_px = float(np.nanmedian([ear_size(s['ids']) for s in data]))
     random.shuffle(data); nv = max(1, round(len(data) * A.val)); val, tr = data[:nv], data[nv:] or data[:nv]
-    print(f'{len(data)} images ({len(tr)} train / {len(val)} val) · scale x{scale:.2f} · median ear {ear_px:.1f} px · device {dev}')
+    log(f'{len(data)} images ({len(tr)} train / {len(val)} val) · scale x{scale:.2f} · median ear {ear_px:.1f} px · device {dev}')
 
     C = min(A.crop, *[max(s['ids'].shape) for s in tr]) & ~7
     dl = iter(torch.utils.data.DataLoader(Crops(tr, C, A.aug, A.scale_jit, A.ear_bias, A.seed), batch_size=A.batch, num_workers=A.workers, pin_memory=dev == 'cuda', persistent_workers=A.workers > 0))
 
     model = EarUNet(A.width).to(dev)
-    print(f'{sum(p.numel() for p in model.parameters()):,} parameters')
+    log(f'{sum(p.numel() for p in model.parameters()):,} parameters')
     opt = torch.optim.AdamW(model.parameters(), lr=A.lr, weight_decay=1e-4)
     total = A.epochs * A.steps; sched = torch.optim.lr_scheduler.OneCycleLR(opt, A.lr, total_steps=total, pct_start=min(0.3, max(0.1, 3 / total)))
     best, best_state, t0 = -1, None, time.time()
+    if dev == 'cuda': log(f'GPU: {torch.cuda.get_device_name(0)}')
     for ep in range(A.epochs):
+        if stop(): log('stopped — keeping the best weights so far'); break
         model.train(); ls = 0
         for st in range(A.steps):
+            if stop(): break
             x, y = next(dl); x, y = x.to(dev, non_blocking=True), y.to(dev, non_blocking=True)
             loss = loss_fn(model(x), y); opt.zero_grad(set_to_none=True); loss.backward(); opt.step(); sched.step(); ls += loss.item()
         model.eval(); inter = uni = 0; cerr = []
@@ -240,23 +247,30 @@ def main():
                 inter += (fg & gt).sum(); uni += (fg | gt).sum()
                 cerr.append(abs(decode_count(p) - len(np.unique(s['ids'][gt]))))
         iou = inter / max(1, uni); el = time.time() - t0
-        print(f'epoch {ep + 1}/{A.epochs} · loss {ls / A.steps:.3f} · val IoU {iou * 100:.1f} % · count MAE {np.mean(cerr):.1f} · {el / 60:.1f} min, ~{el / (ep + 1) * (A.epochs - ep - 1) / 60:.1f} min left', flush=True)
+        if on_epoch: on_epoch(dict(epoch=ep + 1, epochs=A.epochs, loss=ls / A.steps, iou=float(iou), mae=float(np.mean(cerr)), minutes=el / 60, left=el / (ep + 1) * (A.epochs - ep - 1) / 60))
+        log(f'epoch {ep + 1}/{A.epochs} · loss {ls / A.steps:.3f} · val IoU {iou * 100:.1f} % · count MAE {np.mean(cerr):.1f} · {el / 60:.1f} min, ~{el / (ep + 1) * (A.epochs - ep - 1) / 60:.1f} min left')
         if iou > best: best, best_state = iou, {k: v.detach().clone() for k, v in model.state_dict().items()}
+    if best_state is None: raise RuntimeError('stopped before the first epoch finished — nothing to save')
     model.load_state_dict(best_state); model.eval().cpu()
 
     os.makedirs(A.out, exist_ok=True)
     cfg = dict(kind='torch', arch='conv', width=A.width, inputScale=scale, crop=C, trainGsdMM=train_gsd, earPx=ear_px,
                thrFg=0.5, thrB=0.5, minArea=6, labelClass=A.label, params=sum(p.numel() for p in model.parameters()),
                created=time.strftime('%Y-%m-%dT%H:%M:%S'), val=dict(iou=float(best)), scaleJit=A.scale_jit)
-    zp = os.path.join(A.out, 'harvesthawk_model_torch.zip'); export_tfjs(model, cfg, zp); print('wrote', zp)
+    zp = os.path.join(A.out, 'harvesthawk_model_torch.zip'); export_tfjs(model, cfg, zp); log('wrote ' + zp)
     try:
         op = os.path.join(A.out, 'ear_unet.onnx')
         torch.onnx.export(model, torch.zeros(1, 3, 256, 256), op, input_names=['rgb'], output_names=['ear_fg_boundary'],
                           dynamic_axes={'rgb': {2: 'h', 3: 'w'}, 'ear_fg_boundary': {2: 'h', 3: 'w'}}, opset_version=17,
                           **({'dynamo': False} if 'dynamo' in inspect.signature(torch.onnx.export).parameters else {}))
-        print('wrote', op, '(input NCHW RGB in [0,1], H and W divisible by 8)')
+        log(f'wrote {op} (input NCHW RGB in [0,1], H and W divisible by 8)')
     except Exception as e:
-        print('ONNX export skipped:', e)
+        log(f'ONNX export skipped: {e}')
+    return zp
+
+
+def main():
+    run(build_parser().parse_args(), log=lambda m: print(m, flush=True))
 
 
 if __name__ == '__main__':
