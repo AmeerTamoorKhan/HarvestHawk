@@ -113,8 +113,24 @@ def provision(gpu_type, pw, log=print):
         log(f'Reusing Colab session "{SESSION}".')
     else:
         log(f'Provisioning a {gpu_type} runtime on Colab (can take a minute)…')
-        r = subprocess.run(['colab', 'new', '-s', SESSION, '--gpu', gpu_type], text=True, capture_output=True)
-        if r.returncode: raise Fail('Colab could not start the runtime: ' + (r.stderr or r.stdout).strip()[-600:])
+        # stream the CLI's own messages to the site; give up after 8 min (e.g. no GPU of that type free, or sign-in expired)
+        pr = subprocess.Popen(['colab', 'new', '-s', SESSION, '--gpu', gpu_type], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        lines, t0 = [], time.time()
+        def pump():
+            for ln in pr.stdout:
+                ln = ln.strip()
+                if ln and 'new version of Colab CLI' not in ln and 'colab update' not in ln and 'enable_update_check' not in ln:
+                    lines.append(ln); log(f'Colab: {ln[:160]}')
+        th = threading.Thread(target=pump, daemon=True); th.start()
+        while pr.poll() is None:
+            if time.time() - t0 > 480:
+                pr.kill(); raise Fail(f'Colab did not provide a {gpu_type} within 8 minutes (none free right now, or your plan/compute units do not allow it). Try T4, or try again later. Last message: ' + (lines[-1] if lines else 'none'))
+            time.sleep(2)
+        th.join(2)
+        if pr.returncode:
+            txt = ' '.join(lines[-6:])
+            hint = ' Your Colab sign-in may have expired: run  colab sessions  in Terminal once.' if re.search(r'auth|login|token|credential', txt, re.I) else ''
+            raise Fail('Colab could not start the runtime: ' + txt[-600:] + hint)
     log('Installing the HarvestHawk GPU server and opening the tunnel…')
     r = subprocess.run(['colab', 'exec', '-s', SESSION], input=REMOTE.format(repo=REPO, pw=pw), text=True, capture_output=True)
     out = r.stdout + r.stderr
