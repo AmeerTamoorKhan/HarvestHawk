@@ -1842,10 +1842,11 @@ function prepareCapture(cam) {
   for (const p of plots) { const d = plotDay(p); bb.min.set(p.cx - p.Lx / 2 - 0.3, 0, p.cz - p.Lz / 2 - 0.3); bb.max.set(p.cx + p.Lx / 2 + 0.3, (d ? d.height : 0) + 0.3, p.cz + p.Lz / 2 + 0.3); if (fr.intersectsBox(bb)) { if (p.dirty) { p.lod = 0; buildPlot(p); } applyLOD(p, 0, true); } else if (p.dirty) { p.lod = 1; buildPlot(p); } }
 }
 function hideForCapture() { const hidden = [drone.g, ...OVERLAYS]; const v = hidden.map(o => o.visible); hidden.forEach(o => o.visible = false); for (const p of plots) p.pick.visible = false; return () => hidden.forEach((o, i) => o.visible = v[i]); }
+const CAPC = document.createElement('canvas');
 function renderRGB(cam, Wd, Hd) {
   const old = new THREE.Vector2(); renderer.getSize(old); const pr = renderer.getPixelRatio();
   updateShadowCamAt(cam); renderer.setPixelRatio(1); renderer.setSize(Wd, Hd, false); renderer.render(scene, cam);
-  const c = document.createElement('canvas'); c.width = Wd; c.height = Hd; c.getContext('2d').drawImage(renderer.domElement, 0, 0, Wd, Hd);
+  const c = CAPC; if (c.width !== Wd || c.height !== Hd) { c.width = Wd; c.height = Hd; } const g2 = c.getContext('2d', { willReadFrequently: true }); g2.clearRect(0, 0, Wd, Hd); g2.drawImage(renderer.domElement, 0, 0, Wd, Hd);
   renderer.setPixelRatio(pr); renderer.setSize(old.x, old.y, false); return c;
 }
 function updateShadowCamAt(cam) { shadowDirty(); _lastSh.set(1e9, 0, 0); const f = cam.position; const half = Math.max(4, footprint(Math.max(1, f.y)).w * 0.75); Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half }); sun.shadow.camera.updateProjectionMatrix(); sun.target.position.set(f.x, 0, f.z); sun.position.copy(sunDir).multiplyScalar(30).add(sun.target.position); }
@@ -1886,14 +1887,17 @@ async function pngRGB(Wd, Hd, rgb) {
 }
 const canvasPng = (c) => new Promise(res => c.toBlob(res, 'image/png'));
 async function encodeRGB(img, x0, y0, Wd, Hd, fullW) { const rgb = new Uint8Array(Wd * Hd * 3); for (let y = 0; y < Hd; y++) for (let x = 0; x < Wd; x++) { const s = ((y0 + y) * fullW + x0 + x) * 4, t = (y * Wd + x) * 3; rgb[t] = img[s]; rgb[t + 1] = img[s + 1]; rgb[t + 2] = img[s + 2]; } return pngRGB(Wd, Hd, rgb); }
+const MEM_LIMIT = 1.2e9; // bytes of captures kept in memory when disk storage is unavailable
+function memBytes() { let b = 0; for (const r of dataset) if (!r.key) b += r.rgb.size + r.sem.size + r.ins.size; return b; }
 async function capture(extra = {}) {
   const t0 = performance.now();
+  if (!STORE.dir && memBytes() > MEM_LIMIT) throw new Error(`memory full (${(memBytes() / 1e9).toFixed(1)} GB of captures held in this tab because this page cannot use disk storage). Download the dataset or train now, then Clear — or use https://harvest-hawk.atkhan.info in Chrome, where captures go to disk`);
   const Wd = view.capW, Hd = view.capH; const cam = dcamPose(new THREE.PerspectiveCamera());
   if (view.randHour) { view.hour = 8 + Math.random() * 9; updateEnvironment(); }
   prepareCapture(cam); const restore = hideForCapture();
   U.uTime.value += 0.3 + Math.random();
   const rgbC = renderRGB(cam, Wd, Hd); const ids = renderMaskPixels(cam, Wd, Hd); restore();
-  const img = rgbC.getContext('2d').getImageData(0, 0, Wd, Hd).data;
+  const img = rgbC.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, Wd, Hd).data;
   const w = wday(); const base = `${ymd(w.date)}_m${String(extra.mission ?? 0).padStart(2, '0')}_wp${String(extra.wp ?? dataset.length).padStart(3, '0')}`;
   const tiles = []; const T = view.tile;
   if (T && T < Wd) { for (let ty = 0; ty + T <= Hd; ty += T) for (let tx = 0; tx + T <= Wd; tx += T) tiles.push([tx, ty, T, T, `${base}_patch_${ty / T}_${tx / T}`]); }
@@ -2007,7 +2011,7 @@ async function downloadDatasetMem() {
   } catch (e) { console.error(e); setStatus('Packing failed: ' + e.message); }
   $('dlBtn').disabled = false;
 }
-function updateDatasetUI() { const n = dataset.length, a = dataset.reduce((s, r) => s + (r.nAnn ?? r.anns.length), 0); const mb = dataset.reduce((s, r) => s + r.rgb.size + r.sem.size + r.ins.size, 0) / 1e6; $('dsInfo').textContent = n ? `${n} images · ${a.toLocaleString()} ear instances · ${mb.toFixed(1)} MB` : 'No images captured yet'; $('tDs').textContent = n; }
+function updateDatasetUI() { const n = dataset.length, a = dataset.reduce((s, r) => s + (r.nAnn ?? r.anns.length), 0); const mb = dataset.reduce((s, r) => s + r.rgb.size + r.sem.size + r.ins.size, 0) / 1e6; $('dsInfo').textContent = (STORE.dir ? '' : '⚠ Captures are held in memory (this page cannot use disk storage; large surveys may stop at ~1.2 GB). ') + (n ? `${n} images · ${a.toLocaleString()} ear instances · ${mb.toFixed(1)} MB` : 'No images captured yet'); $('tDs').textContent = n; }
 function flash() { const f = $('flash'); f.classList.remove('on'); void f.offsetWidth; f.classList.add('on'); }
 
 // ================================================================ HUD, plot list, charts
@@ -2359,7 +2363,7 @@ buildField();
 { const i = W.findIndex(d => d.date.getUTCMonth() === 5 && d.date.getUTCDate() === 20); gIdx = i > 0 ? i : 300; view.campFrom = W.findIndex(d => d.date.getUTCMonth() === 4 && d.date.getUTCDate() === 25); view.campTo = W.findIndex(d => d.date.getUTCMonth() === 7 && d.date.getUTCDate() === 5); ['cFrom', 'cTo'].forEach(id => { $(id).max = W.length - 1; }); $('cFrom').value = view.campFrom; $('cTo').value = view.campTo; $('cFrom').dispatchEvent(new Event('input')); $('cTo').dispatchEvent(new Event('input')); }
 if (innerWidth < 600) { document.querySelector('.hud.a').classList.add('mini'); $('hudBtn').textContent = 'More'; }
 selectPlot(7, false); setDay(gIdx); renderEvents(); setCamMode('orbit'); setDroneUI(); showMission(); updateDatasetUI(); resize(); loop();
-(async () => { await storeInit(); const n = await storeRestore(); if (n) { updateDatasetUI(); try { drawCharts(); } catch { } setStatus(`Restored ${n} captures from your last session (kept on this computer). Clear starts fresh.`); } })();
+(async () => { await storeInit(); updateDatasetUI(); const n = await storeRestore(); if (n) { updateDatasetUI(); try { drawCharts(); } catch { } setStatus(`Restored ${n} captures from your last session (kept on this computer). Clear starts fresh.`); } })();
 window.HH = Object.assign(window.HH || {}, { dataset, saveFile, LABELS, view, S, setTab });
 function setTab(t) {
   document.body.dataset.tab = t; document.querySelectorAll('[data-tab-btn]').forEach(b => b.setAttribute('aria-selected', b.dataset.tabBtn === t));
