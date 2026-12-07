@@ -106,6 +106,17 @@ class Fail(Exception): pass
 
 
 def provision(gpu_type, pw, log=print):
+    """like _provision, but if Colab has no free GPU of the requested type, fall back to a T4"""
+    try:
+        return _provision(gpu_type, pw, log)
+    except Fail as e:
+        if gpu_type != 'T4' and re.search(r'Service Unavailable|unavailable|capacity|quota|not available', str(e), re.I):
+            log(f'Colab has no free {gpu_type} right now — starting a T4 instead…')
+            return _provision('T4', pw, log)
+        raise
+
+
+def _provision(gpu_type, pw, log=print):
     """start (or reuse) the Colab runtime, install the server, open the tunnel -> (gpu name, https url)"""
     if not shutil.which('colab'):
         raise Fail('Colab CLI not found. Install it:  uv tool install google-colab-cli')
