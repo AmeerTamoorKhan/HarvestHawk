@@ -121,7 +121,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
       <div class="grp">
         <p class="note">Upload the drone images you will test on and pick their crop. HarvestHawk renders the crop through the season, finds the closest growth stage, and matches light, colour balance and ground resolution, so the training data looks like your field.</p>
         <label class="row select" style="padding:0"><span>Crop in the images</span><select id="mCrop"></select></label>
-        <label class="drop" id="mDrop"><input id="mFiles" type="file" accept="image/*" multiple><span>Drop images here or <u>choose files</u></span><small id="mCount"></small></label>
+        <label class="drop" id="mDrop"><input id="mFiles" type="file" title="" accept="image/*" multiple><span>Drop images here or <u>choose files</u></span><small id="mCount"></small></label>
         <div id="mThumbs" class="thumbs"></div>
         <label class="row" style="padding:0"><span>Ground resolution of your images</span><output></output><input id="mGsd" type="range" min="0.4" max="6" step="0.1"></label>
         <label class="row" style="padding:0"><span>Sowing spread between plots</span><output></output><input id="mSpread" type="range" min="0" max="20" step="1"></label>
@@ -290,7 +290,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
     <div class="steps">
      <div class="stepc">
       <h3><i>1</i>Training data</h3>
-      <div class="btns"><button class="btn" id="dataSession">Use this session's captures</button><label class="btn ghost filebtn">Load dataset .zip<input id="dataZip" type="file" accept=".zip"></label></div>
+      <div class="btns"><button class="btn" id="dataSession">Use this session's captures</button><label class="btn ghost filebtn">Load dataset .zip<input id="dataZip" type="file" title="" accept=".zip"></label></div>
       <label class="row select"><span>Label class for predicted masks</span><select id="trClass"></select></label>
       <label class="row"><span>Validation share</span><output></output><input id="trValFrac" type="range" min="0.05" max="0.4" step="0.05"></label>
       <label class="row chk unet-only"><input id="trAutoScale" type="checkbox"><span>Pick working scale automatically (median ear ≈ 10 px)</span></label>
@@ -345,7 +345,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
      <div class="stepc wide">
       <h3><i>4</i>Test on your real images</h3>
       <p class="note">Add your images and, optionally, their masks (same file names; semantic masks in your label colours or instance masks). Predicted ears are coloured with yellow outlines; true ears (if given) are outlined in green.</p>
-      <div class="btns"><label class="btn filebtn">Add test images<input id="teImgs" type="file" accept="image/*" multiple></label><label class="btn ghost filebtn">Add ground-truth masks<input id="teMasks" type="file" accept="image/png" multiple></label><button class="btn ghost" id="teClear">Clear</button></div>
+      <div class="btns"><label class="btn filebtn">Add test images<input id="teImgs" type="file" title="" accept="image/*" multiple></label><label class="btn ghost filebtn">Add ground-truth masks<input id="teMasks" type="file" title="" accept="image/png" multiple></label><button class="btn ghost" id="teClear">Clear</button></div>
       <p class="note" id="teCount">No test images</p>
       <div class="steps">
        <div style="display:grid;gap:8px">
@@ -371,7 +371,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
      </div>
      <div class="stepc wide">
       <h3><i>5</i>Model file</h3>
-      <div class="btns"><button class="btn" id="mdSave" disabled>Download model (.zip)</button><label class="btn ghost filebtn">Load model .zip<input id="mdLoad" type="file" accept=".zip"></label><button class="btn ghost" id="mdBench" disabled>CPU benchmark</button></div>
+      <div class="btns"><button class="btn" id="mdSave" disabled>Download model (.zip)</button><label class="btn ghost filebtn">Load model .zip<input id="mdLoad" type="file" title="" accept=".zip"></label><button class="btn ghost" id="mdBench" disabled>CPU benchmark</button></div>
       <p class="note" id="benchOut">The model downloads as TensorFlow.js files with settings and a guide to convert it to ONNX for CPU devices.</p>
      </div>
     </div>

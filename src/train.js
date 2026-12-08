@@ -168,7 +168,7 @@ async function onTrainDone(m) {
   for (const p of m.valPreds) { const s = S_.val.find(v => v.name === p.name); if (s) host.appendChild(card(overlay(s.rgb, s.W, s.H, p.lab, p.n, s.ids), s.name, `${p.n} predicted · ${p.m.nGt} true · F1 ${pct(p.m.F1)}`)); }
   S_.busy = false; setBusyUI(false);
 }
-function setBusyUI(b) { $('trRun').disabled = b || T.model === 'yolo'; $('trStop').disabled = !b; $('teRun').disabled = b || !S_.hasModel; $('mdSave').disabled = b || !S_.hasModel; $('mdBench').disabled = b || !S_.hasModel; }
+function setBusyUI(b) { $('trRun').disabled = b || T.model === 'yolo'; $('trStop').disabled = !b; $('teRun').disabled = !!S_.testing || !testFiles.imgs.length; $('mdSave').disabled = b || !S_.hasModel; $('mdBench').disabled = b || !S_.hasModel; }
 function drawTrainChart() {
   const c = $('trChart'); const dpr = Math.min(2, devicePixelRatio || 1); const W = c.clientWidth, H = c.clientHeight; c.width = W * dpr; c.height = H * dpr; const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
   const h = S_.hist; g.font = '11px Inter, system-ui, sans-serif'; g.fillStyle = 'rgba(232,234,223,.6)';
@@ -220,13 +220,13 @@ function renderPreview(pv) {
 }
 async function rgPreview() { try { const pv = await (await rgFetch('/preview', { signal: AbortSignal.timeout(20000) })).json(); if (pv.items && pv.items.length && pv.epoch !== RG.prevEpoch) { RG.prevEpoch = pv.epoch; renderPreview(pv); } } catch { } }
 // best weights so far from the GPU, so testing works mid-training (and immediately after Stop)
-async function rgSnapshot() {
+async function rgSnapshot(quiet) {
   try {
     status('rgInfo', 'Fetching the best model so far…');
     const b = await (await rgFetch('/model?partial=1', { signal: AbortSignal.timeout(120000) })).blob(); const busy = S_.busy; S_.busy = false;
     await loadModel(new File([b], T.model === 'yolo' ? 'harvesthawk_model_yolo.zip' : 'harvesthawk_model_torch.zip')); S_.busy = busy; setBusyUI(busy);
-    $('teRun').disabled = !testFiles.imgs.length; status('rgInfo', `Best model so far loaded (epoch ${S_.hist.length}) — test it in step 4; training continues.`);
-  } catch (e) { status('rgInfo', 'No model yet: ' + e.message); }
+    if (!quiet) status('rgInfo', `Best model so far loaded (epoch ${S_.hist.length}) — test it in step 4; training continues.`);
+  } catch (e) { if (!quiet) status('rgInfo', 'No model yet: ' + e.message); }
 }
 function card(canvas, title, sub) { const f = document.createElement('figure'); f.className = 'res'; canvas.className = 'resimg'; const c = document.createElement('figcaption'); const b = document.createElement('b'); b.textContent = title; const s = document.createElement('span'); s.textContent = sub; c.append(b, s); f.append(canvas, c); return f; }
 
@@ -249,10 +249,22 @@ async function predictAt(bmp, scale, gtFile) {
   return { W, H, rgb, gt, lab: r.lab, n: r.n, ms: r.ms, m: r.m, conf: r.conf, size: median([...cnt.values()].map(Math.sqrt)), scale };
 }
 // score a scale without ground truth: confident ear pixels, and predicted ears close to the size the model was trained on
+// Run test always uses the best model available right now: the newest best-so-far weights of a remote run in
+// progress, a finished remote model not yet downloaded, the model loaded here, or the weights of a run in this browser.
+async function modelForTest() {
+  if (RG.ok && RG.polling) { await rgSnapshot(true); if (S_.hasModel) return 'best model so far (remote, epoch ' + S_.hist.length + ')'; }
+  if (S_.hasModel) return '';
+  if (RG.ok) { try { const st = await (await rgFetch('/status?since=0', { signal: AbortSignal.timeout(20000) })).json(); if (st.state === 'done') { const b = await (await rgFetch('/model')).blob(); await loadModel(new File([b], 'harvesthawk_model.zip')); if (S_.hasModel) return 'finished remote model'; } } catch { } }
+  if (S_.busy && !RG.polling && S_.hist.length) { S_.cfg = { kind: 'tfjs', inputScale: S_.dataScale || T.scale, trainGsdMM: S_.trainGsd, earPx: S_.earSize, thrFg: T.thrFg, thrB: T.thrB, minArea: T.minArea, labelClass: S_.cls, partial: true }; S_.hasModel = true; return 'current weights of the training in this browser (epoch ' + S_.hist.length + ')'; }
+  return null;
+}
 async function runTest() {
   S_.testSkipped = [];
-  if (!S_.hasModel) { status('teStatus', 'Train or load a model first.'); return; } if (!testFiles.imgs.length) { status('teStatus', 'Add test images first.'); return; }
-  await ensureTF(); S_.busy = true; setBusyUI(true); const host = $('teGallery'); host.innerHTML = ''; S_.tests = [];
+  if (!testFiles.imgs.length) { status('teStatus', 'Add test images first.'); return; }
+  S_.testing = true; setBusyUI(S_.busy); status('teStatus', 'Getting the best model…');
+  const src = await modelForTest().catch(() => null);
+  if (src === null) { S_.testing = false; setBusyUI(S_.busy); status('teStatus', 'No model yet — train one (in this browser or on the remote GPU) or load a model in step 5.'); return; }
+  await ensureTF(); setBusyUI(S_.busy); S_.testSrc = src; const host = $('teGallery'); host.innerHTML = ''; S_.tests = [];
   const cfg = S_.cfg || {};
   try {
     for (let i = 0; i < testFiles.imgs.length; i++) {
@@ -269,9 +281,9 @@ async function runTest() {
     const withGt = S_.tests.filter(t => t.m); const tot = S_.tests.reduce((s, t) => s + t.n, 0);
     let html = `<tr><th>Images</th><th>Ears predicted</th><th>Mean per image</th><th>Mean inference</th></tr><tr><td>${S_.tests.length}</td><td>${tot}</td><td>${(tot / S_.tests.length).toFixed(1)}</td><td>${(S_.tests.reduce((s, t) => s + t.ms, 0) / S_.tests.length).toFixed(0)} ms</td></tr>`;
     if (withGt.length) { const a = aggregate(withGt.map(t => t.m)); html += `<tr><th>Pixel IoU</th><th>Dice</th><th>F1 (IoU≥0.5)</th><th>Count MAE · RMSE · R²</th></tr><tr><td>${pct(a.iou)}</td><td>${pct(a.dice)}</td><td>${pct(a.F1)} (P ${pct(a.P)}, R ${pct(a.R)})</td><td>${a.mae.toFixed(1)} · ${a.rmse.toFixed(1)} · ${isNaN(a.r2) ? '–' : a.r2.toFixed(2)}</td></tr>`; if (withGt.some(t => t.m.semantic)) html += `<tr><td colspan="4" class="note">Ground truth given as semantic masks: true instances were taken as connected regions, so touching ears count as one — instance scores are a lower bound.</td></tr>`; }
-    $('teTable').innerHTML = html; $('teSave').disabled = false; const emptyGt = withGt.length && withGt.every(t => t.m.nGt === 0); status('teStatus', `${S_.testSkipped.length ? `Skipped ${S_.testSkipped.length} unreadable file(s). ` : ''}Done${withGt.length ? ` — ${withGt.length} image(s) scored against your masks${emptyGt ? ' (note: these masks contain no labelled ears, so accuracy cannot be measured — only false positives are counted)' : ''}` : ' — add masks with the same file names to get accuracy scores'}.`);
+    $('teTable').innerHTML = html; $('teSave').disabled = false; const emptyGt = withGt.length && withGt.every(t => t.m.nGt === 0); status('teStatus', `${S_.testSrc ? `Used the ${S_.testSrc}. ` : ''}${S_.testSkipped.length ? `Skipped ${S_.testSkipped.length} unreadable file(s). ` : ''}Done${withGt.length ? ` — ${withGt.length} image(s) scored against your masks${emptyGt ? ' (note: these masks contain no labelled ears, so accuracy cannot be measured — only false positives are counted)' : ''}` : ' — add masks with the same file names to get accuracy scores'}.`);
   } catch (e) { console.error(e); status('teStatus', 'Testing failed: ' + e.message); }
-  S_.busy = false; setBusyUI(false);
+  S_.testing = false; setBusyUI(S_.busy);
 }
 async function savePredictions() {
   if (!S_.tests.length) return; const zip = new window.JSZip(); const cls = HH.LABELS[S_.cls] || HH.LABELS.wheat; const rows = [];
@@ -497,9 +509,9 @@ function bind() {
   $('dataSession').onclick = async () => { try { S_.samples = await loadSessionData(); S_.zipFile = null; splitData(); } catch (e) { status('dataStatus', e.message); } };
   $('dataZip').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { S_.samples = await loadZipData(f); S_.zipFile = f; splitData(); } catch (err) { status('dataStatus', 'Could not read zip: ' + err.message); } };
   $('trRun').onclick = train; $('trStop').onclick = () => { if (worker) worker.postMessage({ cmd: 'stop' }); status('trStatus', 'Stopping after the current step…'); };
-  $('teImgs').onchange = (e) => { testFiles.imgs.push(...[...e.target.files].filter(f => f.type.startsWith('image/'))); e.target.value = ''; status('teCount', `${testFiles.imgs.length} image(s) · ${testFiles.masks.size} mask(s)`); };
+  $('teImgs').onchange = (e) => { testFiles.imgs.push(...[...e.target.files].filter(f => f.type.startsWith('image/'))); e.target.value = ''; setBusyUI(S_.busy); status('teCount', `${testFiles.imgs.length} image(s) · ${testFiles.masks.size} mask(s)`); };
   $('teMasks').onchange = (e) => { for (const f of e.target.files) testFiles.masks.set(baseName(f.name), f); e.target.value = ''; status('teCount', `${testFiles.imgs.length} image(s) · ${testFiles.masks.size} mask(s)`); };
-  $('teClear').onclick = () => { testFiles.imgs = []; testFiles.masks.clear(); $('teGallery').innerHTML = ''; $('teTable').innerHTML = ''; status('teCount', 'No test images'); };
+  $('teClear').onclick = () => { testFiles.imgs = []; testFiles.masks.clear(); setBusyUI(S_.busy); $('teGallery').innerHTML = ''; $('teTable').innerHTML = ''; status('teCount', 'No test images'); };
   const hg = /[#&]gpu=(https:\/\/[a-z0-9.-]+\.trycloudflare\.com)/i.exec('#' + (window.__hhGpu || '') + location.hash); // from tools/hh_gpu.py --site
   if (hg) { RG.url = hg[1]; try { localStorage.setItem('hh_rg_url', RG.url); } catch { } setTimeout(() => $('rgKey').focus(), 300); status('rgInfo', 'GPU address received from hh_gpu.py — enter the password and click Connect.'); setTimeout(() => { const d = $('rgUrl').closest('details'); if (d) d.open = true; }, 0); }
   $('rgUrl').value = RG.url; $('rgConnect').onclick = rgConnect; $('rgKey').onkeydown = (e) => { if (e.key === 'Enter') (AG.ok ? agStart() : rgConnect()); };
