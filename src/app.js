@@ -197,7 +197,8 @@ const LEAF_VARIANTS = [[72, 55], [80, 70], [62, 125], [48, 175], [82, 40]];
 const BASEGEO = {
   leaf: [LEAF_VARIANTS.map(([a, d]) => leafGeo(a, d, 6, 0.6)), LEAF_VARIANTS.map(([a, d]) => leafGeo(a, d, 3, 0.6))],
   stem: [new THREE.CylinderGeometry(1, 1, 1, 5, 1, true).translate(0, 0.5, 0), new THREE.CylinderGeometry(1, 1, 1, 3, 1, true).translate(0, 0.5, 0)],
-  boot: [new THREE.CylinderGeometry(0.85, 1, 1, 7, 1, false).translate(0, 0.5, 0), new THREE.CylinderGeometry(0.85, 1, 1, 4, 1, true).translate(0, 0.5, 0)],
+  // flag-leaf sheath around the emerging ear: spindle-shaped and open (no flat end cap that reads as a disc from above)
+  boot: [7, 4].map(seg => new THREE.LatheGeometry([[0.5, 0], [0.85, 0.18], [1, 0.4], [0.88, 0.66], [0.5, 0.88], [0.12, 1]].map(([x, y]) => new THREE.Vector2(x, y)), seg)),
   wleaf: broadleafGeo(), wgrass: leafGeo(70, 110, 6, 0.3), wspike: new THREE.CylinderGeometry(0.0022, 0.003, 1, 6, 1, false).translate(0, 0.5, 0)
 };
 const CROPGEO = {};
@@ -570,7 +571,7 @@ function buildPlot(p) {
         mixC(sc, lc, stemR, sstep(73, 90, b)); sc.multiplyScalar(b < 30 ? 0.85 : 1);
         const sr = crop.stemR * (0.8 + 0.4 * vig) * (b < 30 ? 1.4 : 1);
         put('stem', P.set(bx, 0, bz), Q, SC.set(sr, stemTop, sr), sc);
-        if (isEar && b < 60) { const bootR = Math.max(sp.w, sp.th) * 0.62; const bt = Math.min(1, (b - 41) / 4); P.set(bx, 0, bz).addScaledVector(DIR, Hc); put('boot', P, Q, SC.set(bootR * bt, Lh * (0.9 + 0.1 * bt), bootR * bt), lc); }
+        if (isEar && b < 60) { const bootR = Math.max(sp.w, sp.th) * 0.48; const bt = Math.min(1, (b - 41) / 4); P.set(bx, 0, bz).addScaledVector(DIR, Hc); put('boot', P, Q, SC.set(bootR * bt, Lh * (0.9 + 0.1 * bt), bootR * bt), lc); }
         if (isEar && (b >= 49.5 || (crop.cls === 'barley' && b >= 47))) {
           const hb = b >= 51 ? stemTop : Hc; P.set(bx, 0, bz).addScaledVector(DIR, hb);
           const nodBase = crop.cls === 'barley' ? 25 * sstep(55, 65, b) + 85 * sstep(72, 89, b) : crop.cls === 'rye' ? 12 + 28 * sstep(70, 89, b) : crop.cls === 'triticale' ? 8 + 25 * sstep(70, 89, b) : 6 + 10 * ((seed * 7.7) % 1) + 14 * sstep(75, 90, b);
@@ -1396,4 +1397,4 @@ function setTab(t) {
 document.querySelectorAll('[data-tab-btn]').forEach(b => b.onclick = () => setTab(b.dataset.tabBtn));
 window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (['train', 'docs'].includes(h)) setTab(h); });
 { const h = location.hash.slice(1); if (/^gpu=/.test(h)) window.__hhGpu = h; setTab(['train', 'docs'].includes(h) ? h : /^gpu=/.test(h) ? 'train' : 'sim'); }
-window.__fs = { getW: () => W, markAllDirty, setTab, loadReal, runMatch, realImgs, captureImpostor, frame, dcamPose, showMission, view, gcfg, plots, D, camera, renderer, scene, setDay, setCamMode, selectPlot, runMission, capture, flushAll, buildField, dataset, takeoff, downloadDataset, renderOnce: () => { scheduler(1e9); updateShadowCam(); renderer.render(scene, camera); }, get gIdx() { return gIdx; }, controls };
+window.__fs = { getW: () => W, markAllDirty, plotDay, setTab, loadReal, runMatch, realImgs, captureImpostor, frame, dcamPose, showMission, view, gcfg, plots, D, camera, renderer, scene, setDay, setCamMode, selectPlot, runMission, capture, flushAll, buildField, dataset, takeoff, downloadDataset, renderOnce: () => { scheduler(1e9); updateShadowCam(); renderer.render(scene, camera); }, get gIdx() { return gIdx; }, controls };
