@@ -1,0 +1,30 @@
+{
+ "version": "c91078a1b9ed",
+ "name": "heads.onnx",
+ "license": "AGPL-3.0 (Ultralytics YOLO11)",
+ "credit": "Trained on GWHD (CC BY 4.0) and PLEN drone images",
+ "classes": [
+  "head"
+ ],
+ "imgsz": 1024,
+ "onnx": {
+  "name": "heads.onnx",
+  "bytes": 89925269,
+  "parts": [
+   "heads-c91078a1b9ed.onnx.part0",
+   "heads-c91078a1b9ed.onnx.part1",
+   "heads-c91078a1b9ed.onnx.part2",
+   "heads-c91078a1b9ed.onnx.part3",
+   "heads-c91078a1b9ed.onnx.part4"
+  ]
+ },
+ "pt": {
+  "name": "user_best.pt",
+  "bytes": 45248822,
+  "parts": [
+   "heads-c91078a1b9ed.pt.part0",
+   "heads-c91078a1b9ed.pt.part1",
+   "heads-c91078a1b9ed.pt.part2"
+  ]
+ }
+}
