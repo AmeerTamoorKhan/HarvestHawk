@@ -37,7 +37,8 @@ It simulates wheat, barley, rye and triticale plot by plant, using a daily proce
 - **Match to your real images.** Upload the drone images you will test on and pick their crop. HarvestHawk then:
   - renders that crop through the season and estimates the growth stage (BBCH) of each photo, using robust cues (visible ears, yellowing, bare soil) and nearest-match image statistics
   - matches lighting (sunny or overcast), exposure, and canopy, ear and soil colour balance
-  - matches ground resolution, by setting survey altitude and FOV from your mm/px and patch size from your image size
+  - finds the ground resolution of every photo: from its metadata (DJI RelativeAltitude + calibrated or 35 mm-equivalent focal length), else from the camera and altitude or mm/px you enter (you are asked when a photo has no altitude), else estimated from the image content against renders of the matched crop at 0.25–8 mm/px (canopy texture spectrum + ear-ridge scale; about ±25 %)
+  - flies the simulated survey at the real altitude (when known, within 1.5–15 m) with the FOV that gives the same mm/px, so ears have the same size in pixels; Train & test reuses the same per-photo value for photos without metadata
   - rebuilds the trial as all-matched-crop plots with varied treatments and sowing dates, then sets a survey campaign over the estimated stage window
 
   A side-by-side image and a statistics table show how close the match is.
@@ -58,6 +59,7 @@ It simulates wheat, barley, rye and triticale plot by plant, using a daily proce
 - **Docs tab.** Searchable documentation of every option, the crop model (with parameter and phenology tables generated from the code), dataset format, metrics and limits.
 - **Dataset export (.zip)**, per image:
   - `images/`: RGB PNG, optionally tiled into 640 or 512 px patches (`_patch_r_c`)
+  - Ear masks are annotator-style: the smooth outline of each ear (a hull around its spikelets), rendered at 2× supersampling with per-pixel majority vote so edges line up with the anti-aliased RGB. Occluded parts are not labelled, except gaps under thin occluders (culms, awns, leaf edges; ≤ 6 mm by default), which are closed within the ear's own outline; specks under 4 px are dropped.
   - `masks/`: semantic RGB masks. Wheat `#F7C703`, barley `#EC7172`, rye `#E043D9`, triticale `#08EF3B`.
   - `instances/`: 24-bit instance IDs, where `plot = (id >> 18) - 1`
   - `meta/`: drone pose, camera intrinsics, ground sampling distance and weather

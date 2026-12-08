@@ -8,7 +8,7 @@ const TF_URL = 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min
 const GPU_URL = 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-webgpu@4.22.0/dist/tf-backend-webgpu.min.js';
 const EAR_TARGET = 10; // target ear size (sqrt of pixel area) at working scale ≈ 7 px wide
 // drone camera presets: ground resolution in mm/px per metre of altitude
-const CAMS = { mavic3: ['DJI Mavic 3 / 3E / 3M (4/3", 24 mm eq.)', 0.2666], p4rtk: ['DJI Phantom 4 RTK / Multispectral', 0.274], m3t: ['DJI Mavic 3T wide', 0.36], m30: ['DJI M30 wide', 0.36], p1_35: ['DJI Zenmuse P1, 35 mm', 0.125], p1_24: ['DJI Zenmuse P1, 24 mm', 0.182], mini: ['DJI Mini 3/4 Pro (1/1.3")', 0.37] };
+const CAMS = HH.CAMS; // shared with the Simulator (app.js)
 let tf = null; // only a flag on the page: TensorFlow.js runs in the worker
 /*SEGCOMMON*/
 
@@ -475,20 +475,14 @@ function applyModelSettings() {
   syncInputs(); testAutoNote();
 }
 // ground resolution of one test image: DJI metadata (altitude + camera) → else the training flight plan
-const CAM_MODELS = [[/\bM3E\b|\bM3M\b|Mavic ?3 ?E|Mavic ?3 ?M|\bL2\b/i, 'mavic3'], [/FC6310|FC6360|Phantom ?4/i, 'p4rtk'], [/\bM3T\b|Mavic ?3 ?T/i, 'm3t'], [/\bM30T?\b/i, 'm30'], [/ZenmuseP1|Zenmuse ?P1/i, 'p1_35'], [/FC3582|FC8482|Mini ?[34]/i, 'mini']];
-async function droneMeta(file) {
-  try {
-    const txt = new TextDecoder('latin1').decode(await file.slice(0, 262144).arrayBuffer());
-    const alt = /drone-dji:RelativeAltitude="?\+?(-?[\d.]+)/.exec(txt); if (!alt) return null;
-    const cam = CAM_MODELS.find(([re]) => re.test(txt)); const a = +alt[1]; if (!(a > 0.5)) return null;
-    return { alt: a, cam: cam ? cam[1] : null };
-  } catch { return null; }
-}
 async function testGsd(file, cfg) {
   if (T.gsdMode === 'value') return { gsd: T.testGsd, src: 'entered' };
   if (T.gsdMode === 'camera') return { gsd: CAMS[T.cam][1] * T.alt, src: `${CAMS[T.cam][0].split(' (')[0]} at ${T.alt} m` };
-  const md = await droneMeta(file);
-  if (md && md.cam) return { gsd: CAMS[md.cam][1] * md.alt, src: `metadata: ${md.alt.toFixed(1)} m, ${CAMS[md.cam][0].split(' (')[0]}` };
+  // same order as the Simulator's matching: metadata → value decided when matching (entered or estimated) → training plan
+  let md = null; try { const bm = await createImageBitmap(file); md = await HH.imageMeta(file, bm.width, bm.height); bm.close(); } catch { }
+  if (md && md.gsd) return { gsd: md.gsd, src: md.src };
+  const m = HH.REAL_GSD.get(file.name); if (m) return { gsd: m.gsd, src: 'as matched in Simulator — ' + m.src.split(' (')[0] };
+  if (HH.view.realGsd) return { gsd: HH.view.realGsd, src: `your matched images (${HH.view.realGsdSrc})` };
   if (cfg.trainGsdMM) return { gsd: cfg.trainGsdMM, src: 'training flight plan' };
   return { gsd: T.testGsd, src: 'default' };
 }
@@ -498,7 +492,7 @@ function testAutoNote() {
   if (!S_.hasModel) { el.textContent = 'Train or load a model first — its scale and thresholds are applied here automatically.'; return; }
   const plan = c.trainGsdMM ? `${c.trainGsdMM.toFixed(2)} mm/px` : 'unknown';
   el.textContent = T.gsdMode === 'auto'
-    ? `Per image: altitude and camera from the photo’s DJI metadata; without metadata (e.g. crops), the training flight plan (${plan}) is assumed. Then scaled like training (model scale ×${(c.inputScale || 1).toFixed(2)}).`
+    ? `Per image: altitude and focal length from the photo’s metadata; without metadata, the ground resolution found for your images in Simulator → Match my real images${HH.view.realGsd ? ` (${HH.view.realGsd.toFixed(2)} mm/px, ${HH.view.realGsdSrc})` : ''}; failing that, the training flight plan (${plan}). Then scaled like training (model scale ×${(c.inputScale || 1).toFixed(2)}).`
     : T.gsdMode === 'camera' ? `${(CAMS[T.cam][1] * T.alt).toFixed(2)} mm/px for every image (training flight plan: ${plan}).` : `Every image at ${T.testGsd.toFixed(2)} mm/px (training flight plan: ${plan}).`;
 }
 function bind() {
@@ -526,7 +520,7 @@ function bind() {
   modelUI(); testAutoNote();
   $('teRun').onclick = runTest; $('teSave').onclick = savePredictions; $('mdSave').onclick = saveModel; $('mdBench').onclick = benchmark;
   $('mdLoad').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) { try { await loadModel(f); } catch (err) { status('modelInfo', 'Could not load model: ' + err.message); } } };
-  $('teGsdFromMatch').onclick = () => { T.testGsd = HH.view.matchGsd; syncInputs(); testAutoNote(); };
+  $('teGsdFromMatch').onclick = () => { T.testGsd = HH.view.realGsd || HH.view.matchGsd; syncInputs(); testAutoNote(); };
   new ResizeObserver(drawTrainChart).observe($('trChart')); drawTrainChart(); setBusyUI(false);
   HH.onTab = (t) => { if (t === 'train') { ensureTF().catch(e => status('trStatus', e.message)); if (HH.dataset.length && !S_.samples.length) status('dataStatus', `${HH.dataset.length} images captured in this session — click “Use this session's captures”.`); } };
 }

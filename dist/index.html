@@ -123,7 +123,10 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
         <label class="row select" style="padding:0"><span>Crop in the images</span><select id="mCrop"></select></label>
         <label class="drop" id="mDrop"><input id="mFiles" type="file" title="" accept="image/*" multiple><span>Drop images here or <u>choose files</u></span><small id="mCount"></small></label>
         <div id="mThumbs" class="thumbs"></div>
-        <label class="row" style="padding:0"><span>Ground resolution of your images</span><output></output><input id="mGsd" type="range" min="0.4" max="6" step="0.1"></label>
+        <label class="row select" style="padding:0"><span>Flight altitude / ground resolution</span><select id="mGsdMode"><option value="auto">Automatic — photo metadata, else estimated from the images</option><option value="camera">I know the camera &amp; flight altitude</option><option value="value">I know the ground resolution (mm/px)</option></select></label>
+        <div id="mCamBox" hidden style="display:grid;gap:8px"><label class="row select" style="padding:0"><span>Camera</span><select id="mCam"></select></label><label class="row" style="padding:0"><span>Flight altitude above ground</span><output></output><input id="mAlt" type="range" min="2" max="120" step="0.5"></label></div>
+        <div id="mValBox" hidden><label class="row" style="padding:0"><span>Ground resolution</span><output></output><input id="mGsd" type="range" min="0.1" max="8" step="0.01"></label></div>
+        <p class="note" id="mGsdNote" role="status"></p>
         <label class="row" style="padding:0"><span>Sowing spread between plots</span><output></output><input id="mSpread" type="range" min="0" max="20" step="1"></label>
         <div class="btns"><button class="btn" id="mRun" disabled>Analyse &amp; match</button><button class="btn ghost" id="mReset">Reset calibration</button></div>
         <p class="note" id="mStatus" role="status"></p>
@@ -153,11 +156,11 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
       <div class="grp">
         <div class="btns"><button class="btn" id="btTake">Take off</button><button class="btn ghost" id="btLand">Land</button><button class="btn ghost" id="btHome">Return to pad</button></div>
         <p class="note">Manual flight (Chase or Drone camera view): W A S D move, R F climb / descend, Q E yaw, Shift faster. The drone holds 45 cm above the canopy.</p>
-        <label class="row" style="padding:0"><span>Survey altitude</span><output></output><input id="dAlt" type="range" min="1.5" max="15" step="0.5"></label>
+        <label class="row" style="padding:0"><span>Survey altitude</span><output></output><input id="dAlt" type="range" min="1.5" max="15" step="0.1"></label>
         <label class="row" style="padding:0"><span>Speed</span><output></output><input id="dSpeed" type="range" min="0.5" max="8" step="0.5"></label>
         <label class="row" style="padding:0"><span>Front overlap</span><output></output><input id="dOvF" type="range" min="0" max="0.9" step="0.05"></label>
         <label class="row" style="padding:0"><span>Side overlap</span><output></output><input id="dOvS" type="range" min="0" max="0.9" step="0.05"></label>
-        <label class="row" style="padding:0"><span>Camera horizontal FOV</span><output></output><input id="dFov" type="range" min="10" max="90" step="1"></label>
+        <label class="row" style="padding:0"><span>Camera horizontal FOV</span><output></output><input id="dFov" type="range" min="10" max="90" step="0.1"></label>
         <label class="row" style="padding:0"><span>Gimbal pitch</span><output></output><input id="dGim" type="range" min="-90" max="-30" step="1"></label>
         <label class="row select" style="padding:0"><span>Survey area</span><select id="dArea"><option value="all">Whole trial</option><option value="sel">Selected plot only</option></select></label>
         <label class="row chk" style="padding:0"><input id="dFast" type="checkbox"><span>Fast capture (skip flight animation)</span></label>
@@ -176,6 +179,8 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
         <label class="row select" style="padding:0"><span>Split into patches</span><select id="dTile"><option value="0">Full frames</option><option value="640">640 × 640 patches</option><option value="512">512 × 512 patches</option></select></label>
         <label class="row" style="padding:0"><span>Min. visible ear area</span><output></output><input id="dMinPx" type="range" min="0" max="300" step="5"></label>
         <label class="row chk" style="padding:0"><input id="dAwn" type="checkbox"><span>Include awns in ear masks</span></label>
+        <label class="row" style="padding:0"><span>Mask supersampling</span><output></output><input id="dMaskSS" type="range" min="1" max="4" step="1"></label>
+        <label class="row" style="padding:0"><span>Close thin occluders across ears up to</span><output></output><input id="dMaskClose" type="range" min="0" max="20" step="1"></label>
         <label class="row chk" style="padding:0"><input id="dRandH" type="checkbox"><span>Random time of day per photo</span></label>
         <label class="row chk" style="padding:0"><input id="dPip" type="checkbox"><span>Show drone camera feed</span></label>
         <button class="btn ghost" id="btShot">Capture one photo now</button>
@@ -349,7 +354,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       <p class="note" id="teCount">No test images</p>
       <div class="steps">
        <div style="display:grid;gap:8px">
-        <label class="row select"><span>Ground resolution of these images</span><select id="teGsdMode"><option value="auto">Automatic — photo metadata, else the training flight plan</option><option value="camera">From camera &amp; flight altitude</option><option value="value">Enter value</option></select></label>
+        <label class="row select"><span>Ground resolution of these images</span><select id="teGsdMode"><option value="auto">Automatic — photo metadata, else the value matched in Simulator, else the training flight plan</option><option value="camera">From camera &amp; flight altitude</option><option value="value">Enter value</option></select></label>
         <div id="teCamBox" style="display:grid;gap:8px"><label class="row select"><span>Camera</span><select id="teCam"></select></label><label class="row"><span>Flight altitude above the crop</span><output></output><input id="teAlt" type="range" min="2" max="60" step="0.5"></label></div>
         <div id="teValBox" style="display:grid;gap:8px"><label class="row"><span>Ground resolution</span><output></output><input id="teGsd" type="range" min="0.2" max="8" step="0.05"></label><button class="btn ghost" id="teGsdFromMatch">Use matched value from Simulator</button></div>
         <p class="note" id="teAuto"></p>
@@ -762,7 +767,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
     { id: 'match', title: 'Simulator · Match my real images', rows: [
       ['Crop in the images', 'Winter wheat, spring wheat, winter barley (6-row), spring barley (2-row), winter rye, winter triticale', 'Crop model used for the matched trial. All plots become this crop. Choose the closest type; 2-row vs 6-row barley and winter vs spring types differ in ear shape, tillering and timing.'],
       ['Drop images / choose files', 'JPEG or PNG, any size, several at once', 'Real images you will test the model on. Only simple image statistics are computed in the browser; nothing is uploaded anywhere. Remove an image with its × button.'],
-      ['Ground resolution of your images', '0.4–6 mm/px · default 1.5', 'Ground size of one pixel in your photos (flight altitude × sensor pixel pitch ÷ focal length, or ground footprint width ÷ image width). Sets survey altitude and field of view so simulated ears have the same size in pixels as yours. The most important number to get right.'],
+      ['Flight altitude / ground resolution', 'automatic · camera & altitude · value · default automatic', 'Ground size of one pixel in your photos — the most important number to get right, because it sets how many pixels an ear covers. Automatic: read per photo from its metadata (DJI XMP RelativeAltitude with CalibratedFocalLength, else the EXIF 35 mm-equivalent focal length, else a known camera model). Photos without altitude are flagged when you upload them so you can enter the camera &amp; altitude or the mm/px instead; if you don’t, the resolution is estimated from the images: the matched crop is rendered at a ladder of resolutions (0.25–8 mm/px) at the estimated growth stage, and your photo is compared at native resolution on two cues — the width of ear-like structures (distance transform) and the shape of the canopy texture’s radial power spectrum. The estimate is at canopy level and converted to ground level at the flight altitude used for the simulated survey (10 m unless known). The result, its source and an uncertainty factor are shown; Train & test uses the same per-image value for photos without metadata.'],
       ['Sowing spread between plots', '0–20 days · default ±6', 'Random sowing-date offset per plot in the matched trial. Larger values mix neighbouring growth stages in one survey, which makes the trained model more tolerant of stage differences.'],
       ['Analyse & match', '—', 'Renders the chosen crop on a reference plot at 22 growth stages, compares each of your photos with those renders and estimates its BBCH stage. Clear cues gate the search first: visible bright ear-like spots ⇒ heading or later; strong yellowing ⇒ ripening; lots of bare soil ⇒ early growth. Then sets lighting (sunny or overcast from shadow contrast), exposure, canopy / ear / soil colour balance, ground resolution, patch size (if your images are 512 or 640 px squares), a matched trial design and a campaign window spanning your stages ±4 BBCH.'],
       ['Reset calibration', '—', 'Removes the colour, exposure and lighting corrections (keeps the trial and dates).'],
@@ -808,6 +813,8 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       ['Split into patches', 'full frames · 640 · 512', 'Cuts each photo into square patches named <code>…_patch_row_col</code>, matching your existing data layout.'],
       ['Min. visible ear area', '0–300 px', 'Ears with fewer visible pixels (mostly hidden or cut at the edge) are left out of the masks and annotations.'],
       ['Include awns in ear masks', 'off by default', 'Whether barley/triticale/rye awns are part of the ear label. Keep it consistent with how your real images are labelled.'],
+      ['Mask supersampling', '1–4× · default 2×', 'Ear IDs are rendered at this multiple of the capture size and reduced by per-pixel majority vote, so mask edges sit where the anti-aliased ear edge is in the RGB image instead of stair-stepping. Ears are labelled by their smooth outline (a hull around the spikelets), not spikelet by spikelet, like a human annotation.'],
+      ['Close thin occluders across ears up to', '0–20 mm · default 6 mm', 'A culm, awn or leaf edge crossing an ear would split its mask into fragments. Gaps narrower than this (converted to pixels from the ground resolution) are closed, but only inside the ear’s own full outline. Wider occluders (leaf blades) still cut the ear. Pieces under 4 px are dropped. 0 = strictly visible pixels.'],
       ['Random time of day per photo', 'on/off', 'Picks 8–17 h for each photo: varies sun angle and shadows (domain randomisation).'],
       ['Show drone camera feed', 'on/off', 'Picture-in-picture of what the drone camera sees while flying.'],
       ['Capture one photo now', '—', 'Takes a single photo from the current drone pose.'],
@@ -912,7 +919,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       ['Min. ear size', '1–60 px · default 6', 'Instances smaller than this (at working scale) are dropped.'],
       ['Test images', 'JPEG/PNG', 'Your real photos.'],
       ['Ground-truth masks (optional)', 'PNG, same file name as the image', 'Either semantic masks in the label colours (e.g. your <code>masks/</code> with #F7C703 for wheat) or instance masks (each ear a unique colour). Without masks you still get predictions and counts.'],
-      ['Ground resolution of these images', 'automatic · camera & altitude · value · default automatic', 'The only test setting that can legitimately differ from training. Automatic: for each photo, the altitude and camera are read from its DJI metadata (RelativeAltitude, camera model) and turned into mm/px; photos without metadata (crops, exports) are assumed to be flown like the training survey, i.e. at the flight plan’s resolution. Camera &amp; altitude: one camera preset and altitude above the crop for all images (mm/px per metre: Mavic 3/3E/3M 0.267, Phantom 4 RTK 0.274, Mavic 3T and M30 wide 0.36, Zenmuse P1 35 mm 0.125, P1 24 mm 0.182, Mini 3/4 Pro 0.37). Value: a fixed mm/px, or the value matched in the Simulator. Each result caption shows the resolution used and where it came from.'],
+      ['Ground resolution of these images', 'automatic · camera & altitude · value · default automatic', 'The only test setting that can legitimately differ from training. Automatic: for each photo, the altitude and focal length are read from its metadata (DJI RelativeAltitude + CalibratedFocalLength, EXIF 35 mm-equivalent focal length, or a known camera model) and turned into mm/px; photos without metadata use the value found for them in Simulator → Match my real images (entered or estimated), then that run’s median, and only then the training flight plan’s resolution. Camera &amp; altitude: one camera preset and altitude above the crop for all images (mm/px per metre: Mavic 3/3E/3M 0.267, Phantom 4 RTK 0.274, Mavic 3T and M30 wide 0.36, Zenmuse P1 35 mm 0.125, P1 24 mm 0.182, Mini 3/4 Pro 0.37). Value: a fixed mm/px, or the value matched in the Simulator. Each result caption shows the resolution used and where it came from.'],
       ['Everything else', 'from the model', 'Testing reuses the training pipeline exactly: the model’s working scale (corrected by test ÷ training resolution so ears have the same size in pixels), its ear-size target and its decoding thresholds. These are stored in the model file and applied automatically; there is nothing to set separately.'],
       ['Run test', 'always available with images', 'Uses the best model available at that moment: during a remote run, the newest best-so-far weights (fetched automatically); after a remote run, the finished model; during training in this browser, its current weights; otherwise the trained or loaded model. The status line says which one was used.'],
       ['Advanced: decoding thresholds', 'set by the model', 'For experiments only: ear / confidence threshold, boundary threshold (U-Net) and minimum ear size. <i>Reset to the model’s values</i> restores them.'],
@@ -1011,10 +1018,10 @@ const SHORT = { winter_wheat: 'W-wheat', spring_wheat: 'S-wheat', winter_barley:
 const gcfg = S.deepMerge(S.DEFAULTS, {}); // global (weather, site) config
 const view = {
   rows: 4, cols: 5, plotX: 3, plotZ: 1.5, pathX: 0.5, pathZ: 1.0, design: 'diverse', designSeed: 11,
-  hour: 12.5, windScale: 1, lean: 1, matchCrop: 'winter_wheat', matchSpread: 6, matchGsd: 1.5, cloudOverride: null, expoGain: 1, headTint: [1, 1, 1], plantTint: [1, 1, 1], soilTint: [1, 1, 1], precip: true, shadows: true, quality: 'bal', lod0: 5, lod1: 80, dynRes: false,
+  hour: 12.5, windScale: 1, lean: 1, matchCrop: 'winter_wheat', matchSpread: 6, matchGsd: 1.5, matchGsdMode: 'auto', matchCam: 'mavic3', matchAlt: 10, realGsd: null, realAlt: null, simGsd: null, cloudOverride: null, expoGain: 1, headTint: [1, 1, 1], plantTint: [1, 1, 1], soilTint: [1, 1, 1], precip: true, shadows: true, quality: 'bal', lod0: 5, lod1: 80, dynRes: false,
   camMode: 'orbit', pip: true,
   // drone & camera
-  hfov: 60, gimbal: -90, capW: 1920, capH: 1440, tile: 640, alt: 3.5, speed: 2.5, overlapF: 0.7, overlapS: 0.6, area: 'all', fast: false, exAwns: false, exMinPx: 15, randHour: false,
+  hfov: 60, gimbal: -90, capW: 1920, capH: 1440, tile: 640, alt: 3.5, speed: 2.5, overlapF: 0.7, overlapS: 0.6, area: 'all', fast: false, exAwns: false, exMinPx: 15, maskSS: 2, maskCloseMM: 6, randHour: false,
   campFrom: 0, campTo: 0, campEvery: 7
 };
 let W = null; // season weather
@@ -1198,6 +1205,36 @@ function headLow(crop) {
 }
 function awnLow(crop) { const sp = crop.spike; const qs = []; const m = new THREE.Matrix4(); for (let k = 0; k < 4; k++) { const a = k / 4 * Math.PI; const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), a).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), (k % 2 ? 1 : -1) * sp.awnSpread * 0.4)); m.compose(new THREE.Vector3(0, sp.len * 0.35, 0), q, new THREE.Vector3(1, sp.awn + sp.len * 0.6, 1)); qs.push(quad(sp.w * 0.9).applyMatrix4(m)); } return setUvY(mergeGeometries(qs), sp.len + sp.awn); }
 function cropGeo(key) { if (!CROPGEO[key]) { const c = S.CROPS[key]; const g0 = headGeos(c, 17, false); CROPGEO[key] = { head: [g0.head, headLow(c)], awn: g0.awn, awnL: g0.awn ? awnLow(c) : null }; } return CROPGEO[key]; }
+// Label geometry: a smooth closed hull around the rendered spikelets (per-height extents of the real head mesh,
+// smoothed along the ear, superellipse cross-section). Rendering this in the mask pass gives the compact ear outline
+// an annotator would draw instead of the saw-tooth of individual spikelets and the gaps between them.
+const ENVGEO = {};
+function earEnvelope(key) {
+  if (ENVGEO[key]) return ENVGEO[key];
+  const c = S.CROPS[key], sp = c.spike, len = sp.len, src = cropGeo(key).head[0].attributes.position;
+  const NB = 24, lo = new Float32Array(NB * 2).fill(1), hi = new Float32Array(NB * 2).fill(-1), seen = new Uint8Array(NB);
+  for (let i = 0; i < src.count; i++) {
+    const x = src.getX(i), y = src.getY(i), z = src.getZ(i); if (Math.hypot(x, z) < 0.0013) continue; // rachis
+    const b = clamp(Math.floor(y / len * NB), 0, NB - 1); seen[b] = 1;
+    lo[b * 2] = Math.min(lo[b * 2], x); hi[b * 2] = Math.max(hi[b * 2], x); lo[b * 2 + 1] = Math.min(lo[b * 2 + 1], z); hi[b * 2 + 1] = Math.max(hi[b * 2 + 1], z);
+  }
+  let y0 = 0, y1 = len; { let a = 0; while (a < NB && !seen[a]) a++; let z = NB - 1; while (z > 0 && !seen[z]) z--; y0 = a / NB * len; y1 = (z + 1) / NB * len; }
+  for (let b = 0; b < NB; b++) if (!seen[b]) { lo[b * 2] = lo[b * 2 + 1] = 0; hi[b * 2] = hi[b * 2 + 1] = 0; }
+  const sm = (arr) => { const o = arr.slice(); for (let b = 0; b < NB; b++) for (let k = 0; k < 2; k++) { let s = 0, n = 0; for (let d = -1; d <= 1; d++) { const q = b + d; if (q >= 0 && q < NB && seen[q]) { s += arr[q * 2 + k]; n++; } } if (n) o[b * 2 + k] = s / n; } return o; };
+  const L = sm(lo), H = sm(hi); const RAD = 16, RINGS = NB + 1, pos = [], uv = [], idx = [], pe = 3.0; // superellipse exponent
+  const ext = (t, k, arr) => { const f = clamp(t * NB - 0.5, 0, NB - 1); const a = Math.floor(f), b = Math.min(NB - 1, a + 1); return lerp(arr[a * 2 + k], arr[b * 2 + k], f - a); };
+  for (let r = 0; r < RINGS; r++) {
+    const t = r / (RINGS - 1), y = lerp(y0, y1, t), tb = y / len; const pinch = Math.pow(Math.sin(Math.PI * clamp(t, 0, 1)), 0.35);
+    const cx = (ext(tb, 0, L) + ext(tb, 0, H)) / 2, cz = (ext(tb, 1, L) + ext(tb, 1, H)) / 2;
+    const ax = Math.max(0.0006, (ext(tb, 0, H) - ext(tb, 0, L)) / 2) * pinch, az = Math.max(0.0006, (ext(tb, 1, H) - ext(tb, 1, L)) / 2) * pinch;
+    for (let k = 0; k < RAD; k++) { const a = k / RAD * TAU, ca = Math.cos(a), sa = Math.sin(a); pos.push(cx + ax * Math.sign(ca) * Math.pow(Math.abs(ca), 2 / pe), y, cz + az * Math.sign(sa) * Math.pow(Math.abs(sa), 2 / pe)); uv.push(k / RAD, tb); }
+  }
+  for (let r = 0; r < RINGS - 1; r++) for (let k = 0; k < RAD; k++) { const a = r * RAD + k, b = r * RAD + (k + 1) % RAD; idx.push(a, b, a + RAD, b, b + RAD, a + RAD); }
+  const nV = pos.length / 3; pos.push(0, y0, 0, 0, y1, 0); uv.push(0.5, 0, 0.5, 1);
+  for (let k = 0; k < RAD; k++) { idx.push(nV, (k + 1) % RAD, k); const t0 = (RINGS - 1) * RAD; idx.push(nV + 1, t0 + k, t0 + (k + 1) % RAD); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+  return (ENVGEO[key] = g);
+}
 const PARTS = ['leaf0', 'leaf1', 'leaf2', 'leaf3', 'leaf4', 'stem', 'boot', 'head', 'awn', 'wleaf', 'wgrass', 'wspike'];
 function partSpec(part, cropKey) {
   const cg = cropGeo(cropKey);
@@ -1862,20 +1899,66 @@ function renderRGB(cam, Wd, Hd) {
   renderer.setPixelRatio(pr); renderer.setSize(old.x, old.y, false); return c;
 }
 function updateShadowCamAt(cam) { shadowDirty(); _lastSh.set(1e9, 0, 0); const f = cam.position; const half = Math.max(4, footprint(Math.max(1, f.y)).w * 0.75); Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half }); sun.shadow.camera.updateProjectionMatrix(); sun.target.position.set(f.x, 0, f.z); sun.position.copy(sunDir).multiplyScalar(30).add(sun.target.position); }
-function renderMaskPixels(cam, Wd, Hd) {
-  maskRT.setSize(Wd, Hd);
-  const saved = [], colBackup = []; const hidden = [sky, clouds, rain, drone.g, ...OVERLAYS]; const hv = hidden.map(o => o.visible);
+// Ear labels. Three steps give clean, annotator-style instance masks that line up with the anti-aliased RGB:
+// 1. heads are drawn as their smooth envelope (earEnvelope), not as individual spikelets;
+// 2. the ID buffer is rendered at view.maskSS× and reduced by per-pixel majority vote (no MSAA blending of IDs);
+// 3. a second, occluder-free pass gives each ear's full (amodal) outline; thin occluders that cut a visible ear
+//    (a leaf blade or culm a few pixels wide) are closed within that outline, and specks below 4 px are dropped.
+function renderIdPass(cam, Ws, Hs, headsOnly) {
+  const saved = [], colBackup = [], geoBackup = [], vis = []; const hidden = [sky, clouds, rain, drone.g, ...OVERLAYS]; const hv = hidden.map(o => o.visible);
   scene.traverse(o => { if (!(o.isMesh || o.isInstancedMesh || o.isLine || o.isPoints)) return; saved.push([o, o.material]);
-    if (o.isInstancedMesh && o.userData.part) { const e = o.userData.part; o.material = MASK_INST; const ic = o.instanceColor; if (!colBackup.find(x => x[0] === ic)) { colBackup.push([ic, ic.array.slice()]); if (e.role === 'head' || (e.role === 'awn' && view.exAwns)) ic.array.set(e.ids.subarray(0, ic.array.length)); else ic.array.fill(0); ic.needsUpdate = true; } }
-    else o.material = MASK_FLAT; });
+    if (o.isInstancedMesh && o.userData.part) {
+      const e = o.userData.part; const lab = e.role === 'head' || (e.role === 'awn' && view.exAwns); o.material = MASK_INST;
+      if (e.role === 'head') { if (!e.envGeo) e.envGeo = shareGeo(earEnvelope(e.crop), e.info); geoBackup.push([o, o.geometry]); o.geometry = e.envGeo; }
+      if (headsOnly && !lab) { vis.push([o, o.visible]); o.visible = false; }
+      const ic = o.instanceColor; if (!colBackup.find(x => x[0] === ic)) { colBackup.push([ic, ic.array.slice()]); if (lab) ic.array.set(e.ids.subarray(0, ic.array.length)); else ic.array.fill(0); ic.needsUpdate = true; }
+    } else { o.material = MASK_FLAT; if (headsOnly) { vis.push([o, o.visible]); o.visible = false; } } });
   hidden.forEach(o => o.visible = false);
   const bg = scene.background, fog = scene.fog; scene.background = new THREE.Color(0, 0, 0); scene.fog = null; const sh = renderer.shadowMap.enabled; renderer.shadowMap.enabled = false;
-  renderer.setRenderTarget(maskRT); renderer.setClearColor(0x000000, 1); for (let pass = 0; pass < 2; pass++) { renderer.clear(); renderer.render(scene, cam); } renderer.setRenderTarget(null);
-  const px = new Uint8Array(Wd * Hd * 4); renderer.readRenderTargetPixels(maskRT, 0, 0, Wd, Hd, px);
+  maskRT.setSize(Ws, Hs); renderer.setRenderTarget(maskRT); renderer.setClearColor(0x000000, 1); for (let pass = 0; pass < 2; pass++) { renderer.clear(); renderer.render(scene, cam); } renderer.setRenderTarget(null);
+  const px = new Uint8Array(Ws * Hs * 4); renderer.readRenderTargetPixels(maskRT, 0, 0, Ws, Hs, px);
   renderer.shadowMap.enabled = sh; scene.background = bg; scene.fog = fog;
-  for (const [o, m] of saved) o.material = m; for (const [ic, arr] of colBackup) { ic.array.set(arr); ic.needsUpdate = true; } hidden.forEach((o, i) => o.visible = hv[i]);
-  const out = new Uint32Array(Wd * Hd); for (let y = 0; y < Hd; y++) { const sy = Hd - 1 - y; for (let x = 0; x < Wd; x++) { const i = (sy * Wd + x) * 4; out[y * Wd + x] = px[i] | (px[i + 1] << 8) | (px[i + 2] << 16); } }
+  for (const [o, m] of saved) o.material = m; for (const [o, g] of geoBackup) o.geometry = g; for (const [o, v] of vis) o.visible = v;
+  for (const [ic, arr] of colBackup) { ic.array.set(arr); ic.needsUpdate = true; } hidden.forEach((o, i) => o.visible = hv[i]);
+  const out = new Uint32Array(Ws * Hs); for (let y = 0; y < Hs; y++) { const sy = Hs - 1 - y; for (let x = 0; x < Ws; x++) { const i = (sy * Ws + x) * 4; out[y * Ws + x] = px[i] | (px[i + 1] << 8) | (px[i + 2] << 16); } }
   return out;
+}
+function downsampleIds(src, Ws, Wd, Hd, ss) { // per-pixel majority over ss×ss samples; a tie with background goes to the ear
+  if (ss === 1) return src; const out = new Uint32Array(Wd * Hd), v = new Uint32Array(ss * ss), c = new Uint8Array(ss * ss);
+  for (let y = 0; y < Hd; y++) for (let x = 0; x < Wd; x++) {
+    let n = 0; for (let j = 0; j < ss; j++) for (let i = 0; i < ss; i++) { const id = src[(y * ss + j) * Ws + x * ss + i]; let k = 0; while (k < n && v[k] !== id) k++; if (k === n) { v[n] = id; c[n++] = 0; } c[k]++; }
+    let best = 0, bc = -1; for (let k = 0; k < n; k++) if (c[k] > bc || (c[k] === bc && v[k] !== 0)) { best = v[k]; bc = c[k]; }
+    out[y * Wd + x] = best;
+  }
+  return out;
+}
+function refineIds(vis, amo, Wd, Hd, r) {
+  const box = new Map(); for (let q = 0; q < Wd * Hd; q++) { const v = vis[q]; if (!v) continue; const x = q % Wd, y = (q / Wd) | 0; let b = box.get(v); if (!b) box.set(v, b = [x, y, x, y]); else { if (x < b[0]) b[0] = x; if (x > b[2]) b[2] = x; if (y < b[1]) b[1] = y; if (y > b[3]) b[3] = y; } }
+  const out = vis.slice();
+  const maxF = (a, w, h, rr, horiz) => { const o = new Uint8Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let m = 0; for (let d = -rr; d <= rr && !m; d++) { const xx = horiz ? x + d : x, yy = horiz ? y : y + d; if (xx >= 0 && yy >= 0 && xx < w && yy < h) m = a[yy * w + xx]; } o[y * w + x] = m; } return o; };
+  for (const [id, b] of box) {
+    if (r > 0) { // morphological closing of the visible mask, limited to the ear's own amodal outline
+      const x0 = Math.max(0, b[0] - r), y0 = Math.max(0, b[1] - r), x1 = Math.min(Wd - 1, b[2] + r), y1 = Math.min(Hd - 1, b[3] + r), w = x1 - x0 + 1, h = y1 - y0 + 1;
+      const m = new Uint8Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) m[y * w + x] = vis[(y0 + y) * Wd + x0 + x] === id ? 1 : 0;
+      const dil = maxF(maxF(m, w, h, r, true), w, h, r, false); const inv = dil.map(v => 1 - v); const ero = maxF(maxF(inv, w, h, r, true), w, h, r, false);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const q = (y0 + y) * Wd + x0 + x; if (!ero[y * w + x] && out[q] === 0 && amo[q] === id) out[q] = id; }
+    }
+  }
+  // drop specks: connected pieces of an ear smaller than 4 px
+  const seen = new Uint8Array(Wd * Hd), stack = [], comp = [];
+  for (let q0 = 0; q0 < Wd * Hd; q0++) { const id = out[q0]; if (!id || seen[q0]) continue; comp.length = 0; stack.push(q0); seen[q0] = 1;
+    while (stack.length) { const q = stack.pop(); comp.push(q); const x = q % Wd; for (const nq of [q - 1, q + 1, q - Wd, q + Wd]) { if (nq < 0 || nq >= Wd * Hd || seen[nq] || out[nq] !== id) continue; if ((nq === q - 1 && x === 0) || (nq === q + 1 && x === Wd - 1)) continue; seen[nq] = 1; stack.push(nq); } }
+    if (comp.length < 4) for (const q of comp) out[q] = 0; }
+  return out;
+}
+function renderMaskPixels(cam, Wd, Hd, gsdMM) {
+  const maxS = Math.floor(Math.min(renderer.capabilities.maxTextureSize, 8192) / Math.max(Wd, Hd)); const ss = clamp(Math.round(view.maskSS || 1), 1, Math.max(1, maxS));
+  const Ws = Wd * ss, Hs = Hd * ss;
+  const vis = downsampleIds(renderIdPass(cam, Ws, Hs, false), Ws, Wd, Hd, ss);
+  const r = gsdMM > 0 ? clamp(Math.round(view.maskCloseMM / (2 * gsdMM)), 0, 12) : 0; // closes gaps up to maskCloseMM wide
+  if (!r) return refineIds(vis, vis, Wd, Hd, 0);
+  const amo = downsampleIds(renderIdPass(cam, Ws, Hs, true), Ws, Wd, Hd, ss);
+  return refineIds(vis, amo, Wd, Hd, r);
 }
 function analyseIds(ids, Wd, Hd, minPx) {
   const inst = new Map();
@@ -1908,13 +1991,14 @@ async function capture(extra = {}) {
   if (view.randHour) { view.hour = 8 + Math.random() * 9; updateEnvironment(); }
   prepareCapture(cam); const restore = hideForCapture();
   U.uTime.value += 0.3 + Math.random();
-  const rgbC = renderRGB(cam, Wd, Hd); const ids = renderMaskPixels(cam, Wd, Hd); restore();
+  const gsd = footprint(Math.max(0.05, cam.position.y)).w / Wd * 1000;
+  const rgbC = renderRGB(cam, Wd, Hd); const ids = renderMaskPixels(cam, Wd, Hd, gsd); restore();
   const img = rgbC.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, Wd, Hd).data;
   const w = wday(); const base = `${ymd(w.date)}_m${String(extra.mission ?? 0).padStart(2, '0')}_wp${String(extra.wp ?? dataset.length).padStart(3, '0')}`;
   const tiles = []; const T = view.tile;
   if (T && T < Wd) { for (let ty = 0; ty + T <= Hd; ty += T) for (let tx = 0; tx + T <= Wd; tx += T) tiles.push([tx, ty, T, T, `${base}_patch_${ty / T}_${tx / T}`]); }
   else tiles.push([0, 0, Wd, Hd, base]);
-  const fy = Hd / 2 / Math.tan(cam.fov / 2 * DEG); const gsd = footprint(Math.max(0.05, cam.position.y)).w / Wd * 1000;
+  const fy = Hd / 2 / Math.tan(cam.fov / 2 * DEG);
   for (const [tx, ty, tw, th, name] of tiles) {
     const sub = new Uint32Array(tw * th); for (let y = 0; y < th; y++) sub.set(ids.subarray((ty + y) * Wd + tx, (ty + y) * Wd + tx + tw), y * tw);
     const keep = analyseIds(sub, tw, th, view.exMinPx);
@@ -1996,7 +2080,7 @@ async function downloadDataset() {
     zip.file('images.csv', csv(dataset.map(r => ({ file: r.meta.file, date: r.meta.date, mission: r.meta.mission, waypoint: r.meta.waypoint, x: r.meta.drone.position[0], y_alt: r.meta.drone.position[1], z: r.meta.drone.position[2], yaw_deg: r.meta.drone.yaw_deg, gsd_mm: r.meta.camera.gsd_ground_mm, ears: r.meta.ears_in_image, plots: r.meta.plots_in_view.join(' ') }))));
     zip.file('label_classes.json', JSON.stringify(Object.values(LABELS).map(l => ({ name: l.name, png_index: l.rgb })), null, 1));
     zip.file('trial_design.json', JSON.stringify({ global: gcfg, field: { rows: view.rows, cols: view.cols, plot_len_m: view.plotX, plot_width_m: view.plotZ, path_x_m: view.pathX, path_z_m: view.pathZ }, plots: plots.map(p => ({ plot: p.name, row: p.row, col: p.col, x: p.cx, z: p.cz, ...p.over })) }, null, 1));
-    zip.file('README.txt', 'HarvestHawk drone survey of a synthetic cereal trial.\nimages/     RGB (PNG)\nmasks/      semantic: ear pixels in class colour on black (wheat F7C703, barley EC7172, rye E043D9, triticale 08EF3B)\ninstances/  24-bit id = R + 256 G + 65536 B; plot index = (id >> 18) - 1\nmeta/       per-image drone pose, camera intrinsics, GSD, weather, plots in view\nannotations_coco.json  boxes + uncompressed column-major RLE, each with its plot\nplots.csv   per-plot ground truth per survey date (BBCH, ears/m2, height, stresses, projected and final yield)\nimages.csv  flight log\nCoordinates: metres, x east, y up, z south; field centred at origin.\nAwns ' + (view.exAwns ? 'included in' : 'excluded from') + ' ear masks; occluded ear parts are not labelled.\n');
+    zip.file('README.txt', 'HarvestHawk drone survey of a synthetic cereal trial.\nimages/     RGB (PNG)\nmasks/      semantic: ear pixels in class colour on black (wheat F7C703, barley EC7172, rye E043D9, triticale 08EF3B)\ninstances/  24-bit id = R + 256 G + 65536 B; plot index = (id >> 18) - 1\nmeta/       per-image drone pose, camera intrinsics, GSD, weather, plots in view\nannotations_coco.json  boxes + uncompressed column-major RLE, each with its plot\nplots.csv   per-plot ground truth per survey date (BBCH, ears/m2, height, stresses, projected and final yield)\nimages.csv  flight log\nCoordinates: metres, x east, y up, z south; field centred at origin.\nAwns ' + (view.exAwns ? 'included in' : 'excluded from') + ' ear masks. Masks follow the smooth ear outline (envelope of the spikelets), rendered at ' + view.maskSS + 'x supersampling with per-pixel majority vote. Occluded ear parts are not labelled, except gaps under occluders narrower than ' + view.maskCloseMM + ' mm (culms, awns, leaf edges), closed within the ear outline. meta/ camera.gsd_ground_mm is the ground resolution at ground level.\n');
     await flushQ(); await zw.finish(); const blob = await fh.getFile();
     const fname = `harvesthawk_${dataset.length}img.zip`; setStatus(`Ready (${(blob.size / 1e6).toFixed(1)} MB) — saving…`);
     if (await saveFile(fname, blob)) setStatus(`Saved ${fname}`);
@@ -2016,7 +2100,7 @@ async function downloadDatasetMem() {
     zip.file('images.csv', csv(dataset.map(r => ({ file: r.meta.file, date: r.meta.date, mission: r.meta.mission, waypoint: r.meta.waypoint, x: r.meta.drone.position[0], y_alt: r.meta.drone.position[1], z: r.meta.drone.position[2], yaw_deg: r.meta.drone.yaw_deg, gsd_mm: r.meta.camera.gsd_ground_mm, ears: r.meta.ears_in_image, plots: r.meta.plots_in_view.join(' ') }))));
     zip.file('label_classes.json', JSON.stringify(Object.values(LABELS).map(l => ({ name: l.name, png_index: l.rgb })), null, 1));
     zip.file('trial_design.json', JSON.stringify({ global: gcfg, field: { rows: view.rows, cols: view.cols, plot_len_m: view.plotX, plot_width_m: view.plotZ, path_x_m: view.pathX, path_z_m: view.pathZ }, plots: plots.map(p => ({ plot: p.name, row: p.row, col: p.col, x: p.cx, z: p.cz, ...p.over })) }, null, 1));
-    zip.file('README.txt', 'HarvestHawk drone survey of a synthetic cereal trial.\nimages/     RGB (PNG)\nmasks/      semantic: ear pixels in class colour on black (wheat F7C703, barley EC7172, rye E043D9, triticale 08EF3B)\ninstances/  24-bit id = R + 256 G + 65536 B; plot index = (id >> 18) - 1\nmeta/       per-image drone pose, camera intrinsics, GSD, weather, plots in view\nannotations_coco.json  boxes + uncompressed column-major RLE, each with its plot\nplots.csv   per-plot ground truth per survey date (BBCH, ears/m2, height, stresses, projected and final yield)\nimages.csv  flight log\nCoordinates: metres, x east, y up, z south; field centred at origin.\nAwns ' + (view.exAwns ? 'included in' : 'excluded from') + ' ear masks; occluded ear parts are not labelled.\n');
+    zip.file('README.txt', 'HarvestHawk drone survey of a synthetic cereal trial.\nimages/     RGB (PNG)\nmasks/      semantic: ear pixels in class colour on black (wheat F7C703, barley EC7172, rye E043D9, triticale 08EF3B)\ninstances/  24-bit id = R + 256 G + 65536 B; plot index = (id >> 18) - 1\nmeta/       per-image drone pose, camera intrinsics, GSD, weather, plots in view\nannotations_coco.json  boxes + uncompressed column-major RLE, each with its plot\nplots.csv   per-plot ground truth per survey date (BBCH, ears/m2, height, stresses, projected and final yield)\nimages.csv  flight log\nCoordinates: metres, x east, y up, z south; field centred at origin.\nAwns ' + (view.exAwns ? 'included in' : 'excluded from') + ' ear masks. Masks follow the smooth ear outline (envelope of the spikelets), rendered at ' + view.maskSS + 'x supersampling with per-pixel majority vote. Occluded ear parts are not labelled, except gaps under occluders narrower than ' + view.maskCloseMM + ' mm (culms, awns, leaf edges), closed within the ear outline. meta/ camera.gsd_ground_mm is the ground resolution at ground level.\n');
     const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 3 } });
     const fname = `harvesthawk_${dataset.length}img.zip`; setStatus(`Ready (${(blob.size / 1e6).toFixed(1)} MB) — saving…`);
     if (await saveFile(fname, blob)) setStatus(`Saved ${fname}`);
@@ -2186,7 +2270,7 @@ function bindUI() {
   $('btShuffle').onclick = () => { view.designSeed = 1 + Math.floor(Math.random() * 999); $('fSeed').value = view.designSeed; $('fSeed').dispatchEvent(new Event('input')); };
   const mis = () => showMission();
   bindR('dAlt', 'alt', mis, v => v.toFixed(1) + ' m'); bindR('dSpeed', 'speed', mis, v => v.toFixed(1) + ' m/s'); bindR('dOvF', 'overlapF', mis, v => Math.round(v * 100) + '%'); bindR('dOvS', 'overlapS', mis, v => Math.round(v * 100) + '%');
-  bindR('dFov', 'hfov', mis, v => v + '°'); bindR('dGim', 'gimbal', null, v => v + '°'); bindR('dArea', 'area', mis); bindR('dFast', 'fast'); bindR('dRandH', 'randHour'); bindR('dAwn', 'exAwns'); bindR('dMinPx', 'exMinPx', null, v => v + ' px');
+  bindR('dFov', 'hfov', mis, v => v + '°'); bindR('dGim', 'gimbal', null, v => v + '°'); bindR('dArea', 'area', mis); bindR('dFast', 'fast'); bindR('dRandH', 'randHour'); bindR('dAwn', 'exAwns'); bindR('dMaskSS', 'maskSS', null, v => v + '×'); bindR('dMaskClose', 'maskCloseMM', null, v => v ? v + ' mm' : 'off'); bindR('dMinPx', 'exMinPx', null, v => v + ' px');
   bindR('dRes', 'capW', () => { view.capH = Math.round(view.capW * 0.75); showMission(); }, v => `${v} × ${Math.round(v * 0.75)}`);
   bindR('dTile', 'tile', null, v => v ? `${v} px patches` : 'full frames');
   bindR('dPip', 'pip', () => setCamMode(view.camMode));
@@ -2251,6 +2335,113 @@ function frame(dt) {
 
 // ================================================================ boot
 
+// ================================================================ flight altitude / ground resolution of real images
+// One source of truth for both the Simulator (matching) and Train & test (testing):
+//   1. photo metadata — DJI XMP RelativeAltitude + focal length (CalibratedFocalLength in px, else EXIF 35 mm
+//      equivalent, else a known camera preset);
+//   2. what the user tells us (camera + altitude, or mm/px);
+//   3. otherwise an estimate from the image content, calibrated against renders of the matched crop and stage:
+//      ear width (distance transform of ear-like pixels) and the radial power spectrum of the canopy texture.
+// GSD is ground sampling distance at ground level (mm/px), as in the dataset meta.
+const CAMS = { mavic3: ['DJI Mavic 3 / 3E / 3M (4/3", 24 mm eq.)', 0.2666], p4rtk: ['DJI Phantom 4 RTK / Multispectral', 0.274], m3t: ['DJI Mavic 3T wide', 0.36], m30: ['DJI M30 wide', 0.36], p1_35: ['DJI Zenmuse P1, 35 mm', 0.125], p1_24: ['DJI Zenmuse P1, 24 mm', 0.182], mini: ['DJI Mini 3/4 Pro (1/1.3")', 0.37] };
+const CAM_MODELS = [[/\bM3E\b|\bM3M\b|Mavic ?3 ?E|Mavic ?3 ?M|\bL2\b/i, 'mavic3'], [/FC6310|FC6360|Phantom ?4/i, 'p4rtk'], [/\bM3T\b|Mavic ?3 ?T/i, 'm3t'], [/\bM30T?\b/i, 'm30'], [/ZenmuseP1|Zenmuse ?P1/i, 'p1_35'], [/FC3582|FC8482|Mini ?[34]/i, 'mini']];
+function exifTags(buf) { // minimal JPEG/EXIF reader: Model, FocalLength, FocalLengthIn35mmFilm, PixelX/YDimension
+  const dv = new DataView(buf), out = {}; if (dv.byteLength < 4 || dv.getUint16(0) !== 0xFFD8) return out;
+  let o = 2; while (o + 4 < dv.byteLength) { const mk = dv.getUint16(o), len = dv.getUint16(o + 2); if (mk === 0xFFE1 && dv.getUint32(o + 4) === 0x45786966) { const t = o + 10; try { readIfd(dv, t, out); } catch { } break; } if ((mk & 0xFF00) !== 0xFF00 || mk === 0xFFDA) break; o += 2 + len; }
+  return out;
+}
+function readIfd(dv, t, out) {
+  const le = dv.getUint16(t) === 0x4949, u16 = (q) => dv.getUint16(q, le), u32 = (q) => dv.getUint32(q, le);
+  const walk = (ifd) => { const n = u16(t + ifd); for (let i = 0; i < n; i++) { const e = t + ifd + 2 + i * 12, tag = u16(e), type = u16(e + 2), cnt = u32(e + 4), vo = cnt * ([0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8][type] || 1) > 4 ? t + u32(e + 8) : e + 8;
+      const val = () => type === 3 ? u16(vo) : type === 4 ? u32(vo) : type === 5 ? u32(vo) / Math.max(1, u32(vo + 4)) : type === 2 ? String.fromCharCode(...new Uint8Array(dv.buffer, vo, Math.max(0, cnt - 1))) : null;
+      if (tag === 0x8769) walk(u32(e + 8)); else if (tag === 0x0110) out.model = val(); else if (tag === 0x920A) out.focal = val(); else if (tag === 0xA405) out.f35 = val(); else if (tag === 0xA002) out.pxW = val(); else if (tag === 0xA003) out.pxH = val(); } };
+  walk(u32(t + 4));
+}
+async function imageMeta(file, w, h) { // -> { alt, gsd, src } or null
+  try {
+    const buf = await file.slice(0, 524288).arrayBuffer(); const txt = new TextDecoder('latin1').decode(buf); const ex = exifTags(buf);
+    const num = (k) => { const m = new RegExp('drone-dji:' + k + '="?\\+?(-?[\\d.]+)').exec(txt) || new RegExp('<drone-dji:' + k + '>\\+?(-?[\\d.]+)').exec(txt); return m ? +m[1] : null; };
+    const alt = num('RelativeAltitude'), pitch = num('GimbalPitchDegree'); if (!(alt > 0.5)) return { alt: null, model: ex.model || null, pitch };
+    const fullW = ex.pxW || w, fpx = num('CalibratedFocalLength'); let gsd = null, how = '';
+    if (fpx > 100) { gsd = alt * 1000 / (fpx * w / fullW); how = 'calibrated focal length'; }
+    else if (ex.f35 > 5) { gsd = alt * 1000 * 43.27 / Math.hypot(w, h) / ex.f35; how = `${ex.f35} mm (35 mm eq.)`; }
+    else { const c = CAM_MODELS.find(([re]) => re.test(txt)); if (c) { gsd = CAMS[c[1]][1] * alt * (fullW / w) * (w >= 3000 ? 1 : 1); how = CAMS[c[1]][0].split(' (')[0]; } }
+    return gsd ? { alt, gsd, pitch, model: ex.model || null, src: `metadata: ${alt.toFixed(1)} m, ${how}` } : { alt, gsd: null, pitch, model: ex.model || null };
+  } catch { return null; }
+}
+// --- content-based scale cues
+function fft1(re, im, n) { for (let i = 1, j = 0; i < n; i++) { let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; } }
+  for (let len = 2; len <= n; len <<= 1) { const a = -2 * Math.PI / len, wr = Math.cos(a), wi = Math.sin(a); for (let i = 0; i < n; i += len) { let cr = 1, ci = 0; for (let k = 0; k < len / 2; k++) { const p = i + k, q = p + len / 2, tr = re[q] * cr - im[q] * ci, ti = re[q] * ci + im[q] * cr; re[q] = re[p] - tr; im[q] = im[p] - ti; re[p] += tr; im[p] += ti; const nr = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = nr; } } } }
+const SPEC_N = 256, SPEC_BINS = 14, SPEC_F0 = 1 / 96, SPEC_F1 = 1 / 4.5; // top octave left out (JPEG, motion blur)
+function spectrumShape(lum, N = SPEC_N) {
+  let mean = 0; for (let i = 0; i < N * N; i++) mean += lum[i]; mean /= N * N;
+  const re = new Float64Array(N * N), im = new Float64Array(N * N); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const wv = (0.5 - 0.5 * Math.cos(TAU * x / (N - 1))) * (0.5 - 0.5 * Math.cos(TAU * y / (N - 1))); re[y * N + x] = (lum[y * N + x] - mean) * wv; }
+  const rr = new Float64Array(N), ri = new Float64Array(N);
+  for (let y = 0; y < N; y++) { for (let x = 0; x < N; x++) { rr[x] = re[y * N + x]; ri[x] = im[y * N + x]; } fft1(rr, ri, N); for (let x = 0; x < N; x++) { re[y * N + x] = rr[x]; im[y * N + x] = ri[x]; } }
+  for (let x = 0; x < N; x++) { for (let y = 0; y < N; y++) { rr[y] = re[y * N + x]; ri[y] = im[y * N + x]; } fft1(rr, ri, N); for (let y = 0; y < N; y++) { re[y * N + x] = rr[y]; im[y * N + x] = ri[y]; } }
+  const acc = new Float64Array(SPEC_BINS), cnt = new Float64Array(SPEC_BINS), l0 = Math.log(SPEC_F0), l1 = Math.log(SPEC_F1);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const fx = (x < N / 2 ? x : x - N) / N, fy = (y < N / 2 ? y : y - N) / N, f = Math.hypot(fx, fy); if (f < SPEC_F0 || f >= SPEC_F1) continue; const b = Math.floor((Math.log(f) - l0) / (l1 - l0) * SPEC_BINS); const pw = re[y * N + x] ** 2 + im[y * N + x] ** 2; acc[b] += pw; cnt[b]++; }
+  const v = []; for (let b = 0; b < SPEC_BINS; b++) v.push(Math.log10(acc[b] / Math.max(1, cnt[b]) + 1e-9)); const m = v.reduce((s, x) => s + x, 0) / v.length; return v.map(x => x - m);
+}
+function fft2(re, im, N, inv) { // in place; inverse via conjugation, scaled by 1/N²
+  if (inv) for (let i = 0; i < N * N; i++) im[i] = -im[i];
+  const rr = new Float64Array(N), ri = new Float64Array(N);
+  for (let y = 0; y < N; y++) { for (let x = 0; x < N; x++) { rr[x] = re[y * N + x]; ri[x] = im[y * N + x]; } fft1(rr, ri, N); for (let x = 0; x < N; x++) { re[y * N + x] = rr[x]; im[y * N + x] = ri[x]; } }
+  for (let x = 0; x < N; x++) { for (let y = 0; y < N; y++) { rr[y] = re[y * N + x]; ri[y] = im[y * N + x]; } fft1(rr, ri, N); for (let y = 0; y < N; y++) { re[y * N + x] = rr[y]; im[y * N + x] = ri[y]; } }
+  if (inv) { const k = 1 / (N * N); for (let i = 0; i < N * N; i++) { re[i] *= k; im[i] = -im[i] * k; } }
+}
+// Bright-ridge strength of the "ear-likeness" channel (bright and less green than the canopy) across 16 scales,
+// scale-normalised (σ²·|λ_min| of the Hessian, 95th percentile). The curve shifts along log σ with ground resolution.
+const RIDGE_SIG = Array.from({ length: 16 }, (_, k) => 0.7 * Math.pow(24 / 0.7, k / 15));
+function ridgeCurve(d, N) {
+  const lum = new Float64Array(N * N), exg = new Float64Array(N * N);
+  for (let i = 0; i < N * N; i++) { const r = d[i * 4] / 255, g = d[i * 4 + 1] / 255, b = d[i * 4 + 2] / 255; lum[i] = 0.299 * r + 0.587 * g + 0.114 * b; exg[i] = (2 * g - r - b) / (r + g + b + 1e-6); }
+  const lm = Float64Array.from(lum).sort()[N * N >> 1], em = Float64Array.from(exg).sort()[N * N >> 1];
+  const re = new Float64Array(N * N), im = new Float64Array(N * N);
+  for (let i = 0; i < N * N; i++) re[i] = 1 / (1 + Math.exp(-(lum[i] / Math.max(1e-3, lm) - 1.15) * 12)) / (1 + Math.exp(-(em - exg[i]) * 40));
+  fft2(re, im, N, false);
+  const out = [], a = new Float64Array(N * N), b = new Float64Array(N * N), c = new Float64Array(N * N), ai = new Float64Array(N * N), bi = new Float64Array(N * N), ci = new Float64Array(N * N), R = new Float64Array(N * N);
+  for (const sg of RIDGE_SIG) {
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const fx = TAU * (x < N / 2 ? x : x - N) / N, fy = TAU * (y < N / 2 ? y : y - N) / N, G = Math.exp(-0.5 * sg * sg * (fx * fx + fy * fy)), i = y * N + x;
+      a[i] = -fx * fx * G * re[i]; ai[i] = -fx * fx * G * im[i]; b[i] = -fy * fy * G * re[i]; bi[i] = -fy * fy * G * im[i]; c[i] = -fx * fy * G * re[i]; ci[i] = -fx * fy * G * im[i]; }
+    fft2(a, ai, N, true); fft2(b, bi, N, true); fft2(c, ci, N, true);
+    for (let i = 0; i < N * N; i++) { const lmin = (a[i] + b[i]) / 2 - Math.sqrt(((a[i] - b[i]) / 2) ** 2 + c[i] * c[i]); R[i] = sg * sg * Math.max(0, -lmin); }
+    R.sort(); out.push(Math.log10(R[Math.floor(0.95 * (N * N - 1))] + 1e-9));
+  }
+  const m = out.reduce((s, x) => s + x, 0) / out.length; return out.map(x => x - m);
+}
+function scaleFeatures(src, sx, sy, N = SPEC_N) { // native-resolution patch, no resampling
+  const c = document.createElement('canvas'); c.width = c.height = N; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, sx, sy, N, N, 0, 0, N, N);
+  const d = g.getImageData(0, 0, N, N).data; const lum = new Float32Array(N * N); for (let i = 0; i < N * N; i++) lum[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
+  return { spec: spectrumShape(lum, N), ridge: ridgeCurve(d, N) };
+}
+function realScaleFeatures(r) { // up to 6 patches from the central 80 % of the photo
+  const N = Math.min(SPEC_N, 1 << Math.floor(Math.log2(Math.min(r.w, r.h)))); if (N < 64) return null; const out = [];
+  const xs = [0.3, 0.7, 0.5, 0.3, 0.7, 0.5], ys = [0.3, 0.3, 0.5, 0.7, 0.7, 0.4];
+  for (let k = 0; k < 6; k++) { const sx = Math.round(clamp(xs[k] * r.w - N / 2, 0, r.w - N)), sy = Math.round(clamp(ys[k] * r.h - N / 2, 0, r.h - N)); out.push(scaleFeatures(r.img, sx, sy, N)); if (r.w < 2 * N && r.h < 2 * N) break; }
+  const spec = out[0].spec.map((_, b) => out.reduce((s, f) => s + f.spec[b], 0) / out.length);
+  const ridge = out[0].ridge.map((_, b) => out.reduce((s, f) => s + f.ridge[b], 0) / out.length);
+  return { spec, ridge };
+}
+// Calibration: render the matched plot at a ladder of ground resolutions with a near-nadir camera at CAL_ALT.
+const CAL_ALT = 6;
+function scaleLadder(ref, g) {
+  const gsds = []; for (let v = 0.25; v <= 8.01; v *= 1.3) gsds.push(+v.toFixed(3));
+  const d = plotDay(ref, g); const hc = d ? d.height : 0;
+  return { hc, rows: gsds.map(gs => { const fs = [0, 1].map(k => { const c = renderPlotAt(ref, g, gs, k); return scaleFeatures(c, 0, 0, 256); });
+    return { gsd: gs, canopy: gs * (CAL_ALT - hc) / CAL_ALT, spec: fs[0].spec.map((v, b) => (v + fs[1].spec[b]) / 2), ridge: fs[0].ridge.map((v, b) => (v + fs[1].ridge[b]) / 2) }; }) };
+}
+// -> canopy-level mm/px. Tested on simulated photos of known resolution: typically within ±25 %, worst seen ×/÷1.4,
+// so the result is reported with that uncertainty and the user is asked for altitude/camera when they have it.
+function estimateCanopyGsd(rf, lad) {
+  if (!rf) return null; const R = lad.rows; const sq = (a, b) => a.reduce((s, v, k) => s + (v - b[k]) ** 2, 0);
+  const dist = R.map(r => sq(r.spec, rf.spec) + sq(r.ridge, rf.ridge)); const i = dist.indexOf(Math.min(...dist));
+  let li = Math.log(R[i].canopy); if (i > 0 && i < R.length - 1) { const a = dist[i - 1], b = dist[i], c = dist[i + 1], den = a - 2 * b + c; if (den > 1e-9) li += clamp(0.5 * (a - c) / den, -0.5, 0.5) * Math.log(R[i + 1].canopy / R[i].canopy); }
+  const edge = i === 0 || i === R.length - 1;
+  return { canopy: Math.exp(li), unc: edge ? 2 : 1.4, cues: [`texture + ear-ridge scale ${Math.exp(li).toFixed(2)}${edge ? ' (at the edge of the 0.25–8 mm/px search range)' : ''}`] };
+}
+const REAL_GSD = new Map(); // file name -> { gsd, alt, src } decided at matching time, reused in Train & test
+
 // ================================================================ match the simulation to the user's real images
 // Analysis-by-synthesis: image statistics of the uploaded photos are compared with renders of the selected crop
 // across the season; the closest growth stage, lighting, colour balance and ground resolution are then applied.
@@ -2280,12 +2471,23 @@ function featDist(a, b) {
   s += 6 * ((a.canChroma[0] - b.canChroma[0]) ** 2 + (a.canChroma[1] - b.canChroma[1]) ** 2) * 25; return Math.sqrt(s);
 }
 async function loadReal(files) {
-  for (const f of files) { if (!f.type.startsWith('image/')) continue; const url = URL.createObjectURL(f); const im = new Image(); im.src = url; await im.decode(); realImgs.push({ name: f.name, url, img: im, w: im.naturalWidth, h: im.naturalHeight, feat: imgFeatures(im) }); }
-  renderThumbs();
+  for (const f of files) { if (!f.type.startsWith('image/')) continue; const url = URL.createObjectURL(f); const im = new Image(); im.src = url; await im.decode(); const w = im.naturalWidth, h = im.naturalHeight; realImgs.push({ name: f.name, url, img: im, w, h, feat: imgFeatures(im), meta: await imageMeta(f, w, h) }); }
+  renderThumbs(); gsdNote();
+}
+// Tells the user what is known about flight altitude before matching, and asks for it when the photos don't carry it.
+function gsdNote() {
+  const el = $('mGsdNote'); if (!el) return; $('mCamBox').hidden = view.matchGsdMode !== 'camera'; $('mValBox').hidden = view.matchGsdMode !== 'value';
+  if (!realImgs.length) { el.textContent = ''; return; }
+  const withMd = realImgs.filter(r => r.meta && r.meta.gsd), n = realImgs.length;
+  if (view.matchGsdMode === 'camera') { el.textContent = `${(CAMS[view.matchCam][1] * view.matchAlt).toFixed(2)} mm/px at ${view.matchAlt} m for every image.`; return; }
+  if (view.matchGsdMode === 'value') { el.textContent = `${view.matchGsd.toFixed(2)} mm/px for every image.`; return; }
+  const gs = withMd.map(r => r.meta.gsd).sort((a, b) => a - b);
+  el.textContent = withMd.length === n ? `All ${n} image${n > 1 ? 's carry' : ' carries'} flight altitude in metadata: ${gs[0].toFixed(2)}${gs.length > 1 && gs.at(-1) - gs[0] > 0.01 ? '–' + gs.at(-1).toFixed(2) : ''} mm/px (${withMd[0].meta.alt.toFixed(1)} m).`
+    : `${withMd.length ? `${withMd.length} of ${n} images carry flight altitude; ` : ''}${n - withMd.length} ${n - withMd.length > 1 ? 'have' : 'has'} no altitude in metadata. Do you know the flight altitude and camera, or the ground resolution? Choose it above — otherwise it is estimated from the images (canopy texture and ear-ridge scale, calibrated on renders of this crop; typically within ±25 %).`;
 }
 function renderThumbs() {
   const host = $('mThumbs'); host.innerHTML = '';
-  realImgs.forEach((r, i) => { const fig = document.createElement('figure'); const im = document.createElement('img'); im.src = r.url; im.alt = r.name; const cap = document.createElement('figcaption'); cap.textContent = r.bbch != null ? `BBCH ≈ ${Math.round(r.bbch)}` : `${r.w}×${r.h}`; const x = document.createElement('button'); x.textContent = '×'; x.setAttribute('aria-label', 'Remove ' + r.name); x.onclick = () => { URL.revokeObjectURL(r.url); realImgs.splice(i, 1); renderThumbs(); }; fig.append(im, cap, x); host.appendChild(fig); });
+  realImgs.forEach((r, i) => { const fig = document.createElement('figure'); const im = document.createElement('img'); im.src = r.url; im.alt = r.name; const cap = document.createElement('figcaption'); cap.textContent = (r.bbch != null ? `BBCH ≈ ${Math.round(r.bbch)}` : `${r.w}×${r.h}`) + (r.gsd ? ` · ${r.gsd.gsd.toFixed(2)} mm/px${r.gsd.est ? ' (est.)' : ''}` : r.meta && r.meta.alt ? ` · ${r.meta.alt.toFixed(0)} m` : ''); const x = document.createElement('button'); x.textContent = '×'; x.setAttribute('aria-label', 'Remove ' + r.name); x.onclick = () => { URL.revokeObjectURL(r.url); realImgs.splice(i, 1); renderThumbs(); gsdNote(); }; fig.append(im, cap, x); host.appendChild(fig); });
   $('mRun').disabled = !realImgs.length; $('mCount').textContent = realImgs.length ? `${realImgs.length} image${realImgs.length > 1 ? 's' : ''}` : 'No images yet';
 }
 function calibCamera(p, gsdMM, px, k = 0) { // near-orthographic nadir view inside the plot, at the requested ground resolution
@@ -2293,13 +2495,18 @@ function calibCamera(p, gsdMM, px, k = 0) { // near-orthographic nadir view insi
   const ox = [0, -0.6, 0.6][k % 3] * Math.max(0, p.Lx / 2 - foot / 2 - 0.1); cam.position.set(p.cx + ox, alt, p.cz); cam.up.set(0, 0, -1); cam.lookAt(p.cx + ox, 0, p.cz); cam.updateProjectionMatrix(); cam.updateMatrixWorld(); return cam;
 }
 function renderPlotAt(p, g, gsdMM, k) {
-  gIdx = g; p.dirty = true; p.lod = 0; buildPlot(p); applyLOD(p, 0, true);
+  if (gIdx !== g || p.dirty || !p.built || p.built.g !== g) { gIdx = g; p.dirty = true; p.lod = 0; buildPlot(p); } applyLOD(p, 0, true);
   const cam = calibCamera(p, gsdMM, 256, k); const restore = hideForCapture(); const c = renderRGB(cam, 256, 256); restore(); return c;
 }
 async function runMatch() {
   if (!realImgs.length || D.busy) return; D.busy = true; $('mRun').disabled = true; const status = (t) => { $('mStatus').textContent = t; };
   try {
-    const crop = view.matchCrop, gsd = view.matchGsd;
+    const crop = view.matchCrop;
+    // provisional ground resolution for the stage search: known values first, the estimate comes after the stage
+    const known = (r) => view.matchGsdMode === 'camera' ? { gsd: CAMS[view.matchCam][1] * view.matchAlt, alt: view.matchAlt, src: `entered: ${CAMS[view.matchCam][0].split(' (')[0]} at ${view.matchAlt} m` }
+      : view.matchGsdMode === 'value' ? { gsd: view.matchGsd, alt: null, src: 'entered' } : (r.meta && r.meta.gsd ? { gsd: r.meta.gsd, alt: r.meta.alt, src: r.meta.src } : null);
+    const kn = realImgs.map(known).filter(Boolean).map(k => k.gsd).sort((a, b) => a - b);
+    let gsd = kn.length ? kn[kn.length >> 1] : (view.realGsd || 1.5);
     // 1. analyse real images
     const real = realImgs.map(r => r.feat); const med = (k) => { const v = real.map(f => f[k]).sort((x, y) => x - y); return v[Math.floor(v.length / 2)]; };
     // 2. lighting from the photos: hard shadows + high contrast = sun, otherwise overcast
@@ -2326,6 +2533,24 @@ async function runMatch() {
     for (const r of realImgs) { const [lo, hi] = windowFor(r.feat); const pool = cands.filter(c => c.bbch >= lo && c.bbch <= hi); const ds = (pool.length ? pool : cands).map(c => ({ c, d: featDist(r.feat, c.f) })).sort((x, y) => x.d - y.d); const [a, b] = ds; const wa = 1 / (a.d + 1e-3), wb = b ? 1 / (b.d + 1e-3) : 0; r.bbch = (a.c.bbch * wa + (b ? b.c.bbch * wb : 0)) / (wa + wb); r.best = a.c; }
     const bb = realImgs.map(r => r.bbch).sort((x, y) => x - y); const bMed = bb[Math.floor(bb.length / 2)], bMin = bb[0], bMax = bb[bb.length - 1];
     const best = cands.reduce((m, c) => Math.abs(c.bbch - bMed) < Math.abs(m.bbch - bMed) ? c : m, cands[0]);
+    // 5b. ground resolution per image: metadata / entered, else estimated against a render ladder at the matched stage
+    const hBest = (plotDay(ref, best.g) || { height: 0 }).height; let lad = null;
+    const mdAlts = realImgs.map(r => known(r)).filter(k => k && k.alt > 0).map(k => k.alt).sort((a, b) => a - b);
+    const assumedAlt = mdAlts.length ? mdAlts[mdAlts.length >> 1] : 10; // altitude of the photos that have it, else 10 m
+    for (const r of realImgs) {
+      const k = known(r); if (k) { r.gsd = k; continue; }
+      if (!lad) { status('Estimating ground resolution from image content…'); await wait(0); lad = scaleLadder(ref, best.g); }
+      const e = estimateCanopyGsd(realScaleFeatures(r), lad);
+      if (!e) { r.gsd = { gsd, alt: null, src: 'image too small to estimate; assumed' }; continue; }
+      // canopy-level → ground-level at the altitude the simulated drone will fly
+      const g0 = e.canopy * assumedAlt / Math.max(0.5, assumedAlt - hBest);
+      r.gsd = { gsd: g0, alt: null, est: true, unc: e.unc, src: `estimated from image (${e.cues.join(', ')} mm/px at canopy; ×/÷${e.unc.toFixed(2)})` };
+    }
+    { const v = realImgs.map(r => r.gsd.gsd).sort((a, b) => a - b); gsd = +v[v.length >> 1].toFixed(3); }
+    const alts = realImgs.map(r => r.gsd.alt).filter(a => a > 0).sort((a, b) => a - b); const realAlt = alts.length ? alts[alts.length >> 1] : null;
+    const anyEst = realImgs.some(r => r.gsd.est);
+    for (const r of realImgs) REAL_GSD.set(r.name, { gsd: r.gsd.gsd, alt: r.gsd.alt, src: r.gsd.src });
+    view.realGsd = gsd; view.realAlt = realAlt; view.realGsdSrc = anyEst ? 'estimated' : view.matchGsdMode === 'auto' ? 'metadata' : 'entered';
     // 6. colour balance: canopy and soil chroma gains, exposure from mean luminance
     const gain = (realC, simC) => { if (!realC || !simC) return [1, 1, 1]; const lr = (realC[0] + realC[1] + realC[2]) / 3, ls = (simC[0] + simC[1] + simC[2]) / 3; return [0, 1, 2].map(k => clamp((realC[k] / lr) / (simC[k] / ls), 0.75, 1.3)); };
     const realCan = (() => { const a = [0, 0, 0]; let n = 0; for (const f of real) if (f.can) { for (let k = 0; k < 3; k++) a[k] += f.can[k]; n++; } return n ? a.map(x => x / n) : null; })();
@@ -2340,7 +2565,13 @@ async function runMatch() {
     view.campFrom = Math.max(0, gAt(Math.max(10, bMin - 4))); view.campTo = Math.min(W.length - 1, Math.max(gAt(Math.min(93, bMax + 4)), view.campFrom + 2)); view.campEvery = Math.max(1, Math.round((view.campTo - view.campFrom) / 6));
     const r0 = realImgs[0]; const T = (r0.w === r0.h && [512, 640].includes(r0.w)) ? r0.w : 0; view.tile = T;
     const hMax = Math.max(...plots.map(p => { const d = p.sim.days[Math.min(p.sim.days.length - 1, best.g - p.sim.startGi)]; return d ? d.height : 0; }));
-    const foot = view.capW * gsd / 1000; view.alt = +Math.max(hMax + 1.2, Math.min(12, foot / (2 * Math.tan(view.hfov * DEG / 2)))).toFixed(1); view.hfov = Math.round(2 * Math.atan(foot / 2 / view.alt) / DEG);
+    // same flight geometry as the real survey: real altitude when known (within the simulator's 1.5–15 m), else the
+    // altitude assumed for the estimate; FOV then gives the same ground resolution, so ears have the same pixel size
+    const foot = view.capW * gsd / 1000; const altWant = realAlt || assumedAlt;
+    view.alt = +clamp(altWant, hMax + 1.2, 15).toFixed(1); let fov = 2 * Math.atan(foot / 2 / view.alt) / DEG;
+    if (fov > 90) { view.alt = +clamp(foot / 2 / Math.tan(45 * DEG), hMax + 1.2, 15).toFixed(1); fov = 2 * Math.atan(foot / 2 / view.alt) / DEG; }
+    if (fov < 10) { view.alt = +clamp(foot / 2 / Math.tan(5 * DEG), hMax + 1.2, 15).toFixed(1); fov = 2 * Math.atan(foot / 2 / view.alt) / DEG; }
+    view.hfov = +clamp(fov, 10, 90).toFixed(1); view.simGsd = +(footprint(view.alt).w / view.capW * 1000).toFixed(3);
     view.randHour = true;
     gIdx = prevG; markAllDirty(); setDay(best.g); updateEnvironment();
     syncDroneUI(); showMission(); refreshPlotList(); ctrlRefresh.forEach(f => f());
@@ -2351,7 +2582,7 @@ async function runMatch() {
     const pct = (x) => Math.round(x * 100) + '%'; const rows = [['Ear-like bright spots', pct(med('ear')), pct(simF.ear)], ['Green cover', pct(med('cover')), pct(simF.cover)], ['Yellow / ripe', pct(med('yellow')), pct(simF.yellow)], ['Pale (ears, awns)', pct(med('pale')), pct(simF.pale)], ['Bare soil', pct(med('soil')), pct(simF.soil)], ['Deep shadow', pct(med('dark')), pct(simF.dark)]];
     $('mTable').innerHTML = '<thead><tr><th></th><th>Your images</th><th>Simulation</th></tr></thead><tbody>' + rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('') + '</tbody>';
     $('mOut').hidden = false;
-    $('mSum').textContent = `${S.CROPS[crop].name}: growth stage BBCH ≈ ${Math.round(bMed)} (${S.bbchText(bMed).toLowerCase()})${realImgs.length > 1 ? `, range ${Math.round(bMin)}–${Math.round(bMax)}` : ''}. Lighting: ${sunny ? 'sunny, hard shadows' : 'overcast, soft light'}. Survey set to ${view.alt} m with ${view.hfov}° FOV for ${gsd} mm/px; campaign ${dateStr(W[view.campFrom].date)} – ${dateStr(W[view.campTo].date)}.`;
+    $('mSum').textContent = `${S.CROPS[crop].name}: growth stage BBCH ≈ ${Math.round(bMed)} (${S.bbchText(bMed).toLowerCase()})${realImgs.length > 1 ? `, range ${Math.round(bMin)}–${Math.round(bMax)}` : ''}. Lighting: ${sunny ? 'sunny, hard shadows' : 'overcast, soft light'}. Ground resolution ${gsd.toFixed(2)} mm/px (${anyEst ? `estimated from the images — if you know the flight altitude or mm/px, enter it above and re-run` : realImgs[0].gsd.src})${realAlt ? `, flown at ${realAlt.toFixed(1)} m` : anyEst ? `, ${assumedAlt} m flight altitude assumed` : ''}. Survey set to ${view.alt} m with ${view.hfov}° FOV (${view.simGsd.toFixed(2)} mm/px); the same value is used to scale your photos in Train & test. Campaign ${dateStr(W[view.campFrom].date)} – ${dateStr(W[view.campTo].date)}.`;
     renderThumbs(); status('Matched. Fly the matched campaign to generate training data.');
     $('mCamp').disabled = false;
   } catch (e) { console.error(e); $('mStatus').textContent = 'Matching failed: ' + e.message; }
@@ -2365,7 +2596,8 @@ function bindMatch() {
   const sel_ = $('mCrop'); for (const [k, v] of Object.entries(S.CROPS)) { const o = document.createElement('option'); o.value = k; o.textContent = v.name; sel_.appendChild(o); } sel_.value = view.matchCrop; sel_.onchange = () => { view.matchCrop = sel_.value; };
   $('mFiles').onchange = (e) => { loadReal([...e.target.files]); e.target.value = ''; };
   const dz = $('mDrop'); dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('over'); }; dz.ondragleave = () => dz.classList.remove('over'); dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove('over'); loadReal([...e.dataTransfer.files]); };
-  bindR('mGsd', 'matchGsd', null, v => v.toFixed(1) + ' mm/px'); bindR('mSpread', 'matchSpread', null, v => '±' + v + ' d');
+  bindR('mGsd', 'matchGsd', gsdNote, v => v.toFixed(2) + ' mm/px'); bindR('mGsdMode', 'matchGsdMode', gsdNote); bindR('mAlt', 'matchAlt', gsdNote, v => v + ' m');
+  { const cs = $('mCam'); for (const [k, [name]] of Object.entries(CAMS)) { const o = document.createElement('option'); o.value = k; o.textContent = name; cs.appendChild(o); } bindR('mCam', 'matchCam', gsdNote); } gsdNote(); bindR('mSpread', 'matchSpread', null, v => '±' + v + ' d');
   $('mRun').onclick = runMatch; $('mCamp').onclick = () => { view.fast = true; $('dFast').checked = true; runCampaign(); };
   $('mReset').onclick = () => { view.headTint = [1, 1, 1]; view.plantTint = [1, 1, 1]; view.soilTint = [1, 1, 1]; view.expoGain = 1; view.cloudOverride = null; updateEnvironment(); $('mOut').hidden = true; $('mStatus').textContent = 'Colour, light and exposure calibration removed.'; };
   renderThumbs();
@@ -2377,7 +2609,7 @@ buildField();
 if (innerWidth < 600) { document.querySelector('.hud.a').classList.add('mini'); $('hudBtn').textContent = 'More'; }
 selectPlot(7, false); setDay(gIdx); renderEvents(); setCamMode('orbit'); setDroneUI(); showMission(); updateDatasetUI(); resize(); loop();
 (async () => { await storeInit(); updateDatasetUI(); const n = await storeRestore(); if (n) { updateDatasetUI(); try { drawCharts(); } catch { } setStatus(`Restored ${n} captures from your last session (kept on this computer). Clear starts fresh.`); } })();
-window.HH = Object.assign(window.HH || {}, { dataset, saveFile, LABELS, view, S, setTab });
+window.HH = Object.assign(window.HH || {}, { dataset, saveFile, LABELS, view, S, setTab, CAMS, CAM_MODELS, imageMeta, REAL_GSD });
 function setTab(t) {
   document.body.dataset.tab = t; document.querySelectorAll('[data-tab-btn]').forEach(b => b.setAttribute('aria-selected', b.dataset.tabBtn === t));
   if (t === 'sim') { resize(); clock.getDelta(); } if (window.HH.onTab) window.HH.onTab(t);
@@ -2386,7 +2618,7 @@ function setTab(t) {
 document.querySelectorAll('[data-tab-btn]').forEach(b => b.onclick = () => setTab(b.dataset.tabBtn));
 window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (['train', 'docs'].includes(h)) setTab(h); });
 { const h = location.hash.slice(1); if (/^gpu=/.test(h)) window.__hhGpu = h; setTab(['train', 'docs'].includes(h) ? h : /^gpu=/.test(h) ? 'train' : 'sim'); }
-window.__fs = { getW: () => W, markAllDirty, plotDay, setTab, loadReal, runMatch, realImgs, captureImpostor, frame, dcamPose, showMission, view, gcfg, plots, D, camera, renderer, scene, setDay, setCamMode, selectPlot, runMission, capture, flushAll, buildField, dataset, takeoff, downloadDataset, renderOnce: () => { scheduler(1e9); updateShadowCam(); renderer.render(scene, camera); }, get gIdx() { return gIdx; }, controls };
+window.__fs = { __renderPlotAt: renderPlotAt, scaleLadder, estimateCanopyGsd, realScaleFeatures, getW: () => W, markAllDirty, plotDay, setTab, loadReal, runMatch, realImgs, captureImpostor, frame, dcamPose, showMission, view, gcfg, plots, D, camera, renderer, scene, setDay, setCamMode, selectPlot, runMission, capture, flushAll, buildField, dataset, takeoff, downloadDataset, renderOnce: () => { scheduler(1e9); updateShadowCam(); renderer.render(scene, camera); }, get gIdx() { return gIdx; }, controls };
 
 </script>
 <script type="text/plain" id="hhWorkerSrc">
@@ -2610,7 +2842,7 @@ const TF_URL = 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min
 const GPU_URL = 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-webgpu@4.22.0/dist/tf-backend-webgpu.min.js';
 const EAR_TARGET = 10; // target ear size (sqrt of pixel area) at working scale ≈ 7 px wide
 // drone camera presets: ground resolution in mm/px per metre of altitude
-const CAMS = { mavic3: ['DJI Mavic 3 / 3E / 3M (4/3", 24 mm eq.)', 0.2666], p4rtk: ['DJI Phantom 4 RTK / Multispectral', 0.274], m3t: ['DJI Mavic 3T wide', 0.36], m30: ['DJI M30 wide', 0.36], p1_35: ['DJI Zenmuse P1, 35 mm', 0.125], p1_24: ['DJI Zenmuse P1, 24 mm', 0.182], mini: ['DJI Mini 3/4 Pro (1/1.3")', 0.37] };
+const CAMS = HH.CAMS; // shared with the Simulator (app.js)
 let tf = null; // only a flag on the page: TensorFlow.js runs in the worker
 // ---- shared segmentation helpers (inlined into both the page script and the training worker)
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -3126,20 +3358,14 @@ function applyModelSettings() {
   syncInputs(); testAutoNote();
 }
 // ground resolution of one test image: DJI metadata (altitude + camera) → else the training flight plan
-const CAM_MODELS = [[/\bM3E\b|\bM3M\b|Mavic ?3 ?E|Mavic ?3 ?M|\bL2\b/i, 'mavic3'], [/FC6310|FC6360|Phantom ?4/i, 'p4rtk'], [/\bM3T\b|Mavic ?3 ?T/i, 'm3t'], [/\bM30T?\b/i, 'm30'], [/ZenmuseP1|Zenmuse ?P1/i, 'p1_35'], [/FC3582|FC8482|Mini ?[34]/i, 'mini']];
-async function droneMeta(file) {
-  try {
-    const txt = new TextDecoder('latin1').decode(await file.slice(0, 262144).arrayBuffer());
-    const alt = /drone-dji:RelativeAltitude="?\+?(-?[\d.]+)/.exec(txt); if (!alt) return null;
-    const cam = CAM_MODELS.find(([re]) => re.test(txt)); const a = +alt[1]; if (!(a > 0.5)) return null;
-    return { alt: a, cam: cam ? cam[1] : null };
-  } catch { return null; }
-}
 async function testGsd(file, cfg) {
   if (T.gsdMode === 'value') return { gsd: T.testGsd, src: 'entered' };
   if (T.gsdMode === 'camera') return { gsd: CAMS[T.cam][1] * T.alt, src: `${CAMS[T.cam][0].split(' (')[0]} at ${T.alt} m` };
-  const md = await droneMeta(file);
-  if (md && md.cam) return { gsd: CAMS[md.cam][1] * md.alt, src: `metadata: ${md.alt.toFixed(1)} m, ${CAMS[md.cam][0].split(' (')[0]}` };
+  // same order as the Simulator's matching: metadata → value decided when matching (entered or estimated) → training plan
+  let md = null; try { const bm = await createImageBitmap(file); md = await HH.imageMeta(file, bm.width, bm.height); bm.close(); } catch { }
+  if (md && md.gsd) return { gsd: md.gsd, src: md.src };
+  const m = HH.REAL_GSD.get(file.name); if (m) return { gsd: m.gsd, src: 'as matched in Simulator — ' + m.src.split(' (')[0] };
+  if (HH.view.realGsd) return { gsd: HH.view.realGsd, src: `your matched images (${HH.view.realGsdSrc})` };
   if (cfg.trainGsdMM) return { gsd: cfg.trainGsdMM, src: 'training flight plan' };
   return { gsd: T.testGsd, src: 'default' };
 }
@@ -3149,7 +3375,7 @@ function testAutoNote() {
   if (!S_.hasModel) { el.textContent = 'Train or load a model first — its scale and thresholds are applied here automatically.'; return; }
   const plan = c.trainGsdMM ? `${c.trainGsdMM.toFixed(2)} mm/px` : 'unknown';
   el.textContent = T.gsdMode === 'auto'
-    ? `Per image: altitude and camera from the photo’s DJI metadata; without metadata (e.g. crops), the training flight plan (${plan}) is assumed. Then scaled like training (model scale ×${(c.inputScale || 1).toFixed(2)}).`
+    ? `Per image: altitude and focal length from the photo’s metadata; without metadata, the ground resolution found for your images in Simulator → Match my real images${HH.view.realGsd ? ` (${HH.view.realGsd.toFixed(2)} mm/px, ${HH.view.realGsdSrc})` : ''}; failing that, the training flight plan (${plan}). Then scaled like training (model scale ×${(c.inputScale || 1).toFixed(2)}).`
     : T.gsdMode === 'camera' ? `${(CAMS[T.cam][1] * T.alt).toFixed(2)} mm/px for every image (training flight plan: ${plan}).` : `Every image at ${T.testGsd.toFixed(2)} mm/px (training flight plan: ${plan}).`;
 }
 function bind() {
@@ -3177,7 +3403,7 @@ function bind() {
   modelUI(); testAutoNote();
   $('teRun').onclick = runTest; $('teSave').onclick = savePredictions; $('mdSave').onclick = saveModel; $('mdBench').onclick = benchmark;
   $('mdLoad').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) { try { await loadModel(f); } catch (err) { status('modelInfo', 'Could not load model: ' + err.message); } } };
-  $('teGsdFromMatch').onclick = () => { T.testGsd = HH.view.matchGsd; syncInputs(); testAutoNote(); };
+  $('teGsdFromMatch').onclick = () => { T.testGsd = HH.view.realGsd || HH.view.matchGsd; syncInputs(); testAutoNote(); };
   new ResizeObserver(drawTrainChart).observe($('trChart')); drawTrainChart(); setBusyUI(false);
   HH.onTab = (t) => { if (t === 'train') { ensureTF().catch(e => status('trStatus', e.message)); if (HH.dataset.length && !S_.samples.length) status('dataStatus', `${HH.dataset.length} images captured in this session — click “Use this session's captures”.`); } };
 }

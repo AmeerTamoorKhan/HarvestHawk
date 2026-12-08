@@ -123,7 +123,10 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
         <label class="row select" style="padding:0"><span>Crop in the images</span><select id="mCrop"></select></label>
         <label class="drop" id="mDrop"><input id="mFiles" type="file" title="" accept="image/*" multiple><span>Drop images here or <u>choose files</u></span><small id="mCount"></small></label>
         <div id="mThumbs" class="thumbs"></div>
-        <label class="row" style="padding:0"><span>Ground resolution of your images</span><output></output><input id="mGsd" type="range" min="0.4" max="6" step="0.1"></label>
+        <label class="row select" style="padding:0"><span>Flight altitude / ground resolution</span><select id="mGsdMode"><option value="auto">Automatic — photo metadata, else estimated from the images</option><option value="camera">I know the camera &amp; flight altitude</option><option value="value">I know the ground resolution (mm/px)</option></select></label>
+        <div id="mCamBox" hidden style="display:grid;gap:8px"><label class="row select" style="padding:0"><span>Camera</span><select id="mCam"></select></label><label class="row" style="padding:0"><span>Flight altitude above ground</span><output></output><input id="mAlt" type="range" min="2" max="120" step="0.5"></label></div>
+        <div id="mValBox" hidden><label class="row" style="padding:0"><span>Ground resolution</span><output></output><input id="mGsd" type="range" min="0.1" max="8" step="0.01"></label></div>
+        <p class="note" id="mGsdNote" role="status"></p>
         <label class="row" style="padding:0"><span>Sowing spread between plots</span><output></output><input id="mSpread" type="range" min="0" max="20" step="1"></label>
         <div class="btns"><button class="btn" id="mRun" disabled>Analyse &amp; match</button><button class="btn ghost" id="mReset">Reset calibration</button></div>
         <p class="note" id="mStatus" role="status"></p>
@@ -153,11 +156,11 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
       <div class="grp">
         <div class="btns"><button class="btn" id="btTake">Take off</button><button class="btn ghost" id="btLand">Land</button><button class="btn ghost" id="btHome">Return to pad</button></div>
         <p class="note">Manual flight (Chase or Drone camera view): W A S D move, R F climb / descend, Q E yaw, Shift faster. The drone holds 45 cm above the canopy.</p>
-        <label class="row" style="padding:0"><span>Survey altitude</span><output></output><input id="dAlt" type="range" min="1.5" max="15" step="0.5"></label>
+        <label class="row" style="padding:0"><span>Survey altitude</span><output></output><input id="dAlt" type="range" min="1.5" max="15" step="0.1"></label>
         <label class="row" style="padding:0"><span>Speed</span><output></output><input id="dSpeed" type="range" min="0.5" max="8" step="0.5"></label>
         <label class="row" style="padding:0"><span>Front overlap</span><output></output><input id="dOvF" type="range" min="0" max="0.9" step="0.05"></label>
         <label class="row" style="padding:0"><span>Side overlap</span><output></output><input id="dOvS" type="range" min="0" max="0.9" step="0.05"></label>
-        <label class="row" style="padding:0"><span>Camera horizontal FOV</span><output></output><input id="dFov" type="range" min="10" max="90" step="1"></label>
+        <label class="row" style="padding:0"><span>Camera horizontal FOV</span><output></output><input id="dFov" type="range" min="10" max="90" step="0.1"></label>
         <label class="row" style="padding:0"><span>Gimbal pitch</span><output></output><input id="dGim" type="range" min="-90" max="-30" step="1"></label>
         <label class="row select" style="padding:0"><span>Survey area</span><select id="dArea"><option value="all">Whole trial</option><option value="sel">Selected plot only</option></select></label>
         <label class="row chk" style="padding:0"><input id="dFast" type="checkbox"><span>Fast capture (skip flight animation)</span></label>
@@ -176,6 +179,8 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
         <label class="row select" style="padding:0"><span>Split into patches</span><select id="dTile"><option value="0">Full frames</option><option value="640">640 × 640 patches</option><option value="512">512 × 512 patches</option></select></label>
         <label class="row" style="padding:0"><span>Min. visible ear area</span><output></output><input id="dMinPx" type="range" min="0" max="300" step="5"></label>
         <label class="row chk" style="padding:0"><input id="dAwn" type="checkbox"><span>Include awns in ear masks</span></label>
+        <label class="row" style="padding:0"><span>Mask supersampling</span><output></output><input id="dMaskSS" type="range" min="1" max="4" step="1"></label>
+        <label class="row" style="padding:0"><span>Close thin occluders across ears up to</span><output></output><input id="dMaskClose" type="range" min="0" max="20" step="1"></label>
         <label class="row chk" style="padding:0"><input id="dRandH" type="checkbox"><span>Random time of day per photo</span></label>
         <label class="row chk" style="padding:0"><input id="dPip" type="checkbox"><span>Show drone camera feed</span></label>
         <button class="btn ghost" id="btShot">Capture one photo now</button>
@@ -349,7 +354,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       <p class="note" id="teCount">No test images</p>
       <div class="steps">
        <div style="display:grid;gap:8px">
-        <label class="row select"><span>Ground resolution of these images</span><select id="teGsdMode"><option value="auto">Automatic — photo metadata, else the training flight plan</option><option value="camera">From camera &amp; flight altitude</option><option value="value">Enter value</option></select></label>
+        <label class="row select"><span>Ground resolution of these images</span><select id="teGsdMode"><option value="auto">Automatic — photo metadata, else the value matched in Simulator, else the training flight plan</option><option value="camera">From camera &amp; flight altitude</option><option value="value">Enter value</option></select></label>
         <div id="teCamBox" style="display:grid;gap:8px"><label class="row select"><span>Camera</span><select id="teCam"></select></label><label class="row"><span>Flight altitude above the crop</span><output></output><input id="teAlt" type="range" min="2" max="60" step="0.5"></label></div>
         <div id="teValBox" style="display:grid;gap:8px"><label class="row"><span>Ground resolution</span><output></output><input id="teGsd" type="range" min="0.2" max="8" step="0.05"></label><button class="btn ghost" id="teGsdFromMatch">Use matched value from Simulator</button></div>
         <p class="note" id="teAuto"></p>
