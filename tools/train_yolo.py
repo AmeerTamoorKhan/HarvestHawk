@@ -171,12 +171,18 @@ def run(A, log=print, stop=lambda: False, on_epoch=None, on_preview=None):
         return dict(kind='yolo', model=model_name, inputScale=info['scale'], imgsz=info['imgsz'], earPx=info['earPx'],
                     trainGsdMM=info['trainGsdMM'], gsdKind=info['gsdKind'], canopyRatio=info['canopyRatio'], canopyH=info['canopyH'], conf=0.25, iou=0.6, maxDet=1000, minArea=4, labelClass=A.label,
                     created=time.strftime('%Y-%m-%dT%H:%M:%S'), images=info['n'])
-    weights = f'yolo26{A.size}-seg.pt'
-    try:
-        model = YOLO(weights)
-    except Exception as e:
-        log(f'{weights} unavailable ({e}); using yolo11{A.size}-seg.pt'); weights = f'yolo11{A.size}-seg.pt'; model = YOLO(weights)
-    json.dump(make_cfg(weights.replace('.pt', '')), open(os.path.join(A.out, 'cfg.json'), 'w'))
+    if getattr(A, 'init', ''):
+        if not os.path.exists(A.init): raise FileNotFoundError(f'start weights not found: {A.init}')
+        weights = A.init; model = YOLO(weights)
+        if getattr(model, 'task', 'segment') != 'segment': raise ValueError(f'{A.init} is a {model.task} model; a segmentation (-seg) model is needed')
+        log(f'starting from your weights {os.path.basename(A.init)} ({len(model.names)} class(es): {", ".join(map(str, model.names.values()))})')
+    else:
+        weights = f'yolo26{A.size}-seg.pt'
+        try:
+            model = YOLO(weights)
+        except Exception as e:
+            log(f'{weights} unavailable ({e}); using yolo11{A.size}-seg.pt'); weights = f'yolo11{A.size}-seg.pt'; model = YOLO(weights)
+    json.dump(make_cfg(os.path.basename(weights).replace('.pt', '')), open(os.path.join(A.out, 'cfg.json'), 'w'))
     _nl = lambda f: sum(1 for _ in open(f'{root}/labels/val/{os.path.splitext(f)[0]}.txt')) if os.path.exists(f'{root}/labels/val/{os.path.splitext(f)[0]}.txt') else 0
     vals = sorted(os.listdir(f'{root}/images/val'), key=lambda f: -_nl(f))[:2]   # the two validation images with the most ears
     log(f'model {weights} · GPU: {torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none (CPU)"}')
@@ -221,7 +227,7 @@ def run(A, log=print, stop=lambda: False, on_epoch=None, on_preview=None):
     onnx = None
     try: onnx = m.export(format='onnx', imgsz=info['imgsz'], dynamic=True, simplify=True, opset=17, max_det=1000)
     except Exception as e: log(f'ONNX export skipped: {e}')
-    cfg = make_cfg(weights.replace('.pt', ''))
+    cfg = make_cfg(os.path.basename(weights).replace('.pt', ''))
     zp = os.path.join(A.out, 'harvesthawk_model_yolo.zip')
     with zipfile.ZipFile(zp, 'w', zipfile.ZIP_DEFLATED) as z:
         z.write(best, 'best.pt'); z.writestr('harvesthawk_model.json', json.dumps(cfg, indent=1))
@@ -292,6 +298,7 @@ def build_parser():
     ap.add_argument('--aug', type=float, default=0.6); ap.add_argument('--scale-jit', type=float, default=0.5)
     ap.add_argument('--val', type=float, default=0.15); ap.add_argument('--label', default='wheat')
     ap.add_argument('--seed', type=int, default=1); ap.add_argument('--workers', type=int, default=min(8, os.cpu_count() or 2))
+    ap.add_argument('--init', default='', help='start from these YOLO-seg weights (e.g. your own head model best.pt) instead of COCO-pretrained YOLO26')
     return ap
 
 

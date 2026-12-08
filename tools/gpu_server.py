@@ -25,6 +25,28 @@ MAX_UPLOAD = 8 << 30  # 8 GB total per dataset
 PASSWORD = os.environ.get('HH_PASSWORD', '')
 STATE = dict(state='idle', log=[], hist=[], error=None, started=None, finished=None, model=None, params=None, preview=None, kind=None)
 PRED = dict(p=None, cfg=None)  # YOLO model kept on the GPU for testing
+# your own head-segmentation model (YOLO-seg .pt): start weights for YOLO training, exported to ONNX for the browser
+HEADS = dict(pt=os.environ.get('HH_HEADS_PT') if os.path.exists(os.environ.get('HH_HEADS_PT', '') or '/nonexistent') else None, onnx=None, info=None)
+LOCK_HEADS = threading.Lock()
+
+
+def heads_info():
+    if not HEADS['pt']: return dict(available=False)
+    if HEADS['info'] is None:
+        from ultralytics import YOLO
+        m = YOLO(HEADS['pt'])
+        if m.task != 'segment': HEADS['pt'] = None; raise ValueError(f'not a segmentation model (task {m.task})')
+        a = getattr(m.model, 'args', {}) or {}
+        HEADS['info'] = dict(available=True, name=os.path.basename(HEADS['pt']), classes=list(map(str, m.names.values())), imgsz=int(a.get('imgsz', 1024) if not isinstance(a.get('imgsz'), (list, tuple)) else a['imgsz'][0]))
+    return HEADS['info']
+
+
+def heads_onnx():
+    with LOCK_HEADS:
+        if HEADS['onnx'] and os.path.exists(HEADS['onnx']): return HEADS['onnx']
+        import export_head_model
+        HEADS['onnx'] = export_head_model.export(HEADS['pt'], os.path.join(WORK, 'harvesthawk_heads.onnx'), imgsz=heads_info()['imgsz'], log=log)
+        return HEADS['onnx']
 LOCK = threading.Lock()
 STOP = threading.Event()
 LOCK_GPU = threading.Lock()
@@ -61,6 +83,10 @@ def train_job(settings):
         if settings.get('model') == 'yolo':
             import train_yolo
             A = train_yolo.build_parser().parse_args([src, '--out', os.path.join(WORK, 'out')])
+            if settings.get('init') == 'heads':
+                if not HEADS['pt']: raise ValueError('no head model on the GPU — set its path or upload it first')
+                settings = dict(settings, init=HEADS['pt'])
+            elif settings.get('init'): settings = dict(settings, init='')
         else:
             A = train_torch.build_parser().parse_args([src, '--out', os.path.join(WORK, 'out')])
         for k, v in settings.items():  # only known numeric/string options from the browser
@@ -123,6 +149,16 @@ class H(BaseHTTPRequestHandler):
 
     def do_GET(self):
         u = urlparse(self.path)
+        if u.path.startswith('/heads/'):
+            if not self.authed(): return
+            try:
+                if u.path == '/heads/info': return self.reply(200, heads_info())
+                if u.path == '/heads/onnx':
+                    if not HEADS['pt']: return self.reply(409, dict(error='no head model on the GPU'))
+                    with open(heads_onnx(), 'rb') as f: data = f.read()
+                    return self.reply(200, body=data, ctype='application/octet-stream')
+            except Exception as e:
+                traceback.print_exc(); return self.reply(500, dict(error=str(e)))
         if not self.authed(): return
         if u.path == '/ping':
             return self.reply(200, dict(ok=True, **gpu_info(), state=STATE['state'], yolo=PRED['cfg']))
@@ -191,6 +227,22 @@ class H(BaseHTTPRequestHandler):
                     f.write(b); left -= len(b)
             if part == parts - 1: os.replace(fp, os.path.join(WORK, 'dataset.zip'))
             return self.reply(200, dict(ok=True, received=part + 1, of=parts))
+        if u.path == '/heads/upload':  # ?part&parts&offset — your .pt in chunks
+            part, parts, off = int(q['part'][0]), int(q['parts'][0]), int(q.get('offset', ['0'])[0])
+            os.makedirs(WORK, exist_ok=True); fp = os.path.join(WORK, 'heads.pt.part')
+            if part == 0 and os.path.exists(fp): os.remove(fp)
+            size = os.path.getsize(fp) if os.path.exists(fp) else 0
+            if size < off: return self.reply(409, dict(error=f'upload gap at {size}'))
+            if size > off:
+                with open(fp, 'r+b') as f: f.truncate(off)
+            if off + n > (1 << 30): return self.reply(413, dict(error='model file too large'))
+            with open(fp, 'ab') as f: f.write(self.rfile.read(n))
+            if part == parts - 1:
+                dst = os.path.join(WORK, 'heads.pt'); os.replace(fp, dst)
+                HEADS.update(pt=dst, onnx=None, info=None)
+                try: return self.reply(200, heads_info())
+                except Exception as e: HEADS['pt'] = None; return self.reply(400, dict(error=str(e)))
+            return self.reply(200, dict(ok=True))
         if u.path == '/predict':  # ?w&h  body: raw RGB uint8  -> raw int32 label map (little-endian)
             if PRED['p'] is None: return self.reply(409, dict(error='no YOLO model on the GPU — train one or load it in step 5'))
             w, h = int(q['w'][0]), int(q['h'][0]); raw = self.rfile.read(n)
@@ -218,6 +270,12 @@ class H(BaseHTTPRequestHandler):
             if not missing: open(os.path.join(d, '.complete'), 'w').write('1')
             elif os.path.exists(os.path.join(d, '.complete')): os.remove(os.path.join(d, '.complete'))
             return self.reply(200, dict(missing=missing))
+        if u.path == '/heads/use':  # {path}: a .pt already on this machine (e.g. mounted Google Drive)
+            pth = os.path.expanduser(str(body.get('path', '')))
+            if not pth.endswith('.pt') or not os.path.isfile(pth): return self.reply(404, dict(error=f'no .pt file at {pth} (is Google Drive mounted in the Colab notebook?)'))
+            HEADS.update(pt=pth, onnx=None, info=None)
+            try: return self.reply(200, heads_info())
+            except Exception as e: HEADS['pt'] = None; return self.reply(400, dict(error=str(e)))
         if u.path == '/ds/done':
             d = os.path.join(WORK, 'ds'); open(os.path.join(d, '.complete'), 'w').write('1'); return self.reply(200, dict(ok=True))
         if u.path == '/train':

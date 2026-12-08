@@ -124,9 +124,12 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
         <label class="drop" id="mDrop"><input id="mFiles" type="file" title="" accept="image/*" multiple><span>Drop images here or <u>choose files</u></span><small id="mCount"></small></label>
         <div id="mThumbs" class="thumbs"></div>
         <label class="row select" style="padding:0"><span>Flight altitude / ground resolution</span><select id="mGsdMode"><option value="auto">Automatic — photo metadata, else estimated from the images</option><option value="camera">I know the camera &amp; flight altitude</option><option value="value">I know the ground resolution (mm/px)</option></select></label>
-        <div id="mCamBox" hidden style="display:grid;gap:8px"><label class="row select" style="padding:0"><span>Camera</span><select id="mCam"></select></label><label class="row" style="padding:0"><span>Flight altitude above ground</span><output></output><input id="mAlt" type="range" min="2" max="120" step="0.5"></label></div>
+        <div id="mCamBox" hidden style="display:grid;gap:8px"><label class="row select" style="padding:0"><span>Camera</span><select id="mCam"></select></label><label class="row" style="padding:0"><span>Flight altitude above ground</span><output></output><input id="mAlt" type="range" min="1" max="10" step="0.1"></label></div>
         <div id="mValBox" hidden><label class="row" style="padding:0"><span>Ground resolution</span><output></output><input id="mGsd" type="range" min="0.1" max="8" step="0.01"></label></div>
         <p class="note" id="mGsdNote" role="status"></p>
+        <div class="row" style="padding:0;display:grid;gap:6px"><span>Your head model (YOLO-seg, ONNX)</span><small class="note" id="mHeadInfo"></small>
+          <div class="btns"><label class="btn ghost filebtn">Load .onnx<input id="mHeadFile" type="file" title="" accept=".onnx"></label><button class="btn ghost" id="mHeadGpu">Get from remote GPU</button><button class="btn ghost" id="mHeadClear" hidden>Remove</button></div></div>
+        <label class="row chk" style="padding:0"><input id="mHeadUse" type="checkbox"><span>Use it to match head size, shape, colour, texture and density</span></label>
         <label class="row" style="padding:0"><span>Sowing spread between plots</span><output></output><input id="mSpread" type="range" min="0" max="20" step="1"></label>
         <div class="btns"><button class="btn" id="mRun" disabled>Analyse &amp; match</button><button class="btn ghost" id="mReset">Reset calibration</button></div>
         <p class="note" id="mStatus" role="status"></p>
@@ -307,6 +310,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       <h3><i>2</i>Model &amp; training</h3>
       <label class="row select"><span>Model</span><select id="trModel"><option value="unet">Lite U-Net · CPU/edge, trains in the browser or on the GPU</option><option value="yolo">YOLO26-seg · state of the art, needs the remote GPU</option></select></label>
       <label class="row select" id="trYoloRow"><span>YOLO26-seg size</span><select id="trYoloSize"><option value="n">n · 3 M parameters, fastest</option><option value="s" selected>s · 11 M (recommended)</option><option value="m">m · 25 M, most accurate</option></select></label>
+      <label class="row select" id="trInitRow"><span>Start from</span><select id="trInit"><option value="coco">COCO-pretrained YOLO26 (size above)</option><option value="heads">Your head model on the GPU (its own size)</option></select></label>
       <p class="note" id="trModelNote"></p>
       <label class="row select unet-only" id="trArchRow"><span>Architecture</span><select id="trArch"><option value="conv">Standard conv U-Net (fast to train)</option><option value="sep">Separable U-Net (smallest, slower to train)</option></select></label>
       <label class="unet-only row"><span>Crop size</span><output></output><input id="trCrop" type="range" min="128" max="384" step="32"></label>
@@ -330,6 +334,8 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
        <div class="btns"><button class="btn" id="agStart" disabled>Start Colab GPU</button><button class="btn ghost" id="agStop" disabled>Release GPU</button></div>
        <div class="btns"><button class="btn" id="rgTrain" disabled>Train on remote GPU</button><button class="btn ghost" id="rgStop" disabled>Stop training</button></div>
        <p class="note" id="rgInfo" role="status">Not connected.</p>
+       <div class="row" style="padding:0;display:grid;gap:6px"><span>Your head model on the GPU</span><small class="note" id="rgHeads">Connect first.</small>
+         <div class="btns"><input id="rgHeadPath" type="text" placeholder="/content/drive/MyDrive/…/best.pt" style="flex:1;min-width:0"><button class="btn ghost" id="rgHeadUse">Use path</button><label class="btn ghost filebtn">Upload .pt<input id="rgHeadPt" type="file" title="" accept=".pt"></label></div></div>
        <details class="note"><summary>Connect manually (Colab notebook or another GPU server)</summary>
         <p>Open <a href="https://colab.research.google.com/github/AmeerTamoorKhan/HarvestHawk/blob/main/tools/colab_gpu.ipynb" target="_blank" rel="noopener">the Colab notebook</a>, run all cells, then paste the address it prints — or the address of any machine running <code>tools/gpu_server.py</code>.</p>
         <label class="row select"><span>Server address</span><input id="rgUrl" type="url" placeholder="https://….trycloudflare.com" autocomplete="off" spellcheck="false"></label>

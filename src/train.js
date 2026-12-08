@@ -14,7 +14,7 @@ let tf = null; // only a flag on the page: TensorFlow.js runs in the worker
 
 const T = { // training / test settings (all documented in the Docs tab)
   source: 'session', valFrac: 0.15, scale: 0.5, crop: 256, width: 16, epochs: 20, batch: 8, lr: 0.002, aug: 0.6, earBias: 0.7,
-  thrFg: 0.5, thrB: 0.5, minArea: 6, backend: 'auto', model: 'unet', yoloSize: 's', gsdMode: 'auto', arch: 'conv', scaleJit: 0.5, maxSteps: 150, autoScale: true, testGsd: 1.5, testMode: 'sweep', cam: 'mavic3', alt: 10, seed: 1
+  thrFg: 0.5, thrB: 0.5, minArea: 6, backend: 'auto', model: 'unet', yoloInit: 'coco', yoloSize: 's', gsdMode: 'auto', arch: 'conv', scaleJit: 0.5, maxSteps: 150, autoScale: true, testGsd: 1.5, testMode: 'sweep', cam: 'mavic3', alt: 10, seed: 1
 };
 const S_ = { samples: [], train: [], val: [], model: null, cfg: null, hist: [], stop: false, busy: false, tests: [], trainGsd: null, cls: 'wheat' };
 
@@ -345,8 +345,8 @@ async function benchmark() {
 // ------------------------------------------------------------ UI wiring
 function syncInputs() { S_.syncing = true; try { syncInputs_(); } finally { S_.syncing = false; } }
 function syncInputs_() { for (const [id, key] of BIND) { const el = $(id); if (!el) continue; if (el.type === 'checkbox') el.checked = T[key]; else el.value = T[key]; el.dispatchEvent(new Event('input')); } }
-const BIND = [['trValFrac', 'valFrac'], ['trScale', 'scale'], ['trCrop', 'crop'], ['trWidth', 'width'], ['trEpochs', 'epochs'], ['trBatch', 'batch'], ['trLr', 'lr'], ['trAug', 'aug'], ['trEarBias', 'earBias'], ['trThrFg', 'thrFg'], ['trThrB', 'thrB'], ['trMinA', 'minArea'], ['teGsd', 'testGsd'], ['trBackend', 'backend'], ['trArch', 'arch'], ['trScaleJit', 'scaleJit'], ['trMaxSteps', 'maxSteps'], ['trAutoScale', 'autoScale'], ['teGsdMode', 'gsdMode'], ['teCam', 'cam'], ['teAlt', 'alt'], ['trModel', 'model'], ['trYoloSize', 'yoloSize']];
-const FMT = { valFrac: v => Math.round(v * 100) + ' %', scale: v => '×' + (+v).toFixed(2), crop: v => v + ' px', width: v => v + ' base filters', epochs: v => v, batch: v => v, lr: v => (+v).toExponential(1), aug: v => Math.round(v * 100) + ' %', earBias: v => Math.round(v * 100) + ' %', thrFg: v => (+v).toFixed(2), thrB: v => (+v).toFixed(2), minArea: v => v + ' px', testGsd: v => (+v).toFixed(2) + ' mm/px', backend: v => v, arch: v => v, scaleJit: v => '±' + Math.round(v * 100) + ' %', maxSteps: v => v + ' steps', autoScale: v => v, gsdMode: v => v, cam: v => v, alt: v => (+v).toFixed(1) + ' m', model: v => v, yoloSize: v => v };
+const BIND = [['trValFrac', 'valFrac'], ['trScale', 'scale'], ['trCrop', 'crop'], ['trWidth', 'width'], ['trEpochs', 'epochs'], ['trBatch', 'batch'], ['trLr', 'lr'], ['trAug', 'aug'], ['trEarBias', 'earBias'], ['trThrFg', 'thrFg'], ['trThrB', 'thrB'], ['trMinA', 'minArea'], ['teGsd', 'testGsd'], ['trBackend', 'backend'], ['trArch', 'arch'], ['trScaleJit', 'scaleJit'], ['trMaxSteps', 'maxSteps'], ['trAutoScale', 'autoScale'], ['teGsdMode', 'gsdMode'], ['teCam', 'cam'], ['teAlt', 'alt'], ['trModel', 'model'], ['trYoloSize', 'yoloSize'], ['trInit', 'yoloInit']];
+const FMT = { valFrac: v => Math.round(v * 100) + ' %', scale: v => '×' + (+v).toFixed(2), crop: v => v + ' px', width: v => v + ' base filters', epochs: v => v, batch: v => v, lr: v => (+v).toExponential(1), aug: v => Math.round(v * 100) + ' %', earBias: v => Math.round(v * 100) + ' %', thrFg: v => (+v).toFixed(2), thrB: v => (+v).toFixed(2), minArea: v => v + ' px', testGsd: v => (+v).toFixed(2) + ' mm/px', backend: v => v, arch: v => v, scaleJit: v => '±' + Math.round(v * 100) + ' %', maxSteps: v => v + ' steps', autoScale: v => v, gsdMode: v => v, cam: v => v, alt: v => (+v).toFixed(1) + ' m', model: v => v, yoloSize: v => v, yoloInit: v => v };
 // ---------------- remote GPU (tools/colab_gpu.ipynb · tools/gpu_server.py)
 const RG = { url: '', key: '', ok: false, polling: false, logLen: 0 };
 try { RG.url = localStorage.getItem('hh_rg_url') || ''; } catch { }
@@ -412,8 +412,19 @@ async function rgConnect() {
   try { const j = await (await rgFetch('/ping')).json(); RG.ok = true; try { localStorage.setItem('hh_rg_url', RG.url); } catch { }
     status('rgInfo', `Connected: ${j.name}${j.memory_gb ? ` (${j.memory_gb} GB)` : ''} · PyTorch ${j.torch}${j.device === 'cpu' ? ' — no GPU on this runtime: in Colab choose Runtime → Change runtime type → GPU' : ''}${j.state === 'running' ? ' · a job is running, following it' : ''}`);
     if (j.state === 'running' && !RG.polling) rgPoll();
+    rgHeadsInfo();
   } catch (e) { status('rgInfo', 'Not connected: ' + e.message); }
   rgUI();
+}
+async function rgHeadsInfo() {
+  try { const h = await (await rgFetch('/heads/info', {}, 1)).json();
+    status('rgHeads', h.available ? `${h.name} · ${h.classes.join(', ')} · ${h.imgsz} px — available as YOLO start weights (Start from) and for Simulator → Match my real images → Get from remote GPU.` : 'None yet: set HEADS_PT in the Colab notebook (cell 2b), give its path here, or upload the .pt.');
+  } catch (e) { status('rgHeads', 'Unknown (' + e.message + ') — the GPU server may need the latest HarvestHawk code: re-run the Colab notebook.'); }
+}
+async function rgHeadUpload(file) {
+  const CH = 16 << 20, parts = Math.max(1, Math.ceil(file.size / CH)); let last = null;
+  for (let i = 0; i < parts; i++) { status('rgHeads', `Uploading ${file.name} ${Math.round(Math.min(file.size, (i + 1) * CH) / 1e6)} / ${Math.round(file.size / 1e6)} MB…`); last = await rgFetch(`/heads/upload?part=${i}&parts=${parts}&offset=${i * CH}`, { method: 'POST', body: file.slice(i * CH, (i + 1) * CH) }, 4); }
+  await last.json().catch(() => null); await rgHeadsInfo();
 }
 async function rgUploadZip(blob) {
   // 16 MB chunks with their byte offset: a retried chunk overwrites instead of duplicating (server truncates to offset)
@@ -460,8 +471,9 @@ async function rgTrain() {
     // check the server is still there before uploading (Colab runtimes stop when idle; tunnels get new addresses)
     status('rgInfo', 'Checking the GPU server…'); const pj = await (await rgFetch('/ping', {}, 2)).json();
     if (pj.state === 'running') { status('rgInfo', 'A training job is already running on the GPU — following it.'); S_.busy = false; rgPoll(); return; }
+    if (T.model === 'yolo' && T.yoloInit === 'heads') { const h = await (await rgFetch('/heads/info', {}, 2)).json().catch(() => ({})); if (!h.available) throw new Error('“Start from: your head model” is selected, but the GPU has no head model — set it under “Your head model on the GPU” first'); }
     if (zipF) await rgUploadZip(zipF); else { await rgUploadSession(); source = 'files'; }
-    const settings = { source, model: T.model, size: T.yoloSize, width: T.width, epochs: T.epochs, steps: Math.max(T.maxSteps, 300), batch: T.model === 'yolo' ? Math.max(T.batch, 8) : Math.max(T.batch, 16), crop: T.crop, lr: T.lr, aug: T.aug, scale_jit: T.scaleJit, ear_bias: T.earBias, val: T.valFrac, label: S_.cls, seed: T.seed, scale: T.model === 'yolo' ? (T.yoloScale || 0) : T.autoScale ? 0 : T.scale };
+    const settings = { source, model: T.model, size: T.yoloSize, init: T.model === 'yolo' && T.yoloInit === 'heads' ? 'heads' : '', width: T.width, epochs: T.epochs, steps: Math.max(T.maxSteps, 300), batch: T.model === 'yolo' ? Math.max(T.batch, 8) : Math.max(T.batch, 16), crop: T.crop, lr: T.lr, aug: T.aug, scale_jit: T.scaleJit, ear_bias: T.earBias, val: T.valFrac, label: S_.cls, seed: T.seed, scale: T.model === 'yolo' ? (T.yoloScale || 0) : T.autoScale ? 0 : T.scale };
     try { await rgFetch('/train', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings }) }, 2); }
     catch (e) { if (!/already training/.test(e.message)) throw e; } // a retried start whose first reply was lost
     S_.hist = []; drawTrainChart(); RG.logLen = 0; RG.prevEpoch = 0; $('trPrev').innerHTML = ''; status('rgInfo', 'Training on the remote GPU…'); rgPoll();
@@ -490,8 +502,8 @@ async function rgPoll() {
 }
 // ---------------- model choice, automatic test settings
 function modelUI() {
-  const y = T.model === 'yolo'; $('trYoloRow').hidden = !y; document.querySelectorAll('.unet-only').forEach(el => el.hidden = y); $('trRun').disabled = y || S_.busy;
-  $('trModelNote').textContent = y ? 'YOLO26-seg (Ultralytics, COCO-pretrained, fine-tuned here) trains and tests on the remote GPU. Images are scaled so the median ear is about 16 px. Licence: AGPL-3.0.' : 'Small U-Net (≈0.1 M parameters) for CPUs and edge devices; trains here or on the remote GPU and tests in this browser.';
+  const y = T.model === 'yolo'; $('trYoloRow').hidden = !y; $('trInitRow').hidden = !y; document.querySelectorAll('.unet-only').forEach(el => el.hidden = y); $('trRun').disabled = y || S_.busy;
+  $('trModelNote').textContent = y ? 'YOLO-seg (Ultralytics; starts from COCO-pretrained YOLO26 or from your own head model — Start from — and is fine-tuned here) trains and tests on the remote GPU. Images are scaled so the median ear is about 16 px. Licence: AGPL-3.0.' : 'Small U-Net (≈0.1 M parameters) for CPUs and edge devices; trains here or on the remote GPU and tests in this browser.';
   const ky = (S_.cfg || {}).kind === 'yolo';
   $('thrFgLbl').textContent = ky ? 'Confidence threshold' : 'Ear threshold'; $('thrBRow').hidden = ky;
   $('lgB').textContent = y ? 'Mask mAP50' : 'Pixel IoU'; $('lgY').textContent = y ? 'Mask mAP50-95' : 'Panoptic quality'; $('lgG').hidden = y;
@@ -549,6 +561,9 @@ function bind() {
   $('agStart').onclick = agStart; $('agStop').onclick = agStop; agCheck();
   $('rgTrain').onclick = rgTrain; $('trSnap').onclick = rgSnapshot; $('rgStop').onclick = async () => { try { await rgFetch('/stop', { method: 'POST' }); status('rgInfo', 'Stopping after the current step — the best weights so far will be downloaded…'); } catch (e) { status('rgInfo', e.message); } };
   rgUI();
+  $('rgHeadPt').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; if (!RG.ok) { status('rgHeads', 'Connect first.'); return; } try { await rgHeadUpload(f); } catch (err) { status('rgHeads', 'Upload failed: ' + err.message); } };
+  $('rgHeadUse').onclick = async () => { if (!RG.ok) { status('rgHeads', 'Connect first.'); return; } const path = $('rgHeadPath').value.trim(); if (!path) return; try { await rgFetch('/heads/use', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) }); await rgHeadsInfo(); } catch (err) { status('rgHeads', err.message); } };
+  HH.rgFetch = rgFetch; HH.rgReady = () => RG.ok;
   $('trModel').addEventListener('change', () => { if (T.model === 'yolo' && T.epochs < 40) { T.epochs = 60; syncInputs(); } modelUI(); });
   for (const id of ['teGsdMode', 'teCam']) $(id).addEventListener('change', testAutoNote);
   for (const id of ['teAlt', 'teGsd']) $(id).addEventListener('input', testAutoNote);

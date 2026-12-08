@@ -22,7 +22,7 @@ const SHORT = { winter_wheat: 'W-wheat', spring_wheat: 'S-wheat', winter_barley:
 const gcfg = S.deepMerge(S.DEFAULTS, {}); // global (weather, site) config
 const view = {
   rows: 4, cols: 5, plotX: 3, plotZ: 1.5, pathX: 0.5, pathZ: 1.0, design: 'diverse', designSeed: 11,
-  hour: 12.5, windScale: 1, lean: 1, matchCrop: 'winter_wheat', matchSpread: 6, matchGsd: 1.5, matchGsdMode: 'auto', matchCam: 'mavic3', matchAlt: 10, realGsd: null, realAlt: null, simGsd: null, cloudOverride: null, expoGain: 1, headTint: [1, 1, 1], plantTint: [1, 1, 1], soilTint: [1, 1, 1], precip: true, shadows: true, quality: 'bal', lod0: 5, lod1: 80, dynRes: false,
+  hour: 12.5, windScale: 1, lean: 1, matchCrop: 'winter_wheat', matchSpread: 6, matchGsd: 1.5, matchGsdMode: 'auto', matchCam: 'mavic3', matchAlt: 4, realGsd: null, realAlt: null, simGsd: null, headUse: true, earScale: [1, 1], headMatch: null, cloudOverride: null, expoGain: 1, headTint: [1, 1, 1], plantTint: [1, 1, 1], soilTint: [1, 1, 1], precip: true, shadows: true, quality: 'bal', lod0: 5, lod1: 80, dynRes: false,
   camMode: 'orbit', pip: true,
   // drone & camera
   hfov: 60, gimbal: -90, capW: 1920, capH: 1440, tile: 640, alt: 3.5, speed: 2.5, overlapF: 0.7, overlapS: 0.6, area: 'all', fast: false, exAwns: false, exMinPx: 15, maskSS: 2, maskCloseMM: 6, frameW: 0, frameH: 0, winPerShot: 2, q: { blur: 0, noise: 0, jpeg: 0 }, altGroups: [], realCanopyH: null, randHour: false,
@@ -56,7 +56,9 @@ camera.position.set(-6, 9, 14);
 const controls = new OrbitControls(camera, canvas);
 controls.target.set(0, 0.3, 0); controls.maxPolarAngle = Math.PI * 0.495; controls.minDistance = 0.3; controls.maxDistance = 150; controls.enableDamping = true;
 
-const U = { uTime: { value: 0 }, uWind: { value: 3 }, uWindDir: { value: new THREE.Vector2(1, 0.25).normalize() } };
+const DEFAULT_ATLAS = (() => { const t = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1, THREE.RGBAFormat); t.needsUpdate = true; return t; })();
+const U = { uTime: { value: 0 }, uWind: { value: 3 }, uWindDir: { value: new THREE.Vector2(1, 0.25).normalize() },
+  uHeadAtlas: { value: DEFAULT_ATLAS }, uAtlasOn: { value: 0 }, uAtlasN: { value: 1 }, uAtlasGrid: { value: new THREE.Vector2(1, 1) } };
 const GLSL_NOISE = `
 float h21(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
 float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y); }`;
@@ -90,7 +92,7 @@ const WORLDPOS = `
   worldPosition = modelMatrix * worldPosition;
   worldPosition.xyz += windOffset(worldPosition.xyz);
 #endif`;
-function patchWind(shader, extra) {
+function patchWind(shader, extra, decl = '') {
   Object.assign(shader.uniforms, U);
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', '#include <common>\n' + WIND_FN + '\nattribute vec4 aInfo; varying vec4 vInfo; varying vec2 vLUv; varying vec3 vLoc;')
@@ -98,7 +100,7 @@ function patchWind(shader, extra) {
     .replace('#include <project_vertex>', PROJ)
     .replace('#include <worldpos_vertex>', WORLDPOS);
   if (extra) shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', '#include <common>\n' + GLSL_NOISE + '\nvarying vec4 vInfo; varying vec2 vLUv; varying vec3 vLoc;')
+    .replace('#include <common>', '#include <common>\n' + GLSL_NOISE + '\nvarying vec4 vInfo; varying vec2 vLUv; varying vec3 vLoc;\n' + decl)
     .replace('#include <color_fragment>', '#include <color_fragment>\n' + extra);
 }
 const LEAF_FRAG = `
@@ -118,24 +120,35 @@ const LEAF_FRAG = `
   diffuseColor.rgb *= 0.9 + 0.16*rib + 0.05*sin(v*60.0);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42,0.46,0.42), vInfo.w*0.22*(1.0-dead));
 }`;
+const HEAD_DECL = 'uniform sampler2D uHeadAtlas; uniform float uAtlasOn; uniform float uAtlasN; uniform vec2 uAtlasGrid;';
+// vInfo.w = 1 marks crop heads; with an atlas of real head crops (from your head model) each head shows one of them,
+// as a colour ratio on top of the simulated head colour (so ripening still changes the colour)
 const HEAD_FRAG = `
-{ float sd = vInfo.z*53.1;
+{ float sd = vInfo.z*53.1; bool atl = uAtlasOn > 0.5 && vInfo.w > 0.5;
+  if (atl) {
+    float tI = floor(fract(vInfo.z * 13.37) * uAtlasN); vec2 tc = vec2(mod(tI, uAtlasGrid.x), floor(tI / uAtlasGrid.x));
+    float across = 0.5 + 0.5 * vLoc.x / max(1e-5, length(vLoc.xz));
+    vec2 auv = (tc + vec2(clamp(vLUv.y, 0.02, 0.98), clamp(across, 0.04, 0.96))) / uAtlasGrid;
+    diffuseColor.rgb *= texture2D(uHeadAtlas, auv).rgb * 2.0;
+  }
   float bl = smoothstep(1.0 - vInfo.x - 0.03, 1.0 - vInfo.x + 0.03, vLUv.y) * step(0.001, vInfo.x);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.66,0.53,0.42), bl*0.9);
   float sp = vn(vec2(vLUv.y*70.0 + sd, vLoc.x*900.0 + vLoc.z*700.0));
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86,0.78,0.36), smoothstep(0.78, 0.86, sp) * vInfo.y);
-  diffuseColor.rgb *= 0.86 + 0.22*vn(vec2(vLUv.y*40.0+sd, vLoc.x*400.0));
-  diffuseColor.rgb *= 0.62 + 0.42*smoothstep(0.0, 0.75, vLUv.x);
+  if (!atl) {
+    diffuseColor.rgb *= 0.86 + 0.22*vn(vec2(vLUv.y*40.0+sd, vLoc.x*400.0));
+    diffuseColor.rgb *= 0.62 + 0.42*smoothstep(0.0, 0.75, vLUv.x);
+  }
 }`;
 function plantMat(opts = {}) {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: opts.rough ?? 0.68, metalness: 0, side: THREE.DoubleSide });
-  m.onBeforeCompile = (sh) => patchWind(sh, opts.frag);
+  m.onBeforeCompile = (sh) => patchWind(sh, opts.frag, opts.decl || '');
   m.customProgramCacheKey = () => 'plant' + (opts.key || '');
   const dm = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide });
   dm.onBeforeCompile = (sh) => patchWind(sh, null);
   m.userData.depth = dm; return m;
 }
-const MAT = { leaf: plantMat({ frag: LEAF_FRAG, key: 'leaf', rough: 0.6 }), head: plantMat({ frag: HEAD_FRAG, key: 'head', rough: 0.55 }), stem: plantMat({ key: 'stem', rough: 0.5 }), awn: plantMat({ key: 'awn', rough: 0.5 }) };
+const MAT = { leaf: plantMat({ frag: LEAF_FRAG, key: 'leaf', rough: 0.6 }), head: plantMat({ frag: HEAD_FRAG, decl: HEAD_DECL, key: 'head', rough: 0.55 }), stem: plantMat({ key: 'stem', rough: 0.5 }), awn: plantMat({ key: 'awn', rough: 0.5 }) };
 const MASK_INST = (() => { const m = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, toneMapped: false, fog: false }); m.onBeforeCompile = (sh) => patchWind(sh, null); m.customProgramCacheKey = () => 'maskI'; return m; })();
 const MASK_FLAT = new THREE.MeshBasicMaterial({ color: 0x000000, toneMapped: false, fog: false, side: THREE.DoubleSide });
 
@@ -610,10 +623,10 @@ function buildPlot(p) {
           const qh = Q2.clone().multiply(Q).multiply(Q3);
           mixC(hc, headG, midRipe, sstep(73, 82, b)); mixC(hc, hc, ripeC, sstep(80, 89, b) * (1 + 0.2 * stressLocal)); if (nStress > 0.3) mixC(hc, hc, chlor, (nStress - 0.3) * 0.5); if (infected) mixC(hc, hc, midRipe, 0.25); hc.multiplyScalar(0.92 + 0.16 * ((seed * 23.7) % 1));
           const fhbFrac = (d.fhb > 0 && pl.fhbR * 1.6 < d.fhb && b > 66) ? 0.3 + 0.6 * ((seed * 41.3) % 1) : 0;
-          const hs = Lh / sp.len;
-          const id = put('head', P, qh, SC.set(hs, hs, hs), hc, [fhbFrac * sstep(66, 72, b), anthersOn, seed, 0]);
+          const hs = Lh / sp.len, hw = hs * view.earScale[0], hl = hs * view.earScale[1]; // earScale: width, length (matched to your photos)
+          const id = put('head', P, qh, SC.set(hw, hl, hw), hc, [fhbFrac * sstep(66, 72, b), anthersOn, seed, 1]);
           const idc = idBase | (id + 1); const sd = SCR.head.d; sd[id * 3] = (idc & 255) / 255; sd[id * 3 + 1] = ((idc >> 8) & 255) / 255; sd[id * 3 + 2] = ((idc >> 16) & 255) / 255;
-          if (hasAwn) { const ai = put('awn', P, qh, SC.set(hs, hs, hs), _c1.copy(hc).multiplyScalar(0.82).lerp(_c2.setRGB(0.62, 0.56, 0.36), 0.1 + 0.3 * sstep(72, 86, b)), [0, 0, seed, 0]); const ad = SCR.awn.d; ad[ai * 3] = sd[id * 3]; ad[ai * 3 + 1] = sd[id * 3 + 1]; ad[ai * 3 + 2] = sd[id * 3 + 2]; }
+          if (hasAwn) { const ai = put('awn', P, qh, SC.set(hw, hl, hw), _c1.copy(hc).multiplyScalar(0.82).lerp(_c2.setRGB(0.62, 0.56, 0.36), 0.1 + 0.3 * sstep(72, 86, b)), [0, 0, seed, 0]); const ad = SCR.awn.d; ad[ai * 3] = sd[id * 3]; ad[ai * 3 + 1] = sd[id * 3 + 1]; ad[ai * 3 + 2] = sd[id * 3 + 2]; }
           if (b >= 51) earsVisible++;
         }
         const nLeafScale = leafScaleN * (0.8 + 0.2 * (1 - stressLocal)) * (0.9 + 0.2 * vig) * (1 - 0.4 * abort);
@@ -1519,6 +1532,7 @@ async function fitQuality(realQ, simImgs, N, jpeg) {
 }
 const REAL_GSD = new Map(); // file name -> { gsd, alt, src } decided at matching time, reused in Train & test
 
+/*HEADS*/
 // ================================================================ match the simulation to the user's real images
 // Analysis-by-synthesis: image statistics of the uploaded photos are compared with renders of the selected crop
 // across the season; the closest growth stage, lighting, colour balance and ground resolution are then applied.
@@ -1671,6 +1685,33 @@ async function runMatch() {
       delete gp.imgs;
     }
     view.altGroups = groups; applyGroup(groups[0], false);
+    // 7c. your head model: measure the real heads and match the simulated ones to them (size, shape, colour, texture,
+    // density), comparing like with like — the simulator's own ear masks in renders at the same ear-plane resolution
+    view.earScale = [1, 1]; view.headMatch = null; setHeadAtlas(null);
+    if (HEADM.session && view.headUse && best.bbch >= 49) {
+      try {
+        const R = await analyseRealHeads(realImgs, status);
+        if (R.sum.nSized >= 5) {
+          setHeadAtlas(R.atlas); const cg = median(realImgs.map(r => r.gsd.canopy)); let Sm = null;
+          // bounded corrections: a model that misreads the photos (fragments, merged heads) must not drive the simulator to
+          // implausible crops — head size ×0.6–1.6, lean ×0.6–1.6 and seed rate ×0.5–2 of the values before matching
+          const lean0 = view.lean, seed0 = new Map(plots.map(p => [p, p.over.seedRate || S.CROPS[p.over.crop].seedRate])); const limits = [];
+          const lim = (v, lo, hi, what) => { if (v < lo || v > hi) limits.push(what); return clamp(v, lo, hi); };
+          for (let pass = 0; pass < 3; pass++) {
+            status(`Matching simulated heads to yours (${pass + 1} / 3)…`); await wait(0);
+            Sm = await analyseSimHeads(ref, best.g, cg, hBest, pass === 2); if (pass === 2 || Sm.sum.nSized < 10) break;
+            view.earScale[0] = lim(view.earScale[0] * R.sum.W / Sm.sum.W, 0.6, 1.6, 'width');
+            if (pass === 0) view.lean = +lim(view.lean * clamp(Math.pow(R.sum.AR / Sm.sum.AR, 1.5), 0.75, 1.33), lean0 * 0.6, Math.min(2, lean0 * 1.6), 'lean').toFixed(2);
+            else view.earScale[1] = lim(view.earScale[1] * R.sum.L / Sm.sum.L, 0.6, 1.6, 'length');
+            const dr = clamp(R.sum.density / Math.max(1, Sm.sum.density), 0.6, 1.6);
+            if (R.tiles >= 2 && Math.abs(dr - 1) > 0.05) for (const p of plots) { const b0 = seed0.get(p); p.over.seedRate = Math.round(lim((p.over.seedRate || b0) * Math.pow(dr, 1.3), b0 * 0.5, b0 * 2, 'density')); p.layout = buildLayout(p); simPlot(p); p.dirty = true; }
+            view.headTint = view.headTint.map((x, k) => clamp(x * srgb2lin(R.sum.rgb[k]) / Math.max(1e-3, srgb2lin(Sm.sum.rgb[k])), 0.4, 2.5)); updateEnvironment();
+          }
+          R.limits = [...new Set(limits)];
+          view.headMatch = { real: R.sum, sim: Sm.sum, recall: Sm.recall, precision: Sm.precision, atlas: R.atlas ? R.atlas.n : 0, tiles: R.tiles, limits: R.limits };
+        } else status('Head model found too few complete heads in your photos to measure them — using colour statistics only.');
+      } catch (e) { console.error(e); view.earScale = [1, 1]; setHeadAtlas(null); status('Head analysis failed (' + e.message + ') — continuing without it.'); await wait(600); }
+    }
     view.randHour = true;
     gIdx = prevG; markAllDirty(); setDay(best.g); updateEnvironment();
     applyGroup(groups[0]); refreshPlotList(); ctrlRefresh.forEach(f => f());
@@ -1681,9 +1722,10 @@ async function runMatch() {
     markAllDirty(); const sq = Math.min(r0.w, r0.h, 256); cg.drawImage(r0.img, (r0.w - sq) / 2, (r0.h - sq) / 2, sq, sq, 0, 0, side, side); cg.drawImage(simC, 0, 0, sq, sq, side, 0, side, side);
     const simF = imgFeatures(simC);
     const pct = (x) => Math.round(x * 100) + '%'; const rows = [['Ear-like bright spots', pct(med('ear')), pct(simF.ear)], ['Green cover', pct(med('cover')), pct(simF.cover)], ['Yellow / ripe', pct(med('yellow')), pct(simF.yellow)], ['Pale (ears, awns)', pct(med('pale')), pct(simF.pale)], ['Bare soil', pct(med('soil')), pct(simF.soil)], ['Deep shadow', pct(med('dark')), pct(simF.dark)]];
+    const hm = view.headMatch; if (hm) { const f1 = (v, u) => isFinite(v) ? v.toFixed(1) + u : '–'; rows.unshift(['Heads / m² (visible)', f1(hm.real.density, ''), f1(hm.sim.density, '')], ['Head length', f1(hm.real.L, ' mm'), f1(hm.sim.L, ' mm')], ['Head width', f1(hm.real.W, ' mm'), f1(hm.sim.W, ' mm')], ['Length / width (lean)', f1(hm.real.AR, ''), f1(hm.sim.AR, '')], ['Head texture contrast', pct(hm.real.tex), pct(hm.sim.tex)]); if (hm.recall != null) rows.push(['Your head model finds', '', `${pct(hm.recall)} of simulated heads (precision ${pct(hm.precision)})`]); }
     $('mTable').innerHTML = '<thead><tr><th></th><th>Your images</th><th>Simulation</th></tr></thead><tbody>' + rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('') + '</tbody>';
     $('mOut').hidden = false;
-    $('mSum').textContent = `${S.CROPS[crop].name}: growth stage BBCH ≈ ${Math.round(bMed)} (${S.bbchText(bMed).toLowerCase()})${realImgs.length > 1 ? `, range ${Math.round(bMin)}–${Math.round(bMax)}` : ''}. Lighting: ${sunny ? 'sunny, hard shadows' : 'overcast, soft light'}. ${groups.length} flight altitude${groups.length > 1 ? 's' : ''}: ${groups.map(g => `${g.alt.toFixed(1)} m${g.altKnown ? '' : ' (assumed)'} · ${g.n} photo${g.n > 1 ? 's' : ''} · ${g.gsd.toFixed(2)} mm/px ground, ${g.canopy.toFixed(2)} at the ears${g.simAlt !== g.alt ? ` · simulated at ${g.simAlt} m` : ''} · ${g.frame[0] ? `${g.frame[0]}×${g.frame[1]} frame, ${g.hfov}° FOV` : `${g.cap[0]}×${g.cap[1]} px, ${g.hfov}° FOV`} · blur ${g.q.blur} px, noise ${g.q.noise}, JPEG ${g.q.jpeg || 'none'}`).join('; ')}.${anyEst ? ' Resolution estimated from the images — if you know the flight altitude or mm/px, enter it above and re-run.' : ''} Each altitude is flown separately with these settings; Train & test scales every photo by the same ear-plane resolution. Campaign ${dateStr(W[view.campFrom].date)} – ${dateStr(W[view.campTo].date)}.`;
+    $('mSum').textContent = `${S.CROPS[crop].name}: growth stage BBCH ≈ ${Math.round(bMed)} (${S.bbchText(bMed).toLowerCase()})${realImgs.length > 1 ? `, range ${Math.round(bMin)}–${Math.round(bMax)}` : ''}. Lighting: ${sunny ? 'sunny, hard shadows' : 'overcast, soft light'}. ${groups.length} flight altitude${groups.length > 1 ? 's' : ''}: ${groups.map(g => `${g.alt.toFixed(1)} m${g.altKnown ? '' : ' (assumed)'} · ${g.n} photo${g.n > 1 ? 's' : ''} · ${g.gsd.toFixed(2)} mm/px ground, ${g.canopy.toFixed(2)} at the ears${g.simAlt !== g.alt ? ` · simulated at ${g.simAlt} m` : ''} · ${g.frame[0] ? `${g.frame[0]}×${g.frame[1]} frame, ${g.hfov}° FOV` : `${g.cap[0]}×${g.cap[1]} px, ${g.hfov}° FOV`} · blur ${g.q.blur} px, noise ${g.q.noise}, JPEG ${g.q.jpeg || 'none'}`).join('; ')}.${anyEst ? ' Resolution estimated from the images — if you know the flight altitude or mm/px, enter it above and re-run.' : ''} ${view.headMatch ? ` Head model: ${view.headMatch.real.n} heads measured in ${view.headMatch.tiles} photo tiles; simulated heads ×${view.earScale[0].toFixed(2)} wide, ×${view.earScale[1].toFixed(2)} long, lean ×${view.lean}, seed rate set for ${view.headMatch.real.density.toFixed(0)} visible heads/m², painted with ${view.headMatch.atlas} of your real heads.${view.headMatch.limits.length ? ` Hit the safety limit for ${view.headMatch.limits.join(', ')} — check the head model's masks on your photos (fragments or merged heads) before trusting these.` : ''}` : ''} Each altitude is flown separately with these settings; Train & test scales every photo by the same ear-plane resolution. Campaign ${dateStr(W[view.campFrom].date)} – ${dateStr(W[view.campTo].date)}.`;
     renderThumbs(); status('Matched. Fly the matched campaign to generate training data.');
     $('mCamp').disabled = false;
   } catch (e) { console.error(e); $('mStatus').textContent = 'Matching failed: ' + e.message; }
@@ -1710,11 +1752,11 @@ function bindMatch() {
   bindR('mGsd', 'matchGsd', gsdNote, v => v.toFixed(2) + ' mm/px'); bindR('mGsdMode', 'matchGsdMode', gsdNote); bindR('mAlt', 'matchAlt', gsdNote, v => v + ' m');
   { const cs = $('mCam'); for (const [k, [name]] of Object.entries(CAMS)) { const o = document.createElement('option'); o.value = k; o.textContent = name; cs.appendChild(o); } bindR('mCam', 'matchCam', gsdNote); } gsdNote(); bindR('mSpread', 'matchSpread', null, v => '±' + v + ' d');
   $('mRun').onclick = runMatch; $('mCamp').onclick = () => { view.fast = true; $('dFast').checked = true; runMatchedCampaign(); };
-  $('mReset').onclick = () => { view.headTint = [1, 1, 1]; view.plantTint = [1, 1, 1]; view.soilTint = [1, 1, 1]; view.expoGain = 1; view.cloudOverride = null; view.frameW = view.frameH = 0; view.q = { blur: 0, noise: 0, jpeg: 0 }; view.altGroups = []; view.curGroup = null; view.capH = Math.round(view.capW * 0.75); updateEnvironment(); showMission(); $('mOut').hidden = true; $('mStatus').textContent = 'Colour, light, exposure, real-camera frame and image-quality calibration removed.'; };
+  $('mReset').onclick = () => { view.headTint = [1, 1, 1]; view.plantTint = [1, 1, 1]; view.soilTint = [1, 1, 1]; view.expoGain = 1; view.cloudOverride = null; view.frameW = view.frameH = 0; view.q = { blur: 0, noise: 0, jpeg: 0 }; view.altGroups = []; view.curGroup = null; view.earScale = [1, 1]; view.headMatch = null; setHeadAtlas(null); markAllDirty(); view.capH = Math.round(view.capW * 0.75); updateEnvironment(); showMission(); $('mOut').hidden = true; $('mStatus').textContent = 'Colour, light, exposure, real-camera frame and image-quality calibration removed.'; };
   renderThumbs();
 }
 
-bindUI(); bindMatch();
+bindUI(); bindMatch(); bindHeads();
 buildField();
 { const i = W.findIndex(d => d.date.getUTCMonth() === 5 && d.date.getUTCDate() === 20); gIdx = i > 0 ? i : 300; view.campFrom = W.findIndex(d => d.date.getUTCMonth() === 4 && d.date.getUTCDate() === 25); view.campTo = W.findIndex(d => d.date.getUTCMonth() === 7 && d.date.getUTCDate() === 5); ['cFrom', 'cTo'].forEach(id => { $(id).max = W.length - 1; }); $('cFrom').value = view.campFrom; $('cTo').value = view.campTo; $('cFrom').dispatchEvent(new Event('input')); $('cTo').dispatchEvent(new Event('input')); }
 if (innerWidth < 600) { document.querySelector('.hud.a').classList.add('mini'); $('hudBtn').textContent = 'More'; }
@@ -1729,4 +1771,4 @@ function setTab(t) {
 document.querySelectorAll('[data-tab-btn]').forEach(b => b.onclick = () => setTab(b.dataset.tabBtn));
 window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (['train', 'docs'].includes(h)) setTab(h); });
 { const h = location.hash.slice(1); if (/^gpu=/.test(h)) window.__hhGpu = h; setTab(['train', 'docs'].includes(h) ? h : /^gpu=/.test(h) ? 'train' : 'sim'); }
-window.__fs = { __renderPlotAt: renderPlotAt, scaleLadder, estimateCanopyGsd, realScaleFeatures, getW: () => W, markAllDirty, plotDay, setTab, loadReal, runMatch, realImgs, captureImpostor, frame, dcamPose, showMission, view, gcfg, plots, D, camera, renderer, scene, setDay, setCamMode, selectPlot, runMission, capture, flushAll, buildField, dataset, takeoff, downloadDataset, renderOnce: () => { scheduler(1e9); updateShadowCam(); renderer.render(scene, camera); }, get gIdx() { return gIdx; }, controls };
+window.__fs = { loadHeadModel, HEADM, headsInTile, __renderPlotAt: renderPlotAt, scaleLadder, estimateCanopyGsd, realScaleFeatures, getW: () => W, markAllDirty, plotDay, setTab, loadReal, runMatch, realImgs, captureImpostor, frame, dcamPose, showMission, view, gcfg, plots, D, camera, renderer, scene, setDay, setCamMode, selectPlot, runMission, capture, flushAll, buildField, dataset, takeoff, downloadDataset, renderOnce: () => { scheduler(1e9); updateShadowCam(); renderer.render(scene, camera); }, get gIdx() { return gIdx; }, controls };
