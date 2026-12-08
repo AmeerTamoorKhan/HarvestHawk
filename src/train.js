@@ -14,7 +14,7 @@ let tf = null; // only a flag on the page: TensorFlow.js runs in the worker
 
 const T = { // training / test settings (all documented in the Docs tab)
   source: 'session', valFrac: 0.15, scale: 0.5, crop: 256, width: 16, epochs: 20, batch: 8, lr: 0.002, aug: 0.6, earBias: 0.7,
-  thrFg: 0.5, thrB: 0.5, minArea: 6, backend: 'auto', model: 'unet', yoloInit: 'coco', yoloSize: 's', gsdMode: 'auto', arch: 'conv', scaleJit: 0.5, maxSteps: 150, autoScale: true, testGsd: 1.5, testMode: 'sweep', cam: 'mavic3', alt: 10, seed: 1
+  thrFg: 0.5, thrB: 0.5, minArea: 6, backend: 'auto', model: 'unet', yoloInit: 'coco', testWith: 'trained', yoloSize: 's', gsdMode: 'auto', arch: 'conv', scaleJit: 0.5, maxSteps: 150, autoScale: true, testGsd: 1.5, testMode: 'sweep', cam: 'mavic3', alt: 10, seed: 1
 };
 const S_ = { samples: [], train: [], val: [], model: null, cfg: null, hist: [], stop: false, busy: false, tests: [], trainGsd: null, cls: 'wheat' };
 
@@ -271,9 +271,42 @@ async function modelForTest() {
   if (S_.busy && !RG.polling && S_.hist.length) { S_.cfg = { kind: 'tfjs', inputScale: S_.dataScale || T.scale, trainGsdMM: S_.trainGsd, gsdKind: S_.gsdKind, canopyRatio: S_.canopyRatio, canopyH: S_.canopyH, earPx: S_.earSize, thrFg: T.thrFg, thrB: T.thrB, minArea: T.minArea, labelClass: S_.cls, partial: true }; S_.hasModel = true; return 'current weights of the training in this browser (epoch ' + S_.hist.length + ')'; }
   return null;
 }
+// test with the head model in this browser: native resolution, overlapping tiles, no rescaling
+async function runTestHeads() {
+  if (!HH.heads || !HH.heads.ready()) { status('teStatus', 'No head model in this browser — it loads automatically when published with the site, or load one in Simulator → Match my real images.'); return; }
+  S_.testing = true; setBusyUI(S_.busy); const host = $('teGallery'); host.innerHTML = ''; S_.tests = []; S_.testSrc = 'head model (' + HH.heads.info().name + ')';
+  try {
+    for (let i = 0; i < testFiles.imgs.length; i++) {
+      const f = testFiles.imgs[i]; let bmp; try { bmp = await blobToBitmap(f); } catch (e) { host.appendChild(card(document.createElement('canvas'), f.name, 'skipped: ' + e.message)); continue; }
+      const W = bmp.width, H = bmp.height; const r = await HH.heads.onImage(bmp, W, H, T.thrFg, (k, n) => status('teStatus', `Head model · image ${i + 1} / ${testFiles.imgs.length} · tile ${k} / ${n}…`));
+      const rgb = rgbaToRGB(bitmapRGB(bmp, W, H, true)); const gtFile = testFiles.masks.get(baseName(f.name)); let gt = null, m = null;
+      if (gtFile) { const mb = await blobToBitmap(gtFile); const g = gtFromMask(mb, W, H); gt = g.ids; m = metrics(r.lab, r.n, gt, W, H); m.semantic = g.semantic; }
+      S_.tests.push({ name: f.name, W, H, w0: W, h0: H, lab: r.lab, n: r.n, ms: r.ms, m, scale: 1 });
+      host.appendChild(card(overlay(rgb, W, H, r.lab, r.n, gt), f.name, `${r.n} heads · ${r.tiles} tiles · ${(r.ms / 1000).toFixed(1)} s${m ? ` · ${m.nGt} true · F1 ${pct(m.F1)} · IoU ${pct(m.iou)}` : ''}`)); bmp.close && bmp.close();
+    }
+    const tot = S_.tests.reduce((a, t) => a + t.n, 0); const withGt = S_.tests.filter(t => t.m);
+    let html = `<tr><th>Images</th><th>Heads found</th><th>Mean per image</th><th>Mean time</th></tr><tr><td>${S_.tests.length}</td><td>${tot}</td><td>${(tot / Math.max(1, S_.tests.length)).toFixed(1)}</td><td>${(S_.tests.reduce((a, t) => a + t.ms, 0) / Math.max(1, S_.tests.length) / 1000).toFixed(1)} s</td></tr>`;
+    if (withGt.length) { const a = aggregate(withGt.map(t => t.m)); html += `<tr><th>Pixel IoU</th><th>Dice</th><th>F1 (IoU≥0.5)</th><th>Count MAE · RMSE · R²</th></tr><tr><td>${pct(a.iou)}</td><td>${pct(a.dice)}</td><td>${pct(a.F1)} (P ${pct(a.P)}, R ${pct(a.R)})</td><td>${a.mae.toFixed(1)} · ${a.rmse.toFixed(1)} · ${isNaN(a.r2) ? '–' : a.r2.toFixed(2)}</td></tr>`; }
+    $('teTable').innerHTML = html; $('teSave').disabled = !S_.tests.length; status('teStatus', `Done with the head model (${HH.heads.info().ep === 'webgpu' ? 'WebGPU' : 'CPU'}), confidence ≥ ${T.thrFg}.`);
+  } catch (e) { console.error(e); status('teStatus', 'Head-model test failed: ' + e.message); }
+  S_.testing = false; setBusyUI(S_.busy);
+}
+// real photos labelled by the head model, added to the browser training data
+async function addRealPseudo() {
+  if (!HH.heads || !HH.heads.ready()) { status('dataRealNote', 'No head model in this browser yet.'); return; }
+  const photos = HH.heads.photos(); if (!photos.length) { status('dataRealNote', 'First upload your photos in Simulator → Match my real images and run Analyse & match (that also sets their ground resolution).'); return; }
+  if (!S_.samples.length) { status('dataRealNote', 'Load the simulated training data first (above), then add the real photos.'); return; }
+  try {
+    const items = await HH.heads.pseudo(photos, 0.5, 4, (k, n) => status('dataRealNote', `Labelling your photos with the head model… tile ${k} (${n})`));
+    let add = 0, heads = 0; for (const it of items) { if (!it.heads) continue; S_.samples.push(Object.assign(await sampleFrom(it.rgb, it.ins, it.name, it.gsd), { real: true })); add++; heads += it.heads; }
+    S_.realAdded = (S_.realAdded || 0) + add; splitData();
+    status('dataRealNote', `Added ${add} real photo tiles with ${heads} heads labelled by the head model (confidence ≥ 0.5). Unlabelled heads count as background, so keep the simulated data as the bulk of training.`);
+  } catch (e) { console.error(e); status('dataRealNote', 'Could not label the photos: ' + e.message); }
+}
 async function runTest() {
   S_.testSkipped = [];
   if (!testFiles.imgs.length) { status('teStatus', 'Add test images first.'); return; }
+  if (T.testWith === 'heads') return runTestHeads();
   S_.testing = true; setBusyUI(S_.busy); status('teStatus', 'Getting the best model…');
   const src = await modelForTest().catch(() => null);
   if (src === null) { S_.testing = false; setBusyUI(S_.busy); status('teStatus', 'No model yet — train one (in this browser or on the remote GPU) or load a model in step 5.'); return; }
@@ -345,8 +378,8 @@ async function benchmark() {
 // ------------------------------------------------------------ UI wiring
 function syncInputs() { S_.syncing = true; try { syncInputs_(); } finally { S_.syncing = false; } }
 function syncInputs_() { for (const [id, key] of BIND) { const el = $(id); if (!el) continue; if (el.type === 'checkbox') el.checked = T[key]; else el.value = T[key]; el.dispatchEvent(new Event('input')); } }
-const BIND = [['trValFrac', 'valFrac'], ['trScale', 'scale'], ['trCrop', 'crop'], ['trWidth', 'width'], ['trEpochs', 'epochs'], ['trBatch', 'batch'], ['trLr', 'lr'], ['trAug', 'aug'], ['trEarBias', 'earBias'], ['trThrFg', 'thrFg'], ['trThrB', 'thrB'], ['trMinA', 'minArea'], ['teGsd', 'testGsd'], ['trBackend', 'backend'], ['trArch', 'arch'], ['trScaleJit', 'scaleJit'], ['trMaxSteps', 'maxSteps'], ['trAutoScale', 'autoScale'], ['teGsdMode', 'gsdMode'], ['teCam', 'cam'], ['teAlt', 'alt'], ['trModel', 'model'], ['trYoloSize', 'yoloSize'], ['trInit', 'yoloInit']];
-const FMT = { valFrac: v => Math.round(v * 100) + ' %', scale: v => '×' + (+v).toFixed(2), crop: v => v + ' px', width: v => v + ' base filters', epochs: v => v, batch: v => v, lr: v => (+v).toExponential(1), aug: v => Math.round(v * 100) + ' %', earBias: v => Math.round(v * 100) + ' %', thrFg: v => (+v).toFixed(2), thrB: v => (+v).toFixed(2), minArea: v => v + ' px', testGsd: v => (+v).toFixed(2) + ' mm/px', backend: v => v, arch: v => v, scaleJit: v => '±' + Math.round(v * 100) + ' %', maxSteps: v => v + ' steps', autoScale: v => v, gsdMode: v => v, cam: v => v, alt: v => (+v).toFixed(1) + ' m', model: v => v, yoloSize: v => v, yoloInit: v => v };
+const BIND = [['trValFrac', 'valFrac'], ['trScale', 'scale'], ['trCrop', 'crop'], ['trWidth', 'width'], ['trEpochs', 'epochs'], ['trBatch', 'batch'], ['trLr', 'lr'], ['trAug', 'aug'], ['trEarBias', 'earBias'], ['trThrFg', 'thrFg'], ['trThrB', 'thrB'], ['trMinA', 'minArea'], ['teGsd', 'testGsd'], ['trBackend', 'backend'], ['trArch', 'arch'], ['trScaleJit', 'scaleJit'], ['trMaxSteps', 'maxSteps'], ['trAutoScale', 'autoScale'], ['teGsdMode', 'gsdMode'], ['teCam', 'cam'], ['teAlt', 'alt'], ['trModel', 'model'], ['trYoloSize', 'yoloSize'], ['trInit', 'yoloInit'], ['teWith', 'testWith']];
+const FMT = { valFrac: v => Math.round(v * 100) + ' %', scale: v => '×' + (+v).toFixed(2), crop: v => v + ' px', width: v => v + ' base filters', epochs: v => v, batch: v => v, lr: v => (+v).toExponential(1), aug: v => Math.round(v * 100) + ' %', earBias: v => Math.round(v * 100) + ' %', thrFg: v => (+v).toFixed(2), thrB: v => (+v).toFixed(2), minArea: v => v + ' px', testGsd: v => (+v).toFixed(2) + ' mm/px', backend: v => v, arch: v => v, scaleJit: v => '±' + Math.round(v * 100) + ' %', maxSteps: v => v + ' steps', autoScale: v => v, gsdMode: v => v, cam: v => v, alt: v => (+v).toFixed(1) + ' m', model: v => v, yoloSize: v => v, yoloInit: v => v, testWith: v => v };
 // ---------------- remote GPU (tools/colab_gpu.ipynb · tools/gpu_server.py)
 const RG = { url: '', key: '', ok: false, polling: false, logLen: 0 };
 try { RG.url = localStorage.getItem('hh_rg_url') || ''; } catch { }
@@ -418,6 +451,7 @@ async function rgConnect() {
 }
 async function rgHeadsInfo() {
   try { const h = await (await rgFetch('/heads/info', {}, 1)).json();
+    if (h.available && T.yoloInit !== 'heads' && !S_.initChosen) { T.yoloInit = 'heads'; syncInputs(); }
     status('rgHeads', h.available ? `${h.name} · ${h.classes.join(', ')} · ${h.imgsz} px — available as YOLO start weights (Start from) and for Simulator → Match my real images → Get from remote GPU.` : 'None yet: set HEADS_PT in the Colab notebook (cell 2b), give its path here, or upload the .pt.');
   } catch (e) { status('rgHeads', 'Unknown (' + e.message + ') — the GPU server may need the latest HarvestHawk code: re-run the Colab notebook.'); }
 }
@@ -564,6 +598,8 @@ function bind() {
   $('rgHeadPt').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; if (!RG.ok) { status('rgHeads', 'Connect first.'); return; } try { await rgHeadUpload(f); } catch (err) { status('rgHeads', 'Upload failed: ' + err.message); } };
   $('rgHeadUse').onclick = async () => { if (!RG.ok) { status('rgHeads', 'Connect first.'); return; } const path = $('rgHeadPath').value.trim(); if (!path) return; try { await rgFetch('/heads/use', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) }); await rgHeadsInfo(); } catch (err) { status('rgHeads', err.message); } };
   HH.rgFetch = rgFetch; HH.rgReady = () => RG.ok;
+  $('trInit').addEventListener('change', () => { S_.initChosen = true; });
+  $('dataReal').onclick = addRealPseudo; setInterval(() => { const ok = !!(HH.heads && HH.heads.ready()); $('dataReal').disabled = !ok || S_.busy; }, 1500);
   $('trModel').addEventListener('change', () => { if (T.model === 'yolo' && T.epochs < 40) { T.epochs = 60; syncInputs(); } modelUI(); });
   for (const id of ['teGsdMode', 'teCam']) $(id).addEventListener('change', testAutoNote);
   for (const id of ['teAlt', 'teGsd']) $(id).addEventListener('input', testAutoNote);

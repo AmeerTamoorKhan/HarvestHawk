@@ -128,7 +128,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
         <div id="mValBox" hidden><label class="row" style="padding:0"><span>Ground resolution</span><output></output><input id="mGsd" type="range" min="0.1" max="8" step="0.01"></label></div>
         <p class="note" id="mGsdNote" role="status"></p>
         <div class="row select" style="padding:0;gap:6px"><span>Your head model (YOLO-seg, ONNX)</span><small class="note" id="mHeadInfo"></small>
-          <div class="btns"><label class="btn ghost filebtn">Load .onnx<input id="mHeadFile" type="file" title="" accept=".onnx"></label><button class="btn ghost" id="mHeadGpu">Get from remote GPU</button><button class="btn ghost" id="mHeadClear" hidden>Remove</button></div></div>
+          <div class="btns"><label class="btn ghost filebtn">Load .onnx<input id="mHeadFile" type="file" title="" accept=".onnx"></label><button class="btn ghost" id="mHeadGpu">Get from remote GPU</button><button class="btn ghost" id="mHeadClear" hidden>Remove</button><button class="btn ghost" id="mHeadSave" hidden>Save .onnx</button></div></div>
         <label class="row chk" style="padding:0"><input id="mHeadUse" type="checkbox"><span>Use it to match head size, shape, colour, texture and density</span></label>
         <label class="row" style="padding:0"><span>Sowing spread between plots</span><output></output><input id="mSpread" type="range" min="0" max="20" step="1"></label>
         <div class="btns"><button class="btn" id="mRun" disabled>Analyse &amp; match</button><button class="btn ghost" id="mReset">Reset calibration</button></div>
@@ -299,6 +299,8 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
      <div class="stepc">
       <h3><i>1</i>Training data</h3>
       <div class="btns"><button class="btn" id="dataSession">Use this session's captures</button><label class="btn ghost filebtn">Load dataset .zip<input id="dataZip" type="file" title="" accept=".zip"></label></div>
+      <div class="btns"><button class="btn ghost" id="dataReal" disabled>Add my real photos, labelled by the head model</button></div>
+      <p class="note" id="dataRealNote">Uses the photos from Simulator → Match my real images and the head model (confident heads only) — real images without hand labelling, for training in this browser.</p>
       <label class="row select"><span>Label class for predicted masks</span><select id="trClass"></select></label>
       <label class="row"><span>Validation share</span><output></output><input id="trValFrac" type="range" min="0.05" max="0.4" step="0.05"></label>
       <label class="row chk unet-only"><input id="trAutoScale" type="checkbox"><span>Pick working scale automatically (median ear ≈ 10 px)</span></label>
@@ -358,6 +360,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       <p class="note">Add your images and, optionally, their masks (same file names; semantic masks in your label colours or instance masks). Predicted ears are coloured with yellow outlines; true ears (if given) are outlined in green.</p>
       <div class="btns"><label class="btn filebtn">Add test images<input id="teImgs" type="file" title="" accept="image/*" multiple></label><label class="btn ghost filebtn">Add ground-truth masks<input id="teMasks" type="file" title="" accept="image/png" multiple></label><button class="btn ghost" id="teClear">Clear</button></div>
       <p class="note" id="teCount">No test images</p>
+      <label class="row select"><span>Test with</span><select id="teWith"><option value="trained">The trained model (step 2/3)</option><option value="heads">The head model in this browser (no training, no GPU)</option></select></label>
       <div class="steps">
        <div style="display:grid;gap:8px">
         <label class="row select"><span>Ground resolution of these images</span><select id="teGsdMode"><option value="auto">Automatic — photo metadata, else the value matched in Simulator, else the training flight plan</option><option value="camera">From camera &amp; flight altitude</option><option value="value">Enter value</option></select></label>
@@ -775,6 +778,9 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       ['Drop images / choose files', 'JPEG or PNG, any size, several at once', 'Real images you will test the model on. Only simple image statistics are computed in the browser; nothing is uploaded anywhere. Remove an image with its × button.'],
       ['Flight altitude / ground resolution', 'automatic · camera & altitude · value · default automatic', 'Ground size of one pixel in your photos — the most important number to get right, because it sets how many pixels an ear covers. Automatic: read per photo from its metadata (DJI XMP RelativeAltitude with CalibratedFocalLength, else the EXIF 35 mm-equivalent focal length, else a known camera model). Photos without altitude are flagged when you upload them so you can enter the camera &amp; altitude or the mm/px instead; if you don’t, the resolution is estimated from the images: the matched crop is rendered at a ladder of resolutions (0.25–8 mm/px) at the estimated growth stage, and your photo is compared at native resolution on two cues — the width of ear-like structures (distance transform) and the shape of the canopy texture’s radial power spectrum. The estimate is at canopy level and converted to ground level at the flight altitude used for the simulated survey (10 m unless known). The result, its source and an uncertainty factor are shown; Train & test uses the same per-image value for photos without metadata.'],
       ['Your head model (YOLO-seg, ONNX)', 'optional · kept in this browser', 'Your own head/ear segmentation model (any Ultralytics YOLO-seg) runs in the browser with ONNX Runtime Web (WebGPU when available, else WebAssembly — then expect a few seconds per tile). Load the .onnx made by tools/export_head_model.py, or click “Get from remote GPU”: the Colab server exports the .pt you set in the notebook (cell 2b, e.g. on Google Drive) or uploaded in Train & test. When matching, up to 16 native-resolution tiles of your photos are segmented; for every head the length (along its long axis), width (area ÷ length), length/width, colour and texture contrast are measured in mm at the ear plane, plus visible heads per m². The same is measured on the simulator’s own ear masks in renders at the same ear-plane resolution, and over three passes the simulator is adjusted to agree: head width and length scale, culm/ear lean (from length/width), seed rate (from visible density) and head colour. The most confident complete heads (up to 128) are straightened along their axis into a texture atlas that paints the simulated heads (as a colour ratio, so ripening still changes the colour). Finally your model is run on the simulation: the share of simulated heads it finds is shown as a realism score.'],
+      ['Published head model', 'optional · tools/publish_head_model.py', 'A head model can be published with the site (dist/models/heads.json + parts under 25 MiB). Every visitor’s browser then downloads it in the background after the page has loaded, keeps it, and downloads again only when a new version is published; a model the user loaded themselves is never replaced. Licence and credit from the manifest are shown next to it.'],
+      ['Test with the head model', 'Train & test → Test with', 'Runs the head model in this browser on your test photos at native resolution (overlapping tiles; each head counted once), with masks, counts, metrics against your masks and the predictions download — no training and no GPU needed.'],
+      ['Real photos labelled by the head model', 'Train & test → step 1', 'Adds tiles of the photos from Match my real images, labelled by the head model (confidence ≥ 0.5), to the browser training data, resampled to the same ear-plane resolution as the simulated images. Missed heads count as background, so keep the simulated data as the bulk. On a connected GPU, YOLO training starts from the head model by default instead.'],
       ['Flights per altitude (automatic)', 'one simulated survey per real flight altitude', 'Photos are grouped by flight altitude, frame size and ear-plane resolution (within 12–15 %). Each group gets its own simulated flight: the drone camera becomes the real sensor frame (same pixel size and FOV) at the real altitude (the simulator flies 1.5–15 m; outside that range it keeps the same resolution at the ears), and every capture renders random windows of that frame at native resolution, so off-centre views keep the real perspective. Blur, sensor noise and JPEG quality are measured on the group’s photos (blur by fitting the fall-off of the power spectrum against a render at the same resolution, noise with Immerkær’s estimator minus the render’s own, JPEG quality from the quantisation tables) and applied to every simulated photo of that flight. “Fly matched campaign” flies the season campaign once per group; file names carry the altitude (…_a3p0_…) and meta/ records the group and quality. In Train & test all images are resampled to one common resolution at the ears (meta camera.gsd_canopy_mm) and test photos are scaled the same way, so a model trained on mixed altitudes sees ears at one size.'],
       ['Sowing spread between plots', '0–20 days · default ±6', 'Random sowing-date offset per plot in the matched trial. Larger values mix neighbouring growth stages in one survey, which makes the trained model more tolerant of stage differences.'],
       ['Analyse & match', '—', 'Renders the chosen crop on a reference plot at 22 growth stages, compares each of your photos with those renders and estimates its BBCH stage. Clear cues gate the search first: visible bright ear-like spots ⇒ heading or later; strong yellowing ⇒ ripening; lots of bare soil ⇒ early growth. Then sets lighting (sunny or overcast from shadow contrast), exposure, canopy / ear / soil colour balance, ground resolution, patch size (if your images are 512 or 640 px squares), a matched trial design and a campaign window spanning your stages ±4 BBCH.'],
@@ -2554,23 +2560,24 @@ function onnxMeta(bytes) { // Ultralytics writes imgsz / names into metadata_pro
 }
 async function headStore(op, bytes) { // origin-private file system: survives reloads, never leaves the computer
   try { const root = await navigator.storage.getDirectory();
+    if (op === 'src') { if (bytes === undefined) { try { return await (await (await root.getFileHandle('hh_heads.src')).getFile()).text(); } catch { return ''; } } const fh = await root.getFileHandle('hh_heads.src', { create: true }); const w = await fh.createWritable(); await w.write(bytes); await w.close(); return true; }
     if (op === 'get') { const fh = await root.getFileHandle('hh_heads.onnx'); return new Uint8Array(await (await fh.getFile()).arrayBuffer()); }
     if (op === 'put') { const fh = await root.getFileHandle('hh_heads.onnx', { create: true }); const w = await fh.createWritable(); await w.write(bytes); await w.close(); return true; }
     if (op === 'del') { await root.removeEntry('hh_heads.onnx'); return true; }
   } catch { return null; }
 }
-async function loadHeadModel(bytes, name, persist = true) {
+async function loadHeadModel(bytes, name, persist = true, src = 'user') {
   const ort = await ensureOrt(); const meta = onnxMeta(bytes); let session = null, ep = null;
   for (const eps of (navigator.gpu ? [['webgpu'], ['wasm']] : [['wasm']])) { try { session = await ort.InferenceSession.create(bytes, { executionProviders: eps, graphOptimizationLevel: 'all' }); ep = eps[0]; break; } catch (e) { console.warn('head model on', eps[0], 'failed:', e); } }
   if (!session) throw new Error('ONNX Runtime could not open this model');
   if (session.outputNames.length < 2) throw new Error('not a YOLO segmentation export (needs 2 outputs: detections and mask prototypes)');
   Object.assign(HEADM, { session, ep, name, mb: bytes.length / 1e6, imgsz: meta.imgsz || 1024, names: meta.names || ['head'], nc: (meta.names || ['head']).length, inName: session.inputNames[0] });
-  if (persist) await headStore('put', bytes); headUI(); return HEADM;
+  HEADM.src = src; if (persist) { await headStore('put', bytes); await headStore('src', src + '|' + name); } headUI(); return HEADM;
 }
 function headUI() {
   const el = $('mHeadInfo'); if (!el) return; const ok = !!HEADM.session;
-  el.textContent = ok ? `${HEADM.name} · ${HEADM.names.join(', ')} · ${HEADM.imgsz} px · ${HEADM.mb.toFixed(0)} MB · ${HEADM.ep === 'webgpu' ? 'GPU (WebGPU)' : 'CPU (WebAssembly — slower)'}` : 'none loaded — matching then uses colour and texture statistics only';
-  $('mHeadClear').hidden = !ok; $('mHeadUse').disabled = !ok;
+  el.textContent = ok ? `${(HEADM.src || '').startsWith('site:') ? 'HarvestHawk head model' : HEADM.name} · ${HEADM.names.join(', ')} · ${HEADM.imgsz} px · ${HEADM.mb.toFixed(0)} MB · ${HEADM.ep === 'webgpu' ? 'GPU (WebGPU)' : 'CPU (WebAssembly — slower)'}${(HEADM.src || '').startsWith('site:') && (HEADM.license || HEADM.credit) ? ' · ' + [HEADM.license, HEADM.credit].filter(Boolean).join(' · ') : ''}` : 'none loaded — matching then uses colour and texture statistics only';
+  $('mHeadClear').hidden = !ok; $('mHeadSave').hidden = !ok; $('mHeadUse').disabled = !ok;
 }
 // ---- inference on one square tile (RGBA, side ≤ imgsz; smaller tiles are padded, never rescaled)
 async function headsInTile(rgba, side, conf = 0.3, iouT = 0.6) {
@@ -2673,6 +2680,54 @@ function setHeadAtlas(atlas) {
   tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.generateMipmaps = true; tex.anisotropy = 4; tex.needsUpdate = true;
   U.uHeadAtlas.value = tex; U.uAtlasN.value = atlas.n; U.uAtlasGrid.value.set(ATLAS.cols, ATLAS.rows); U.uAtlasOn.value = 1;
 }
+// HarvestHawk's own head model, published with the site (tools/publish_head_model.py writes /models/heads.json and the
+// parts). Downloaded in the background after the page has loaded, kept in this browser, and replaced only when the
+// published version changes — never over a model the user loaded themselves.
+const HEAD_MANIFEST = 'models/heads.json';
+async function autoHeadModel() {
+  let man; try { const r = await fetch(HEAD_MANIFEST, { cache: 'no-cache' }); if (!r.ok) return; man = await r.json(); } catch { return; }
+  if (!man || !Array.isArray(man.parts) || !man.parts.length) return;
+  const cur = await headStore('src') || ''; const want = 'site:' + man.version;
+  if (cur && !cur.startsWith('site:')) return;                       // the user's own model stays
+  if (cur.startsWith(want + '|') && HEADM.session) { HEADM.license = man.license || ''; HEADM.credit = man.credit || ''; headUI(); return; } // already have this version
+  await new Promise(r => window.requestIdleCallback ? window.requestIdleCallback(r, { timeout: 4000 }) : setTimeout(r, 2500));
+  try {
+    const chunks = []; let got = 0; const total = man.bytes || 0; const base = new URL(HEAD_MANIFEST, location.href);
+    for (const p of man.parts) { const r = await fetch(new URL(p, base)); if (!r.ok) throw new Error(p + ': HTTP ' + r.status); const b = new Uint8Array(await r.arrayBuffer()); chunks.push(b); got += b.length; if (!HEADM.session) $('mHeadInfo').textContent = `Downloading HarvestHawk's head model ${Math.round(got / 1e6)}${total ? ' / ' + Math.round(total / 1e6) : ''} MB (once; kept in this browser)…`; }
+    const bytes = new Uint8Array(got); let o = 0; for (const c of chunks) { bytes.set(c, o); o += c.length; }
+    if (man.bytes && bytes.length !== man.bytes) throw new Error('incomplete download');
+    HEADM.license = man.license || ''; HEADM.credit = man.credit || ''; await loadHeadModel(bytes, man.name || 'heads.onnx', true, want);
+  } catch (e) { console.warn('head model download failed', e); if (!HEADM.session) headUI(); }
+}
+// full image, native resolution: tiles with overlap; an instance belongs to the tile whose core holds its centroid
+async function headsOnImage(src, W, H, conf = 0.3, onTile) {
+  const S = HEADM.imgsz, ov = Math.min(128, Math.floor(S / 8)), step = S - 2 * ov; const lab = new Uint32Array(W * H); let n = 0; const t0 = performance.now();
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, 0, 0, W, H);
+  const xs = [], ys = []; for (let x = 0; ; x += step) { xs.push(Math.min(x, Math.max(0, W - S))); if (x + S >= W) break; } for (let y = 0; ; y += step) { ys.push(Math.min(y, Math.max(0, H - S))); if (y + S >= H) break; }
+  const tot = xs.length * ys.length; let k = 0;
+  for (const ty of ys) for (const tx of xs) {
+    const tw = Math.min(S, W - tx), th = Math.min(S, H - ty), side = Math.max(tw, th); onTile && onTile(++k, tot);
+    const rgba = new Uint8ClampedArray(side * side * 4); const d = g.getImageData(tx, ty, tw, th).data; for (let y = 0; y < th; y++) rgba.set(d.subarray(y * tw * 4, (y + 1) * tw * 4), y * side * 4);
+    const inst = await headsInTile(rgba, side, conf);
+    const cx0 = tx === xs[0] ? 0 : tx + ov, cx1 = tx === xs.at(-1) ? W : tx + S - ov, cy0 = ty === ys[0] ? 0 : ty + ov, cy1 = ty === ys.at(-1) ? H : ty + S - ov;
+    for (const it of inst) { let mx = 0, my = 0; for (const q of it.pix) { mx += q % side; my += (q / side) | 0; } mx = tx + mx / it.pix.length; my = ty + my / it.pix.length; if (mx < cx0 || mx >= cx1 || my < cy0 || my >= cy1) continue;
+      n++; for (const q of it.pix) { const x = tx + q % side, y = ty + ((q / side) | 0); if (x < W && y < H && !lab[y * W + x]) lab[y * W + x] = n; } }
+  }
+  return { lab, n, ms: performance.now() - t0, tiles: tot };
+}
+// training samples from real photos, labelled by the head model (confident heads only): RGB + instance PNG per tile
+async function pseudoLabelled(imgs, conf = 0.5, maxTilesPerPhoto = 4, onStep) {
+  const S = HEADM.imgsz, out = []; let i = 0;
+  for (const r of imgs) {
+    const tl = tilesOf(r, S).slice(0, maxTilesPerPhoto);
+    for (const t of tl) { onStep && onStep(++i, r.name); const rgba = patchData(r.img, t.sx, t.sy, t.side); const inst = await headsInTile(rgba, t.side, conf);
+      const ins = new Uint8ClampedArray(t.side * t.side * 4); for (let q = 0; q < t.side * t.side; q++) ins[q * 4 + 3] = 255; inst.forEach((it, j) => { const v = j + 1; for (const q of it.pix) { ins[q * 4] = v & 255; ins[q * 4 + 1] = (v >> 8) & 255; ins[q * 4 + 2] = (v >> 16) & 255; } });
+      const png = async (d) => { const c = new OffscreenCanvas(t.side, t.side); c.getContext('2d').putImageData(new ImageData(d, t.side, t.side), 0, 0); return c.convertToBlob({ type: 'image/png' }); };
+      out.push({ name: `real_${r.name.replace(/\.[^.]+$/, '')}_${t.sx}_${t.sy}`, rgb: await png(rgba), ins: await png(ins), gsd: r.gsd ? r.gsd.canopy : null, heads: inst.length }); }
+  }
+  return out;
+}
+async function saveHeadModel() { const b = await headStore('get'); if (!b) return; await saveFile((HEADM.name || 'heads').replace(/\.onnx$/, '') + '.onnx', new Blob([b], { type: 'application/octet-stream' })); }
 function bindHeads() {
   $('mHeadFile').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; $('mHeadInfo').textContent = 'Loading ' + f.name + '…'; try { await loadHeadModel(new Uint8Array(await f.arrayBuffer()), f.name); } catch (err) { $('mHeadInfo').textContent = 'Could not load: ' + err.message; } };
   $('mHeadGpu').onclick = async () => {
@@ -2681,9 +2736,11 @@ function bindHeads() {
     try { const info = await (await window.HH.rgFetch('/heads/info')).json(); if (!info.available) throw new Error('the GPU has no head model — set HEADS_PT in the Colab notebook (cell 2b) or upload the .pt in Train & test');
       const b = new Uint8Array(await (await window.HH.rgFetch('/heads/onnx')).arrayBuffer()); await loadHeadModel(b, info.name.replace(/\.pt$/, '.onnx')); } catch (err) { $('mHeadInfo').textContent = 'Could not get it: ' + err.message; }
   };
-  $('mHeadClear').onclick = async () => { HEADM.session = null; await headStore('del'); setHeadAtlas(null); headUI(); };
+  $('mHeadClear').onclick = async () => { HEADM.session = null; await headStore('del'); await headStore('src', 'user|removed'); setHeadAtlas(null); headUI(); };
+  $('mHeadSave').onclick = saveHeadModel;
   bindR('mHeadUse', 'headUse');
-  headUI(); (async () => { const b = await headStore('get'); if (b && b.length > 1e5) { try { $('mHeadInfo').textContent = 'Loading your head model…'; await loadHeadModel(b, 'saved head model', false); } catch (e) { console.warn(e); headUI(); } } })();
+  headUI(); (async () => { const b = await headStore('get'); const src = (await headStore('src')) || ''; if (b && b.length > 1e5) { try { $('mHeadInfo').textContent = 'Loading the head model…'; await loadHeadModel(b, src.split('|')[1] || 'saved head model', false, src.split('|')[0] || 'user'); } catch (e) { console.warn(e); headUI(); } } await autoHeadModel(); })();
+  window.HH = Object.assign(window.HH || {}, { heads: { ready: () => !!HEADM.session, info: () => ({ name: HEADM.name, imgsz: HEADM.imgsz, ep: HEADM.ep, src: HEADM.src }), onImage: headsOnImage, pseudo: pseudoLabelled, photos: () => realImgs.filter(r => r.gsd) } });
 }
 
 // ================================================================ match the simulation to the user's real images
@@ -3203,7 +3260,7 @@ function aggregate(list) {
 
 const T = { // training / test settings (all documented in the Docs tab)
   source: 'session', valFrac: 0.15, scale: 0.5, crop: 256, width: 16, epochs: 20, batch: 8, lr: 0.002, aug: 0.6, earBias: 0.7,
-  thrFg: 0.5, thrB: 0.5, minArea: 6, backend: 'auto', model: 'unet', yoloInit: 'coco', yoloSize: 's', gsdMode: 'auto', arch: 'conv', scaleJit: 0.5, maxSteps: 150, autoScale: true, testGsd: 1.5, testMode: 'sweep', cam: 'mavic3', alt: 10, seed: 1
+  thrFg: 0.5, thrB: 0.5, minArea: 6, backend: 'auto', model: 'unet', yoloInit: 'coco', testWith: 'trained', yoloSize: 's', gsdMode: 'auto', arch: 'conv', scaleJit: 0.5, maxSteps: 150, autoScale: true, testGsd: 1.5, testMode: 'sweep', cam: 'mavic3', alt: 10, seed: 1
 };
 const S_ = { samples: [], train: [], val: [], model: null, cfg: null, hist: [], stop: false, busy: false, tests: [], trainGsd: null, cls: 'wheat' };
 
@@ -3460,9 +3517,42 @@ async function modelForTest() {
   if (S_.busy && !RG.polling && S_.hist.length) { S_.cfg = { kind: 'tfjs', inputScale: S_.dataScale || T.scale, trainGsdMM: S_.trainGsd, gsdKind: S_.gsdKind, canopyRatio: S_.canopyRatio, canopyH: S_.canopyH, earPx: S_.earSize, thrFg: T.thrFg, thrB: T.thrB, minArea: T.minArea, labelClass: S_.cls, partial: true }; S_.hasModel = true; return 'current weights of the training in this browser (epoch ' + S_.hist.length + ')'; }
   return null;
 }
+// test with the head model in this browser: native resolution, overlapping tiles, no rescaling
+async function runTestHeads() {
+  if (!HH.heads || !HH.heads.ready()) { status('teStatus', 'No head model in this browser — it loads automatically when published with the site, or load one in Simulator → Match my real images.'); return; }
+  S_.testing = true; setBusyUI(S_.busy); const host = $('teGallery'); host.innerHTML = ''; S_.tests = []; S_.testSrc = 'head model (' + HH.heads.info().name + ')';
+  try {
+    for (let i = 0; i < testFiles.imgs.length; i++) {
+      const f = testFiles.imgs[i]; let bmp; try { bmp = await blobToBitmap(f); } catch (e) { host.appendChild(card(document.createElement('canvas'), f.name, 'skipped: ' + e.message)); continue; }
+      const W = bmp.width, H = bmp.height; const r = await HH.heads.onImage(bmp, W, H, T.thrFg, (k, n) => status('teStatus', `Head model · image ${i + 1} / ${testFiles.imgs.length} · tile ${k} / ${n}…`));
+      const rgb = rgbaToRGB(bitmapRGB(bmp, W, H, true)); const gtFile = testFiles.masks.get(baseName(f.name)); let gt = null, m = null;
+      if (gtFile) { const mb = await blobToBitmap(gtFile); const g = gtFromMask(mb, W, H); gt = g.ids; m = metrics(r.lab, r.n, gt, W, H); m.semantic = g.semantic; }
+      S_.tests.push({ name: f.name, W, H, w0: W, h0: H, lab: r.lab, n: r.n, ms: r.ms, m, scale: 1 });
+      host.appendChild(card(overlay(rgb, W, H, r.lab, r.n, gt), f.name, `${r.n} heads · ${r.tiles} tiles · ${(r.ms / 1000).toFixed(1)} s${m ? ` · ${m.nGt} true · F1 ${pct(m.F1)} · IoU ${pct(m.iou)}` : ''}`)); bmp.close && bmp.close();
+    }
+    const tot = S_.tests.reduce((a, t) => a + t.n, 0); const withGt = S_.tests.filter(t => t.m);
+    let html = `<tr><th>Images</th><th>Heads found</th><th>Mean per image</th><th>Mean time</th></tr><tr><td>${S_.tests.length}</td><td>${tot}</td><td>${(tot / Math.max(1, S_.tests.length)).toFixed(1)}</td><td>${(S_.tests.reduce((a, t) => a + t.ms, 0) / Math.max(1, S_.tests.length) / 1000).toFixed(1)} s</td></tr>`;
+    if (withGt.length) { const a = aggregate(withGt.map(t => t.m)); html += `<tr><th>Pixel IoU</th><th>Dice</th><th>F1 (IoU≥0.5)</th><th>Count MAE · RMSE · R²</th></tr><tr><td>${pct(a.iou)}</td><td>${pct(a.dice)}</td><td>${pct(a.F1)} (P ${pct(a.P)}, R ${pct(a.R)})</td><td>${a.mae.toFixed(1)} · ${a.rmse.toFixed(1)} · ${isNaN(a.r2) ? '–' : a.r2.toFixed(2)}</td></tr>`; }
+    $('teTable').innerHTML = html; $('teSave').disabled = !S_.tests.length; status('teStatus', `Done with the head model (${HH.heads.info().ep === 'webgpu' ? 'WebGPU' : 'CPU'}), confidence ≥ ${T.thrFg}.`);
+  } catch (e) { console.error(e); status('teStatus', 'Head-model test failed: ' + e.message); }
+  S_.testing = false; setBusyUI(S_.busy);
+}
+// real photos labelled by the head model, added to the browser training data
+async function addRealPseudo() {
+  if (!HH.heads || !HH.heads.ready()) { status('dataRealNote', 'No head model in this browser yet.'); return; }
+  const photos = HH.heads.photos(); if (!photos.length) { status('dataRealNote', 'First upload your photos in Simulator → Match my real images and run Analyse & match (that also sets their ground resolution).'); return; }
+  if (!S_.samples.length) { status('dataRealNote', 'Load the simulated training data first (above), then add the real photos.'); return; }
+  try {
+    const items = await HH.heads.pseudo(photos, 0.5, 4, (k, n) => status('dataRealNote', `Labelling your photos with the head model… tile ${k} (${n})`));
+    let add = 0, heads = 0; for (const it of items) { if (!it.heads) continue; S_.samples.push(Object.assign(await sampleFrom(it.rgb, it.ins, it.name, it.gsd), { real: true })); add++; heads += it.heads; }
+    S_.realAdded = (S_.realAdded || 0) + add; splitData();
+    status('dataRealNote', `Added ${add} real photo tiles with ${heads} heads labelled by the head model (confidence ≥ 0.5). Unlabelled heads count as background, so keep the simulated data as the bulk of training.`);
+  } catch (e) { console.error(e); status('dataRealNote', 'Could not label the photos: ' + e.message); }
+}
 async function runTest() {
   S_.testSkipped = [];
   if (!testFiles.imgs.length) { status('teStatus', 'Add test images first.'); return; }
+  if (T.testWith === 'heads') return runTestHeads();
   S_.testing = true; setBusyUI(S_.busy); status('teStatus', 'Getting the best model…');
   const src = await modelForTest().catch(() => null);
   if (src === null) { S_.testing = false; setBusyUI(S_.busy); status('teStatus', 'No model yet — train one (in this browser or on the remote GPU) or load a model in step 5.'); return; }
@@ -3534,8 +3624,8 @@ async function benchmark() {
 // ------------------------------------------------------------ UI wiring
 function syncInputs() { S_.syncing = true; try { syncInputs_(); } finally { S_.syncing = false; } }
 function syncInputs_() { for (const [id, key] of BIND) { const el = $(id); if (!el) continue; if (el.type === 'checkbox') el.checked = T[key]; else el.value = T[key]; el.dispatchEvent(new Event('input')); } }
-const BIND = [['trValFrac', 'valFrac'], ['trScale', 'scale'], ['trCrop', 'crop'], ['trWidth', 'width'], ['trEpochs', 'epochs'], ['trBatch', 'batch'], ['trLr', 'lr'], ['trAug', 'aug'], ['trEarBias', 'earBias'], ['trThrFg', 'thrFg'], ['trThrB', 'thrB'], ['trMinA', 'minArea'], ['teGsd', 'testGsd'], ['trBackend', 'backend'], ['trArch', 'arch'], ['trScaleJit', 'scaleJit'], ['trMaxSteps', 'maxSteps'], ['trAutoScale', 'autoScale'], ['teGsdMode', 'gsdMode'], ['teCam', 'cam'], ['teAlt', 'alt'], ['trModel', 'model'], ['trYoloSize', 'yoloSize'], ['trInit', 'yoloInit']];
-const FMT = { valFrac: v => Math.round(v * 100) + ' %', scale: v => '×' + (+v).toFixed(2), crop: v => v + ' px', width: v => v + ' base filters', epochs: v => v, batch: v => v, lr: v => (+v).toExponential(1), aug: v => Math.round(v * 100) + ' %', earBias: v => Math.round(v * 100) + ' %', thrFg: v => (+v).toFixed(2), thrB: v => (+v).toFixed(2), minArea: v => v + ' px', testGsd: v => (+v).toFixed(2) + ' mm/px', backend: v => v, arch: v => v, scaleJit: v => '±' + Math.round(v * 100) + ' %', maxSteps: v => v + ' steps', autoScale: v => v, gsdMode: v => v, cam: v => v, alt: v => (+v).toFixed(1) + ' m', model: v => v, yoloSize: v => v, yoloInit: v => v };
+const BIND = [['trValFrac', 'valFrac'], ['trScale', 'scale'], ['trCrop', 'crop'], ['trWidth', 'width'], ['trEpochs', 'epochs'], ['trBatch', 'batch'], ['trLr', 'lr'], ['trAug', 'aug'], ['trEarBias', 'earBias'], ['trThrFg', 'thrFg'], ['trThrB', 'thrB'], ['trMinA', 'minArea'], ['teGsd', 'testGsd'], ['trBackend', 'backend'], ['trArch', 'arch'], ['trScaleJit', 'scaleJit'], ['trMaxSteps', 'maxSteps'], ['trAutoScale', 'autoScale'], ['teGsdMode', 'gsdMode'], ['teCam', 'cam'], ['teAlt', 'alt'], ['trModel', 'model'], ['trYoloSize', 'yoloSize'], ['trInit', 'yoloInit'], ['teWith', 'testWith']];
+const FMT = { valFrac: v => Math.round(v * 100) + ' %', scale: v => '×' + (+v).toFixed(2), crop: v => v + ' px', width: v => v + ' base filters', epochs: v => v, batch: v => v, lr: v => (+v).toExponential(1), aug: v => Math.round(v * 100) + ' %', earBias: v => Math.round(v * 100) + ' %', thrFg: v => (+v).toFixed(2), thrB: v => (+v).toFixed(2), minArea: v => v + ' px', testGsd: v => (+v).toFixed(2) + ' mm/px', backend: v => v, arch: v => v, scaleJit: v => '±' + Math.round(v * 100) + ' %', maxSteps: v => v + ' steps', autoScale: v => v, gsdMode: v => v, cam: v => v, alt: v => (+v).toFixed(1) + ' m', model: v => v, yoloSize: v => v, yoloInit: v => v, testWith: v => v };
 // ---------------- remote GPU (tools/colab_gpu.ipynb · tools/gpu_server.py)
 const RG = { url: '', key: '', ok: false, polling: false, logLen: 0 };
 try { RG.url = localStorage.getItem('hh_rg_url') || ''; } catch { }
@@ -3607,6 +3697,7 @@ async function rgConnect() {
 }
 async function rgHeadsInfo() {
   try { const h = await (await rgFetch('/heads/info', {}, 1)).json();
+    if (h.available && T.yoloInit !== 'heads' && !S_.initChosen) { T.yoloInit = 'heads'; syncInputs(); }
     status('rgHeads', h.available ? `${h.name} · ${h.classes.join(', ')} · ${h.imgsz} px — available as YOLO start weights (Start from) and for Simulator → Match my real images → Get from remote GPU.` : 'None yet: set HEADS_PT in the Colab notebook (cell 2b), give its path here, or upload the .pt.');
   } catch (e) { status('rgHeads', 'Unknown (' + e.message + ') — the GPU server may need the latest HarvestHawk code: re-run the Colab notebook.'); }
 }
@@ -3753,6 +3844,8 @@ function bind() {
   $('rgHeadPt').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; if (!RG.ok) { status('rgHeads', 'Connect first.'); return; } try { await rgHeadUpload(f); } catch (err) { status('rgHeads', 'Upload failed: ' + err.message); } };
   $('rgHeadUse').onclick = async () => { if (!RG.ok) { status('rgHeads', 'Connect first.'); return; } const path = $('rgHeadPath').value.trim(); if (!path) return; try { await rgFetch('/heads/use', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) }); await rgHeadsInfo(); } catch (err) { status('rgHeads', err.message); } };
   HH.rgFetch = rgFetch; HH.rgReady = () => RG.ok;
+  $('trInit').addEventListener('change', () => { S_.initChosen = true; });
+  $('dataReal').onclick = addRealPseudo; setInterval(() => { const ok = !!(HH.heads && HH.heads.ready()); $('dataReal').disabled = !ok || S_.busy; }, 1500);
   $('trModel').addEventListener('change', () => { if (T.model === 'yolo' && T.epochs < 40) { T.epochs = 60; syncInputs(); } modelUI(); });
   for (const id of ['teGsdMode', 'teCam']) $(id).addEventListener('change', testAutoNote);
   for (const id of ['teAlt', 'teGsd']) $(id).addEventListener('input', testAutoNote);

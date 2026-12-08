@@ -128,7 +128,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
         <div id="mValBox" hidden><label class="row" style="padding:0"><span>Ground resolution</span><output></output><input id="mGsd" type="range" min="0.1" max="8" step="0.01"></label></div>
         <p class="note" id="mGsdNote" role="status"></p>
         <div class="row select" style="padding:0;gap:6px"><span>Your head model (YOLO-seg, ONNX)</span><small class="note" id="mHeadInfo"></small>
-          <div class="btns"><label class="btn ghost filebtn">Load .onnx<input id="mHeadFile" type="file" title="" accept=".onnx"></label><button class="btn ghost" id="mHeadGpu">Get from remote GPU</button><button class="btn ghost" id="mHeadClear" hidden>Remove</button></div></div>
+          <div class="btns"><label class="btn ghost filebtn">Load .onnx<input id="mHeadFile" type="file" title="" accept=".onnx"></label><button class="btn ghost" id="mHeadGpu">Get from remote GPU</button><button class="btn ghost" id="mHeadClear" hidden>Remove</button><button class="btn ghost" id="mHeadSave" hidden>Save .onnx</button></div></div>
         <label class="row chk" style="padding:0"><input id="mHeadUse" type="checkbox"><span>Use it to match head size, shape, colour, texture and density</span></label>
         <label class="row" style="padding:0"><span>Sowing spread between plots</span><output></output><input id="mSpread" type="range" min="0" max="20" step="1"></label>
         <div class="btns"><button class="btn" id="mRun" disabled>Analyse &amp; match</button><button class="btn ghost" id="mReset">Reset calibration</button></div>
@@ -299,6 +299,8 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
      <div class="stepc">
       <h3><i>1</i>Training data</h3>
       <div class="btns"><button class="btn" id="dataSession">Use this session's captures</button><label class="btn ghost filebtn">Load dataset .zip<input id="dataZip" type="file" title="" accept=".zip"></label></div>
+      <div class="btns"><button class="btn ghost" id="dataReal" disabled>Add my real photos, labelled by the head model</button></div>
+      <p class="note" id="dataRealNote">Uses the photos from Simulator → Match my real images and the head model (confident heads only) — real images without hand labelling, for training in this browser.</p>
       <label class="row select"><span>Label class for predicted masks</span><select id="trClass"></select></label>
       <label class="row"><span>Validation share</span><output></output><input id="trValFrac" type="range" min="0.05" max="0.4" step="0.05"></label>
       <label class="row chk unet-only"><input id="trAutoScale" type="checkbox"><span>Pick working scale automatically (median ear ≈ 10 px)</span></label>
@@ -358,6 +360,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       <p class="note">Add your images and, optionally, their masks (same file names; semantic masks in your label colours or instance masks). Predicted ears are coloured with yellow outlines; true ears (if given) are outlined in green.</p>
       <div class="btns"><label class="btn filebtn">Add test images<input id="teImgs" type="file" title="" accept="image/*" multiple></label><label class="btn ghost filebtn">Add ground-truth masks<input id="teMasks" type="file" title="" accept="image/png" multiple></label><button class="btn ghost" id="teClear">Clear</button></div>
       <p class="note" id="teCount">No test images</p>
+      <label class="row select"><span>Test with</span><select id="teWith"><option value="trained">The trained model (step 2/3)</option><option value="heads">The head model in this browser (no training, no GPU)</option></select></label>
       <div class="steps">
        <div style="display:grid;gap:8px">
         <label class="row select"><span>Ground resolution of these images</span><select id="teGsdMode"><option value="auto">Automatic — photo metadata, else the value matched in Simulator, else the training flight plan</option><option value="camera">From camera &amp; flight altitude</option><option value="value">Enter value</option></select></label>

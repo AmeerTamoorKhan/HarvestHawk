@@ -16,23 +16,24 @@ function onnxMeta(bytes) { // Ultralytics writes imgsz / names into metadata_pro
 }
 async function headStore(op, bytes) { // origin-private file system: survives reloads, never leaves the computer
   try { const root = await navigator.storage.getDirectory();
+    if (op === 'src') { if (bytes === undefined) { try { return await (await (await root.getFileHandle('hh_heads.src')).getFile()).text(); } catch { return ''; } } const fh = await root.getFileHandle('hh_heads.src', { create: true }); const w = await fh.createWritable(); await w.write(bytes); await w.close(); return true; }
     if (op === 'get') { const fh = await root.getFileHandle('hh_heads.onnx'); return new Uint8Array(await (await fh.getFile()).arrayBuffer()); }
     if (op === 'put') { const fh = await root.getFileHandle('hh_heads.onnx', { create: true }); const w = await fh.createWritable(); await w.write(bytes); await w.close(); return true; }
     if (op === 'del') { await root.removeEntry('hh_heads.onnx'); return true; }
   } catch { return null; }
 }
-async function loadHeadModel(bytes, name, persist = true) {
+async function loadHeadModel(bytes, name, persist = true, src = 'user') {
   const ort = await ensureOrt(); const meta = onnxMeta(bytes); let session = null, ep = null;
   for (const eps of (navigator.gpu ? [['webgpu'], ['wasm']] : [['wasm']])) { try { session = await ort.InferenceSession.create(bytes, { executionProviders: eps, graphOptimizationLevel: 'all' }); ep = eps[0]; break; } catch (e) { console.warn('head model on', eps[0], 'failed:', e); } }
   if (!session) throw new Error('ONNX Runtime could not open this model');
   if (session.outputNames.length < 2) throw new Error('not a YOLO segmentation export (needs 2 outputs: detections and mask prototypes)');
   Object.assign(HEADM, { session, ep, name, mb: bytes.length / 1e6, imgsz: meta.imgsz || 1024, names: meta.names || ['head'], nc: (meta.names || ['head']).length, inName: session.inputNames[0] });
-  if (persist) await headStore('put', bytes); headUI(); return HEADM;
+  HEADM.src = src; if (persist) { await headStore('put', bytes); await headStore('src', src + '|' + name); } headUI(); return HEADM;
 }
 function headUI() {
   const el = $('mHeadInfo'); if (!el) return; const ok = !!HEADM.session;
-  el.textContent = ok ? `${HEADM.name} · ${HEADM.names.join(', ')} · ${HEADM.imgsz} px · ${HEADM.mb.toFixed(0)} MB · ${HEADM.ep === 'webgpu' ? 'GPU (WebGPU)' : 'CPU (WebAssembly — slower)'}` : 'none loaded — matching then uses colour and texture statistics only';
-  $('mHeadClear').hidden = !ok; $('mHeadUse').disabled = !ok;
+  el.textContent = ok ? `${(HEADM.src || '').startsWith('site:') ? 'HarvestHawk head model' : HEADM.name} · ${HEADM.names.join(', ')} · ${HEADM.imgsz} px · ${HEADM.mb.toFixed(0)} MB · ${HEADM.ep === 'webgpu' ? 'GPU (WebGPU)' : 'CPU (WebAssembly — slower)'}${(HEADM.src || '').startsWith('site:') && (HEADM.license || HEADM.credit) ? ' · ' + [HEADM.license, HEADM.credit].filter(Boolean).join(' · ') : ''}` : 'none loaded — matching then uses colour and texture statistics only';
+  $('mHeadClear').hidden = !ok; $('mHeadSave').hidden = !ok; $('mHeadUse').disabled = !ok;
 }
 // ---- inference on one square tile (RGBA, side ≤ imgsz; smaller tiles are padded, never rescaled)
 async function headsInTile(rgba, side, conf = 0.3, iouT = 0.6) {
@@ -135,6 +136,54 @@ function setHeadAtlas(atlas) {
   tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.generateMipmaps = true; tex.anisotropy = 4; tex.needsUpdate = true;
   U.uHeadAtlas.value = tex; U.uAtlasN.value = atlas.n; U.uAtlasGrid.value.set(ATLAS.cols, ATLAS.rows); U.uAtlasOn.value = 1;
 }
+// HarvestHawk's own head model, published with the site (tools/publish_head_model.py writes /models/heads.json and the
+// parts). Downloaded in the background after the page has loaded, kept in this browser, and replaced only when the
+// published version changes — never over a model the user loaded themselves.
+const HEAD_MANIFEST = 'models/heads.json';
+async function autoHeadModel() {
+  let man; try { const r = await fetch(HEAD_MANIFEST, { cache: 'no-cache' }); if (!r.ok) return; man = await r.json(); } catch { return; }
+  if (!man || !Array.isArray(man.parts) || !man.parts.length) return;
+  const cur = await headStore('src') || ''; const want = 'site:' + man.version;
+  if (cur && !cur.startsWith('site:')) return;                       // the user's own model stays
+  if (cur.startsWith(want + '|') && HEADM.session) { HEADM.license = man.license || ''; HEADM.credit = man.credit || ''; headUI(); return; } // already have this version
+  await new Promise(r => window.requestIdleCallback ? window.requestIdleCallback(r, { timeout: 4000 }) : setTimeout(r, 2500));
+  try {
+    const chunks = []; let got = 0; const total = man.bytes || 0; const base = new URL(HEAD_MANIFEST, location.href);
+    for (const p of man.parts) { const r = await fetch(new URL(p, base)); if (!r.ok) throw new Error(p + ': HTTP ' + r.status); const b = new Uint8Array(await r.arrayBuffer()); chunks.push(b); got += b.length; if (!HEADM.session) $('mHeadInfo').textContent = `Downloading HarvestHawk's head model ${Math.round(got / 1e6)}${total ? ' / ' + Math.round(total / 1e6) : ''} MB (once; kept in this browser)…`; }
+    const bytes = new Uint8Array(got); let o = 0; for (const c of chunks) { bytes.set(c, o); o += c.length; }
+    if (man.bytes && bytes.length !== man.bytes) throw new Error('incomplete download');
+    HEADM.license = man.license || ''; HEADM.credit = man.credit || ''; await loadHeadModel(bytes, man.name || 'heads.onnx', true, want);
+  } catch (e) { console.warn('head model download failed', e); if (!HEADM.session) headUI(); }
+}
+// full image, native resolution: tiles with overlap; an instance belongs to the tile whose core holds its centroid
+async function headsOnImage(src, W, H, conf = 0.3, onTile) {
+  const S = HEADM.imgsz, ov = Math.min(128, Math.floor(S / 8)), step = S - 2 * ov; const lab = new Uint32Array(W * H); let n = 0; const t0 = performance.now();
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, 0, 0, W, H);
+  const xs = [], ys = []; for (let x = 0; ; x += step) { xs.push(Math.min(x, Math.max(0, W - S))); if (x + S >= W) break; } for (let y = 0; ; y += step) { ys.push(Math.min(y, Math.max(0, H - S))); if (y + S >= H) break; }
+  const tot = xs.length * ys.length; let k = 0;
+  for (const ty of ys) for (const tx of xs) {
+    const tw = Math.min(S, W - tx), th = Math.min(S, H - ty), side = Math.max(tw, th); onTile && onTile(++k, tot);
+    const rgba = new Uint8ClampedArray(side * side * 4); const d = g.getImageData(tx, ty, tw, th).data; for (let y = 0; y < th; y++) rgba.set(d.subarray(y * tw * 4, (y + 1) * tw * 4), y * side * 4);
+    const inst = await headsInTile(rgba, side, conf);
+    const cx0 = tx === xs[0] ? 0 : tx + ov, cx1 = tx === xs.at(-1) ? W : tx + S - ov, cy0 = ty === ys[0] ? 0 : ty + ov, cy1 = ty === ys.at(-1) ? H : ty + S - ov;
+    for (const it of inst) { let mx = 0, my = 0; for (const q of it.pix) { mx += q % side; my += (q / side) | 0; } mx = tx + mx / it.pix.length; my = ty + my / it.pix.length; if (mx < cx0 || mx >= cx1 || my < cy0 || my >= cy1) continue;
+      n++; for (const q of it.pix) { const x = tx + q % side, y = ty + ((q / side) | 0); if (x < W && y < H && !lab[y * W + x]) lab[y * W + x] = n; } }
+  }
+  return { lab, n, ms: performance.now() - t0, tiles: tot };
+}
+// training samples from real photos, labelled by the head model (confident heads only): RGB + instance PNG per tile
+async function pseudoLabelled(imgs, conf = 0.5, maxTilesPerPhoto = 4, onStep) {
+  const S = HEADM.imgsz, out = []; let i = 0;
+  for (const r of imgs) {
+    const tl = tilesOf(r, S).slice(0, maxTilesPerPhoto);
+    for (const t of tl) { onStep && onStep(++i, r.name); const rgba = patchData(r.img, t.sx, t.sy, t.side); const inst = await headsInTile(rgba, t.side, conf);
+      const ins = new Uint8ClampedArray(t.side * t.side * 4); for (let q = 0; q < t.side * t.side; q++) ins[q * 4 + 3] = 255; inst.forEach((it, j) => { const v = j + 1; for (const q of it.pix) { ins[q * 4] = v & 255; ins[q * 4 + 1] = (v >> 8) & 255; ins[q * 4 + 2] = (v >> 16) & 255; } });
+      const png = async (d) => { const c = new OffscreenCanvas(t.side, t.side); c.getContext('2d').putImageData(new ImageData(d, t.side, t.side), 0, 0); return c.convertToBlob({ type: 'image/png' }); };
+      out.push({ name: `real_${r.name.replace(/\.[^.]+$/, '')}_${t.sx}_${t.sy}`, rgb: await png(rgba), ins: await png(ins), gsd: r.gsd ? r.gsd.canopy : null, heads: inst.length }); }
+  }
+  return out;
+}
+async function saveHeadModel() { const b = await headStore('get'); if (!b) return; await saveFile((HEADM.name || 'heads').replace(/\.onnx$/, '') + '.onnx', new Blob([b], { type: 'application/octet-stream' })); }
 function bindHeads() {
   $('mHeadFile').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; $('mHeadInfo').textContent = 'Loading ' + f.name + '…'; try { await loadHeadModel(new Uint8Array(await f.arrayBuffer()), f.name); } catch (err) { $('mHeadInfo').textContent = 'Could not load: ' + err.message; } };
   $('mHeadGpu').onclick = async () => {
@@ -143,7 +192,9 @@ function bindHeads() {
     try { const info = await (await window.HH.rgFetch('/heads/info')).json(); if (!info.available) throw new Error('the GPU has no head model — set HEADS_PT in the Colab notebook (cell 2b) or upload the .pt in Train & test');
       const b = new Uint8Array(await (await window.HH.rgFetch('/heads/onnx')).arrayBuffer()); await loadHeadModel(b, info.name.replace(/\.pt$/, '.onnx')); } catch (err) { $('mHeadInfo').textContent = 'Could not get it: ' + err.message; }
   };
-  $('mHeadClear').onclick = async () => { HEADM.session = null; await headStore('del'); setHeadAtlas(null); headUI(); };
+  $('mHeadClear').onclick = async () => { HEADM.session = null; await headStore('del'); await headStore('src', 'user|removed'); setHeadAtlas(null); headUI(); };
+  $('mHeadSave').onclick = saveHeadModel;
   bindR('mHeadUse', 'headUse');
-  headUI(); (async () => { const b = await headStore('get'); if (b && b.length > 1e5) { try { $('mHeadInfo').textContent = 'Loading your head model…'; await loadHeadModel(b, 'saved head model', false); } catch (e) { console.warn(e); headUI(); } } })();
+  headUI(); (async () => { const b = await headStore('get'); const src = (await headStore('src')) || ''; if (b && b.length > 1e5) { try { $('mHeadInfo').textContent = 'Loading the head model…'; await loadHeadModel(b, src.split('|')[1] || 'saved head model', false, src.split('|')[0] || 'user'); } catch (e) { console.warn(e); headUI(); } } await autoHeadModel(); })();
+  window.HH = Object.assign(window.HH || {}, { heads: { ready: () => !!HEADM.session, info: () => ({ name: HEADM.name, imgsz: HEADM.imgsz, ep: HEADM.ep, src: HEADM.src }), onImage: headsOnImage, pseudo: pseudoLabelled, photos: () => realImgs.filter(r => r.gsd) } });
 }
