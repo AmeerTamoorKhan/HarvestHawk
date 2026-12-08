@@ -404,7 +404,7 @@ async function rgFetch(path, opt = {}, retries = 0) {
 const AGENT = 'http://127.0.0.1:8767'; const AG = { ok: false, state: 'off', polling: false };
 async function agFetch(path, opt = {}) {
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 4000);
-  try { const r = await fetch(AGENT + path, { ...opt, signal: ctl.signal, headers: { ...(opt.headers || {}), 'X-HH-Key': $('rgKey').value } }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.status); return j; }
+  try { const r = await fetch(AGENT + path, { ...opt, signal: ctl.signal }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.status); return j; }
   finally { clearTimeout(t); }
 }
 const AG_HELP = 'One-time setup on this computer: <code>uv tool install google-colab-cli</code>, <code>colab sessions</code> (sign in), then in the HarvestHawk folder <code>python3 tools/hh_gpu.py install --site ' + location.origin + '</code>. Use Chrome and allow “local network access” if asked. <a href="#doc-gpu" onclick="event.preventDefault();document.getElementById(\'rgGuide\').click()">Setup guide</a>';
@@ -413,10 +413,9 @@ async function agCheck() {
   catch (e) { AG.ok = false; $('agInfo').innerHTML = /claude\.ai|claudeusercontent/.test(location.host) ? 'The claude.ai preview cannot reach this computer — open your deployed HarvestHawk site to use the GPU.' : (/not allowed/.test(e.message) ? e.message + '. ' : 'GPU helper not found. ') + AG_HELP; }
   agUI();
 }
-function agShow(st) { AG.state = st.state; if (st.msg) status('rgInfo', st.msg); agUI(); }
-function agUI() { $('agStart').disabled = !AG.ok || AG.state === 'starting' || (AG.state === 'up' && RG.ok); $('agStart').textContent = AG.state === 'up' && !RG.ok ? 'Reconnect' : 'Start Colab GPU'; $('agStop').disabled = !AG.ok || AG.state === 'off'; }
+function agShow(st) { AG.state = st.state; AG.session = !!st.session; if (st.key) { RG.key = st.key; $('rgKey').value = st.key; } if (st.msg) status('rgInfo', st.msg); agUI(); }
+function agUI() { $('agStart').disabled = !AG.ok || AG.state === 'starting' || (AG.state === 'up' && RG.ok); $('agStart').textContent = (AG.state === 'up' && !RG.ok) || (AG.state === 'off' && AG.session) ? 'Reconnect' : 'Start Colab GPU'; $('agStop').disabled = !AG.ok || AG.state === 'starting' || (AG.state === 'off' && !AG.session && !RG.ok); }
 async function agStart() {
-  if ($('rgKey').value.length < 8) { status('rgInfo', 'Enter the GPU password (at least 8 characters) first.'); $('rgKey').focus(); return; }
   try { await agFetch('/up', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gpu: $('agGpu').value }) }); AG.state = 'starting'; agUI(); agPoll(); }
   catch (e) { status('rgInfo', 'Could not start: ' + e.message); }
 }
@@ -434,13 +433,19 @@ async function agPoll() {
 }
 async function agStop() {
   if (RG.polling && !confirm('Training is running on the GPU. Release it anyway? The model will be lost.')) return;
-  try { AG.state = 'off'; AG.polling = false; await agFetch('/down', { method: 'POST' }); RG.ok = false; RG.polling = false; AG.state = 'off'; status('rgInfo', 'GPU released — no more Colab compute used.'); rgUI(); agUI(); } catch (e) { status('rgInfo', e.message); }
+  status('rgInfo', 'Releasing the GPU…'); $('agStop').disabled = true; AG.polling = false;
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 60000);
+  try { const r = await fetch(AGENT + '/down', { method: 'POST', signal: ctl.signal }); const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+    RG.ok = false; RG.polling = false; AG.state = 'off'; AG.session = false; status('rgInfo', j.msg || 'GPU released — no more Colab compute used.');
+  } catch (e) { status('rgInfo', 'Release failed: ' + e.message + ' — stop it in Colab: colab.research.google.com → Runtime → Manage sessions.'); }
+  finally { clearTimeout(t); rgUI(); agUI(); }
 }
 function rgUI() { const sn = $('trSnap'); if (sn) sn.disabled = !RG.polling; $('rgTrain').disabled = !RG.ok || S_.busy; $('rgStop').disabled = !RG.ok || !RG.polling; $('rgLock').textContent = RG.ok ? '🔓' : '🔒'; if (AG) agUI(); }
 async function rgConnect() {
   RG.url = $('rgUrl').value.trim().replace(/\/+$/, ''); RG.key = $('rgKey').value; RG.ok = false; rgUI();
   if (!/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)[:/])/.test(RG.url + '/')) { status('rgInfo', 'Paste the https://….trycloudflare.com address printed by the Colab notebook.'); return; }
-  if (!RG.key) { status('rgInfo', 'Enter the GPU password.'); return; }
+  if (!RG.key) { status('rgInfo', 'No access key — start the GPU with Start Colab GPU, or open the link the Colab notebook prints.'); return; }
   status('rgInfo', 'Connecting…');
   try { const j = await (await rgFetch('/ping')).json(); RG.ok = true; try { localStorage.setItem('hh_rg_url', RG.url); } catch { }
     status('rgInfo', `Connected: ${j.name}${j.memory_gb ? ` (${j.memory_gb} GB)` : ''} · PyTorch ${j.torch}${j.device === 'cpu' ? ' — no GPU on this runtime: in Colab choose Runtime → Change runtime type → GPU' : ''}${j.state === 'running' ? ' · a job is running, following it' : ''}`);
@@ -452,13 +457,8 @@ async function rgConnect() {
 async function rgHeadsInfo() {
   try { const h = await (await rgFetch('/heads/info', {}, 1)).json();
     if (h.available && T.yoloInit !== 'heads' && !S_.initChosen) { T.yoloInit = 'heads'; syncInputs(); }
-    status('rgHeads', h.available ? `${h.name} · ${h.classes.join(', ')} · ${h.imgsz} px — available as YOLO start weights (Start from) and for Simulator → Match my real images → Get from remote GPU.` : 'None yet: set HEADS_PT in the Colab notebook (cell 2b), give its path here, or upload the .pt.');
-  } catch (e) { status('rgHeads', 'Unknown (' + e.message + ') — the GPU server may need the latest HarvestHawk code: re-run the Colab notebook.'); }
-}
-async function rgHeadUpload(file) {
-  const CH = 16 << 20, parts = Math.max(1, Math.ceil(file.size / CH)); let last = null;
-  for (let i = 0; i < parts; i++) { status('rgHeads', `Uploading ${file.name} ${Math.round(Math.min(file.size, (i + 1) * CH) / 1e6)} / ${Math.round(file.size / 1e6)} MB…`); last = await rgFetch(`/heads/upload?part=${i}&parts=${parts}&offset=${i * CH}`, { method: 'POST', body: file.slice(i * CH, (i + 1) * CH) }, 4); }
-  await last.json().catch(() => null); await rgHeadsInfo();
+    status('rgHeads', h.available ? 'Head model on the GPU: ready (from this site) — YOLO training starts from it.' : 'Head model on the GPU: not published with this site yet — YOLO starts from COCO weights.');
+  } catch (e) { status('rgHeads', ''); }
 }
 async function rgUploadZip(blob) {
   // 16 MB chunks with their byte offset: a retried chunk overwrites instead of duplicating (server truncates to offset)
@@ -589,14 +589,15 @@ function bind() {
   $('teMasks').onchange = (e) => { for (const f of e.target.files) testFiles.masks.set(baseName(f.name), f); e.target.value = ''; status('teCount', `${testFiles.imgs.length} image(s) · ${testFiles.masks.size} mask(s)`); };
   $('teClear').onclick = () => { testFiles.imgs = []; testFiles.masks.clear(); setBusyUI(S_.busy); $('teGallery').innerHTML = ''; $('teTable').innerHTML = ''; status('teCount', 'No test images'); };
   const hg = /[#&]gpu=(https:\/\/[a-z0-9.-]+\.trycloudflare\.com)/i.exec('#' + (window.__hhGpu || '') + location.hash); // from tools/hh_gpu.py --site
-  if (hg) { RG.url = hg[1]; try { localStorage.setItem('hh_rg_url', RG.url); } catch { } setTimeout(() => $('rgKey').focus(), 300); status('rgInfo', 'GPU address received from hh_gpu.py — enter the password and click Connect.'); setTimeout(() => { const d = $('rgUrl').closest('details'); if (d) d.open = true; }, 0); }
+  const hk = /[#&]key=([A-Za-z0-9_-]{16,})/.exec('#' + (window.__hhGpu || '') + location.hash);
+  if (hg) { RG.url = hg[1]; try { localStorage.setItem('hh_rg_url', RG.url); } catch { }
+    if (hk) { RG.key = hk[1]; setTimeout(() => { $('rgUrl').value = RG.url; $('rgKey').value = RG.key; rgConnect(); try { history.replaceState(null, '', location.pathname + '#train'); } catch { } }, 300); }   // link from the notebook / hh_gpu.py: connect by itself
+    else status('rgInfo', 'GPU address received — enter its access key under Connect manually.'); }
   $('rgUrl').value = RG.url; $('rgConnect').onclick = rgConnect; $('rgKey').onkeydown = (e) => { if (e.key === 'Enter') (AG.ok ? agStart() : rgConnect()); };
   $('rgGuide').onclick = (e) => { e.preventDefault(); HH.setTab('docs'); setTimeout(() => { const d = document.getElementById('doc-gpu'); if (d) d.scrollIntoView({ block: 'start' }); }, 80); };
   $('agStart').onclick = agStart; $('agStop').onclick = agStop; agCheck();
   $('rgTrain').onclick = rgTrain; $('trSnap').onclick = rgSnapshot; $('rgStop').onclick = async () => { try { await rgFetch('/stop', { method: 'POST' }); status('rgInfo', 'Stopping after the current step — the best weights so far will be downloaded…'); } catch (e) { status('rgInfo', e.message); } };
   rgUI();
-  $('rgHeadPt').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; if (!RG.ok) { status('rgHeads', 'Connect first.'); return; } try { await rgHeadUpload(f); } catch (err) { status('rgHeads', 'Upload failed: ' + err.message); } };
-  $('rgHeadUse').onclick = async () => { if (!RG.ok) { status('rgHeads', 'Connect first.'); return; } const path = $('rgHeadPath').value.trim(); if (!path) return; try { await rgFetch('/heads/use', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) }); await rgHeadsInfo(); } catch (err) { status('rgHeads', err.message); } };
   HH.rgFetch = rgFetch; HH.rgReady = () => RG.ok;
   $('trInit').addEventListener('change', () => { S_.initChosen = true; });
   $('dataReal').onclick = addRealPseudo; setInterval(() => { const ok = !!(HH.heads && HH.heads.ready()); $('dataReal').disabled = !ok || S_.busy; }, 1500);

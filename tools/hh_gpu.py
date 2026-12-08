@@ -19,16 +19,19 @@ then use Start Colab GPU / Train on remote GPU / Release GPU in Train & test.
 
 `up` provisions the runtime, installs the HarvestHawk GPU server on it, opens a Cloudflare
 HTTPS tunnel and prints its address. With --site (or HH_SITE) it opens HarvestHawk with the
-address already filled in; type the password and click Connect. Keep `up` running while you
+address and access key already filled in and connects by itself. Keep `up` running while you
 train: it shows the training log and keeps the session in use. Ctrl-C asks whether to release
 the GPU.
 
-The password comes from HH_PASSWORD or is asked for (hidden); it is sent to the runtime over
-the CLI's authenticated channel and never written to disk or the repository.
+No password to type: every runtime gets a fresh random access key. The tunnel address is public,
+so the GPU server still requires that key; it travels to the runtime over the CLI's authenticated
+channel and to the browser in the link fragment (helper: over localhost, only to the HarvestHawk
+site), never into the repository.
 """
-import argparse, getpass, hmac, json, threading, os, re, shutil, subprocess, sys, time, urllib.request, webbrowser
+import argparse, json, threading, os, re, secrets, shutil, subprocess, sys, time, urllib.request, webbrowser
 
 SESSION = 'harvesthawk'
+SITE = ['https://harvest-hawk.atkhan.info']
 REPO = 'https://github.com/AmeerTamoorKhan/HarvestHawk'
 DEFAULT_SITE = 'https://harvest-hawk.atkhan.info'
 
@@ -41,6 +44,7 @@ if not os.path.isdir('/content/HarvestHawk'):
 else:
     sh('cd /content/HarvestHawk && git pull -q')
 sh('pip -q install scipy pillow onnx onnxslim "ultralytics>=8.4"')
+os.environ['HH_SITE'] = {site!r}   # the GPU server fetches the published head model from here
 if not os.path.exists('/usr/local/bin/cloudflared'):
     sh('wget -q -O /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 && chmod +x /usr/local/bin/cloudflared')
 sys.path.insert(0, '/content/HarvestHawk/tools')
@@ -161,7 +165,7 @@ def _provision(gpu_type, pw, log=print):
             hint = ' Your Colab sign-in may have expired: run  colab sessions  in Terminal once.' if re.search(r'auth|login|token|credential', txt, re.I) else ''
             raise Fail('Colab could not start the runtime: ' + txt[-600:] + hint)
     log('Installing the HarvestHawk GPU server and opening the tunnel…')
-    r = subprocess.run(['colab', 'exec', '-s', SESSION], input=REMOTE.format(repo=REPO, pw=pw), text=True, capture_output=True)
+    r = subprocess.run(['colab', 'exec', '-s', SESSION], input=REMOTE.format(repo=REPO, pw=pw, site=SITE[0]), text=True, capture_output=True)
     out = r.stdout + r.stderr
     gpu = re.search(r'HH_GPU (.+)', out); url = re.search(r'HH_URL (https://\S+)', out)
     if not url: raise Fail('Could not open the tunnel. Runtime output: ' + out[-800:])
@@ -170,8 +174,7 @@ def _provision(gpu_type, pw, log=print):
 
 
 def up(a):
-    pw = os.environ.get('HH_PASSWORD') or getpass.getpass('HarvestHawk GPU password: ')
-    if len(pw) < 8: sys.exit('Use a password of at least 8 characters.')
+    pw = secrets.token_urlsafe(24); SITE[0] = (a.site or os.environ.get('HH_SITE') or DEFAULT_SITE).split(',')[0].rstrip('/')
     try:
         gname, url = provision(a.gpu, pw, log=lambda m: print(m, flush=True))
     except Fail as e:
@@ -180,11 +183,11 @@ def up(a):
     print('\n' + '=' * 64)
     print(f'GPU:     {gpu.group(1) if gpu else "?"}')
     print(f'Address: {url}')
-    print('Paste it into HarvestHawk → Train & test → Remote GPU, enter the password, Connect.')
+    print('HarvestHawk opens connected (the access key is in the link).')
     print('=' * 64 + '\n', flush=True)
     site = a.site or os.environ.get('HH_SITE') or DEFAULT_SITE
     if site:
-        webbrowser.open(site.rstrip('/') + '/#gpu=' + url)
+        webbrowser.open(site.rstrip('/') + '/#gpu=' + url + '&key=' + pw)
     # follow the server and keep the session in use until Ctrl-C
     seen = 0
     try:
@@ -212,13 +215,23 @@ def status(a):
     print(colab('status', '-s', SESSION, check=False))
 
 
+def release():
+    """stop the HarvestHawk Colab session; returns (ok, message)"""
+    if not shutil.which('colab'): return False, 'Colab CLI not found'
+    out = colab('stop', '-s', SESSION, check=False).strip()
+    for _ in range(10):
+        if not have_session(): return True, 'GPU released — no more Colab compute used.'
+        time.sleep(2)
+    return False, 'Colab did not confirm the release: ' + (out[-300:] or 'no output') + ' — check https://colab.research.google.com (Runtime → Manage sessions).'
+
+
 def down(a):
-    print(colab('stop', '-s', SESSION, check=False).strip() or 'stopped'); print('GPU released.')
+    ok, msg = release(); print(msg)
 
 
 # ------------------------------------------------------------------ local helper for the website
 AGENT_PORT = 8767
-AG = dict(state='off', gpu=None, url=None, msg='', key=None)
+AG = dict(state='off', gpu=None, url=None, msg='', key=None, session=False)
 AG_LOCK = threading.Lock()
 
 
@@ -228,7 +241,7 @@ def agent_job(gpu_type, key):
         with AG_LOCK: AG['msg'] = m
     try:
         name, url = provision(gpu_type, key, log)
-        with AG_LOCK: tmsg = AG['msg']; AG.update(state='up', gpu=name, url=url, msg=f'{name} ready ({tmsg})', key=key)
+        with AG_LOCK: tmsg = AG['msg']; AG.update(state='up', gpu=name, url=url, msg=f'{name} ready ({tmsg})', key=key, session=True)
         print(time.strftime('%H:%M:%S'), 'up', name, url, tmsg, flush=True)
     except Exception as e:
         print(time.strftime('%H:%M:%S'), 'error', e, flush=True)
@@ -249,7 +262,7 @@ def keepalive():
                 with AG_LOCK: AG['url'] = u.group(1)
                 print(time.strftime('%H:%M:%S'), 'tunnel replaced:', u.group(1), flush=True)
             if r.returncode and not have_session():
-                with AG_LOCK: AG.update(state='off', url=None, gpu=None, msg='The Colab runtime ended (Colab session limit or it was released).')
+                with AG_LOCK: AG.update(state='off', url=None, gpu=None, key=None, session=False, msg='The Colab runtime ended (Colab session limit or it was released).')
                 print(time.strftime('%H:%M:%S'), 'runtime ended', flush=True); continue
             if not (st and st.group(1) == 'running'): time.sleep(115)   # idle: light keep-alive every ~2 min
         except subprocess.TimeoutExpired:
@@ -281,33 +294,30 @@ def agent(a):
         def do_OPTIONS(self): self.head(204 if self.origin_ok() else 403)
         def do_GET(self):
             if not self.origin_ok(): return self.js(403, dict(error='this site is not allowed — reinstall the helper with --site <its address>'))
-            if self.path == '/hello': return self.js(200, dict(ok=True, colab=bool(shutil.which('colab')), version=1))
-            if self.path == '/state':
-                with AG_LOCK: d = {k: v for k, v in AG.items() if k != 'key'}
+            if self.path == '/hello': return self.js(200, dict(ok=True, colab=bool(shutil.which('colab')), version=2))
+            if self.path == '/state':   # the key goes only to the allowed HarvestHawk site(s) (CORS + Origin check above)
+                with AG_LOCK: d = dict(AG)
                 return self.js(200, d)
             self.js(404, dict(error='not found'))
         def do_POST(self):
             if not self.origin_ok(): return self.js(403, dict(error='site not allowed'))
             n = int(self.headers.get('Content-Length') or 0); body = json.loads(self.rfile.read(n) or b'{}') if n else {}
-            key = self.headers.get('X-HH-Key', '')
             if self.path == '/up':
-                if len(key) < 8: return self.js(400, dict(error='password must have at least 8 characters'))
                 with AG_LOCK:
                     if AG['state'] == 'starting': return self.js(200, dict(ok=True))
-                    if AG['state'] == 'up' and AG['key'] and not hmac.compare_digest(AG['key'], key): return self.js(401, dict(error='wrong password'))
+                    key = AG['key'] if AG['state'] == 'up' and AG['key'] else secrets.token_urlsafe(24)   # fresh access key per runtime
                     AG.update(state='starting', msg='Starting…', url=None)
                 threading.Thread(target=agent_job, args=(body.get('gpu', 'T4'), key), daemon=True).start()
                 return self.js(200, dict(ok=True))
-            if self.path == '/down':
-                with AG_LOCK:
-                    if AG['state'] == 'up' and AG['key'] and not hmac.compare_digest(AG['key'], key): return self.js(401, dict(error='wrong password'))
-                subprocess.run(['colab', 'stop', '-s', SESSION], capture_output=True)
-                with AG_LOCK: AG.update(state='off', url=None, gpu=None, msg='GPU released.', key=None)
-                return self.js(200, dict(ok=True))
+            if self.path == '/down':   # always allowed: releasing can only save compute
+                ok, msg = release()
+                with AG_LOCK: AG.update(state='off' if ok else AG['state'], url=None if ok else AG['url'], gpu=None if ok else AG['gpu'], msg=msg, key=None if ok else AG['key'], session=not ok)
+                return self.js(200 if ok else 500, dict(ok=ok, msg=msg, error=None if ok else msg))
             self.js(404, dict(error='not found'))
 
+    SITE[0] = sorted(allowed)[0] if allowed else DEFAULT_SITE
     if have_session_safe():
-        AG.update(state='off', msg='A HarvestHawk Colab session exists — press Start to reconnect it.')
+        AG.update(state='off', session=True, msg='A HarvestHawk Colab session is still running — Start reconnects it, Release stops it.')
     threading.Thread(target=keepalive, daemon=True).start()
     print(f'HarvestHawk GPU helper on http://127.0.0.1:{AGENT_PORT} · allowed sites: {", ".join(sorted(allowed)) or "(localhost only)"}', flush=True)
     ThreadingHTTPServer(('127.0.0.1', AGENT_PORT), H).serve_forever()

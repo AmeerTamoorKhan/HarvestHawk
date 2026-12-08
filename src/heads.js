@@ -30,10 +30,9 @@ async function loadHeadModel(bytes, name, persist = true, src = 'user') {
   Object.assign(HEADM, { session, ep, name, mb: bytes.length / 1e6, imgsz: meta.imgsz || 1024, names: meta.names || ['head'], nc: (meta.names || ['head']).length, inName: session.inputNames[0] });
   HEADM.src = src; if (persist) { await headStore('put', bytes); await headStore('src', src + '|' + name); } headUI(); return HEADM;
 }
-function headUI() {
-  const el = $('mHeadInfo'); if (!el) return; const ok = !!HEADM.session;
-  el.textContent = ok ? `${(HEADM.src || '').startsWith('site:') ? 'HarvestHawk head model' : HEADM.name} · ${HEADM.names.join(', ')} · ${HEADM.imgsz} px · ${HEADM.mb.toFixed(0)} MB · ${HEADM.ep === 'webgpu' ? 'GPU (WebGPU)' : 'CPU (WebAssembly — slower)'}${(HEADM.src || '').startsWith('site:') && (HEADM.license || HEADM.credit) ? ' · ' + [HEADM.license, HEADM.credit].filter(Boolean).join(' · ') : ''}` : 'none loaded — matching then uses colour and texture statistics only';
-  $('mHeadClear').hidden = !ok; $('mHeadSave').hidden = !ok; $('mHeadUse').disabled = !ok;
+function headUI(msg) {
+  const el = $('mHeadInfo'); if (!el) return;
+  el.textContent = msg || (HEADM.session ? `Head model: ready · ${HEADM.names.join(', ')} · ${HEADM.imgsz} px · ${HEADM.ep === 'webgpu' ? 'runs on your GPU (WebGPU)' : 'runs on the CPU (WebAssembly — slower)'}${HEADM.license || HEADM.credit ? ' · ' + [HEADM.license, HEADM.credit].filter(Boolean).join(' · ') : ''}` : HEADM.missing ? 'Head model: not published with this site yet — matching uses colour and texture statistics only.' : 'Head model: loading…');
 }
 // ---- inference on one square tile (RGBA, side ≤ imgsz; smaller tiles are padded, never rescaled)
 async function headsInTile(rgba, side, conf = 0.3, iouT = 0.6) {
@@ -141,19 +140,18 @@ function setHeadAtlas(atlas) {
 // published version changes — never over a model the user loaded themselves.
 const HEAD_MANIFEST = 'models/heads.json';
 async function autoHeadModel() {
-  let man; try { const r = await fetch(HEAD_MANIFEST, { cache: 'no-cache' }); if (!r.ok) return; man = await r.json(); } catch { return; }
-  if (!man || !Array.isArray(man.parts) || !man.parts.length) return;
-  const cur = await headStore('src') || ''; const want = 'site:' + man.version;
-  if (cur && !cur.startsWith('site:')) return;                       // the user's own model stays
-  if (cur.startsWith(want + '|') && HEADM.session) { HEADM.license = man.license || ''; HEADM.credit = man.credit || ''; headUI(); return; } // already have this version
-  await new Promise(r => window.requestIdleCallback ? window.requestIdleCallback(r, { timeout: 4000 }) : setTimeout(r, 2500));
+  let man = null; try { const r = await fetch(HEAD_MANIFEST, { cache: 'no-cache' }); if (r.ok) man = await r.json(); } catch { }
+  const onnx = man && (man.onnx || (Array.isArray(man.parts) ? man : null));
+  if (!onnx || !onnx.parts || !onnx.parts.length) { if (!HEADM.session) { HEADM.missing = true; headUI(); } return; }
+  const cur = await headStore('src') || ''; const want = 'site:' + man.version; HEADM.license = man.license || ''; HEADM.credit = man.credit || '';
+  if (cur.startsWith(want + '|') && HEADM.session) { headUI(); return; } // this version is already loaded
   try {
-    const chunks = []; let got = 0; const total = man.bytes || 0; const base = new URL(HEAD_MANIFEST, location.href);
-    for (const p of man.parts) { const r = await fetch(new URL(p, base)); if (!r.ok) throw new Error(p + ': HTTP ' + r.status); const b = new Uint8Array(await r.arrayBuffer()); chunks.push(b); got += b.length; if (!HEADM.session) $('mHeadInfo').textContent = `Downloading HarvestHawk's head model ${Math.round(got / 1e6)}${total ? ' / ' + Math.round(total / 1e6) : ''} MB (once; kept in this browser)…`; }
+    const chunks = []; let got = 0; const total = onnx.bytes || 0; const base = new URL(HEAD_MANIFEST, location.href);
+    for (const p of onnx.parts) { const r = await fetch(new URL(p, base)); if (!r.ok) throw new Error(p + ': HTTP ' + r.status); const b = new Uint8Array(await r.arrayBuffer()); chunks.push(b); got += b.length; headUI(`Head model: downloading ${Math.round(got / 1e6)}${total ? ' / ' + Math.round(total / 1e6) : ''} MB (first visit only)…`); }
     const bytes = new Uint8Array(got); let o = 0; for (const c of chunks) { bytes.set(c, o); o += c.length; }
-    if (man.bytes && bytes.length !== man.bytes) throw new Error('incomplete download');
-    HEADM.license = man.license || ''; HEADM.credit = man.credit || ''; await loadHeadModel(bytes, man.name || 'heads.onnx', true, want);
-  } catch (e) { console.warn('head model download failed', e); if (!HEADM.session) headUI(); }
+    if (total && bytes.length !== total) throw new Error('incomplete download');
+    headUI('Head model: starting…'); await loadHeadModel(bytes, onnx.name || man.name || 'heads.onnx', true, want);
+  } catch (e) { console.warn('head model download failed', e); headUI('Head model: could not load (' + e.message + ') — reload the page to retry.'); }
 }
 // full image, native resolution: tiles with overlap; an instance belongs to the tile whose core holds its centroid
 async function headsOnImage(src, W, H, conf = 0.3, onTile) {
@@ -183,18 +181,14 @@ async function pseudoLabelled(imgs, conf = 0.5, maxTilesPerPhoto = 4, onStep) {
   }
   return out;
 }
-async function saveHeadModel() { const b = await headStore('get'); if (!b) return; await saveFile((HEADM.name || 'heads').replace(/\.onnx$/, '') + '.onnx', new Blob([b], { type: 'application/octet-stream' })); }
+// the site's head model is part of HarvestHawk: it always loads when the page opens (from this browser's copy when
+// the published version has not changed)
 function bindHeads() {
-  $('mHeadFile').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; $('mHeadInfo').textContent = 'Loading ' + f.name + '…'; try { await loadHeadModel(new Uint8Array(await f.arrayBuffer()), f.name); } catch (err) { $('mHeadInfo').textContent = 'Could not load: ' + err.message; } };
-  $('mHeadGpu').onclick = async () => {
-    if (!window.HH.rgFetch || !window.HH.rgReady || !window.HH.rgReady()) { $('mHeadInfo').textContent = 'Connect the remote GPU first (Train & test → Remote GPU), with your head model set in the Colab notebook (cell 2b) or uploaded there.'; return; }
-    $('mHeadInfo').textContent = 'Exporting your head model to ONNX on the GPU and downloading it (about 90 MB)…';
-    try { const info = await (await window.HH.rgFetch('/heads/info')).json(); if (!info.available) throw new Error('the GPU has no head model — set HEADS_PT in the Colab notebook (cell 2b) or upload the .pt in Train & test');
-      const b = new Uint8Array(await (await window.HH.rgFetch('/heads/onnx')).arrayBuffer()); await loadHeadModel(b, info.name.replace(/\.pt$/, '.onnx')); } catch (err) { $('mHeadInfo').textContent = 'Could not get it: ' + err.message; }
-  };
-  $('mHeadClear').onclick = async () => { HEADM.session = null; await headStore('del'); await headStore('src', 'user|removed'); setHeadAtlas(null); headUI(); };
-  $('mHeadSave').onclick = saveHeadModel;
-  bindR('mHeadUse', 'headUse');
-  headUI(); (async () => { const b = await headStore('get'); const src = (await headStore('src')) || ''; if (b && b.length > 1e5) { try { $('mHeadInfo').textContent = 'Loading the head model…'; await loadHeadModel(b, src.split('|')[1] || 'saved head model', false, src.split('|')[0] || 'user'); } catch (e) { console.warn(e); headUI(); } } await autoHeadModel(); })();
+  view.headUse = true; headUI();
+  (async () => {
+    const b = await headStore('get'); const src = (await headStore('src')) || '';
+    if (b && b.length > 1e5 && src.startsWith('site:')) { try { await loadHeadModel(b, src.split('|')[1] || 'heads.onnx', false, src.split('|')[0]); } catch (e) { console.warn(e); } }
+    await autoHeadModel();
+  })();
   window.HH = Object.assign(window.HH || {}, { heads: { ready: () => !!HEADM.session, info: () => ({ name: HEADM.name, imgsz: HEADM.imgsz, ep: HEADM.ep, src: HEADM.src }), onImage: headsOnImage, pseudo: pseudoLabelled, photos: () => realImgs.filter(r => r.gsd) } });
 }
