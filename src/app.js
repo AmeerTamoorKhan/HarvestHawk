@@ -22,7 +22,7 @@ const SHORT = { winter_wheat: 'W-wheat', spring_wheat: 'S-wheat', winter_barley:
 const gcfg = S.deepMerge(S.DEFAULTS, {}); // global (weather, site) config
 const view = {
   rows: 4, cols: 5, plotX: 3, plotZ: 1.5, pathX: 0.5, pathZ: 1.0, design: 'diverse', designSeed: 11,
-  hour: 12.5, windScale: 1, matchCrop: 'winter_wheat', matchSpread: 6, matchGsd: 1.5, cloudOverride: null, expoGain: 1, headTint: [1, 1, 1], plantTint: [1, 1, 1], soilTint: [1, 1, 1], precip: true, shadows: true, quality: 'bal', lod0: 5, lod1: 80, dynRes: false,
+  hour: 12.5, windScale: 1, lean: 1, matchCrop: 'winter_wheat', matchSpread: 6, matchGsd: 1.5, cloudOverride: null, expoGain: 1, headTint: [1, 1, 1], plantTint: [1, 1, 1], soilTint: [1, 1, 1], precip: true, shadows: true, quality: 'bal', lod0: 5, lod1: 80, dynRes: false,
   camMode: 'orbit', pip: true,
   // drone & camera
   hfov: 60, gimbal: -90, capW: 1920, capH: 1440, tile: 640, alt: 3.5, speed: 2.5, overlapF: 0.7, overlapS: 0.6, area: 'all', fast: false, exAwns: false, exMinPx: 15, randHour: false,
@@ -548,7 +548,16 @@ function buildPlot(p) {
         const bx = ox + pl.x + Math.cos(az) * off, bz = oz + pl.z + Math.sin(az) * off;
         let lean = (3 + 9 * pl.lean * pl.lean + (k ? 5 + k * 2 : 0) + 6 * ((seed * 19.7) % 1)) * DEG;
         if (b < 31 && k > 0) lean += (crop.winter ? 30 : 16) * DEG * (1 - sstep(28, 33, b));
-        const leanAz = k === 0 ? pl.leanAz : az;
+        let leanAz = k === 0 ? pl.leanAz : az;
+        // From heading on, real culms lean under the ear's weight and wind: most 10–35° from vertical, a fair share
+        // 40–75°, and border rows bend out over the path — so from above many ears are seen side-on, not tip-first.
+        if (b >= 45 && view.lean > 0) {
+          const hk = sstep(45, 65, b) * view.lean, u = (seed * 61.7 + pl.s2 * 0.37) % 1;
+          let zen = (10 + 28 * u * u + (u > 0.7 ? 38 * (u - 0.7) / 0.3 : 0)) * DEG;
+          const dx = p.Lx / 2 - Math.abs(pl.x), dz = p.Lz / 2 - Math.abs(pl.z), edgeK = 1 - sstep(0.02, 0.35, Math.min(dx, dz));
+          if (edgeK > 0) { const out = dz < dx ? (pl.z > 0 ? Math.PI / 2 : -Math.PI / 2) : (pl.x > 0 ? 0 : Math.PI); leanAz = Math.atan2(lerp(Math.sin(leanAz), Math.sin(out), edgeK), lerp(Math.cos(leanAz), Math.cos(out), edgeK)); zen += 28 * DEG * edgeK; }
+          lean = Math.min(78 * DEG, lerp(lean, Math.max(lean, zen), Math.min(1, hk)) + Math.max(0, hk - 1) * 12 * DEG);
+        }
         let lx = Math.sin(lean) * Math.cos(leanAz) + Math.sin(windLean * Math.min(1, Htot)) * Math.cos(wdir);
         let lz = Math.sin(lean) * Math.sin(leanAz) + Math.sin(windLean * Math.min(1, Htot)) * Math.sin(wdir);
         if (lodgedP && b >= 45) { const la = d.lodgeDir + (pl.lodN - 0.5) * 0.9; const ang = (62 + 22 * pl.s2) * DEG; lx = Math.sin(ang) * Math.cos(la); lz = Math.sin(ang) * Math.sin(la); }
@@ -565,7 +574,7 @@ function buildPlot(p) {
         if (isEar && (b >= 49.5 || (crop.cls === 'barley' && b >= 47))) {
           const hb = b >= 51 ? stemTop : Hc; P.set(bx, 0, bz).addScaledVector(DIR, hb);
           const nodBase = crop.cls === 'barley' ? 25 * sstep(55, 65, b) + 85 * sstep(72, 89, b) : crop.cls === 'rye' ? 12 + 28 * sstep(70, 89, b) : crop.cls === 'triticale' ? 8 + 25 * sstep(70, 89, b) : 6 + 10 * ((seed * 7.7) % 1) + 14 * sstep(75, 90, b);
-          const nod = nodBase * sp.nod * (0.7 + 0.6 * ((seed * 13.1) % 1)) * DEG * (b >= 51 ? 1 : 0.2);
+          const nod = (nodBase * sp.nod * (0.7 + 0.6 * ((seed * 13.1) % 1)) * DEG + 0.35 * lean * Math.min(1.5, view.lean) * sstep(55, 70, b)) * (b >= 51 ? 1 : 0.2);
           const nodAz = Math.atan2(DIR.z, DIR.x) + ((seed * 17.3) % 1 - 0.5) * 1.6; AX.set(-Math.sin(nodAz), 0, Math.cos(nodAz)); Q2.setFromAxisAngle(AX, -nod); Q3.setFromAxisAngle(UP, (seed * 29.1) % 1 * TAU);
           const qh = Q2.clone().multiply(Q).multiply(Q3);
           mixC(hc, headG, midRipe, sstep(73, 82, b)); mixC(hc, hc, ripeC, sstep(80, 89, b) * (1 + 0.2 * stressLocal)); if (nStress > 0.3) mixC(hc, hc, chlor, (nStress - 0.3) * 0.5); if (infected) mixC(hc, hc, midRipe, 0.25); hc.multiplyScalar(0.92 + 0.16 * ((seed * 23.7) % 1));
@@ -1128,6 +1137,7 @@ const SCHEMA = [
   ['scene', 'Scene', [
     { o: V, k: 'hour', t: 'range', l: 'Time of day', min: 4, max: 21, step: 0.25, u: 'h', live: 'env' },
     { o: V, k: 'windScale', t: 'range', l: 'Wind motion', min: 0, max: 2.5, step: 0.05, u: '×', live: 'env' },
+    { o: V, k: 'lean', t: 'range', l: 'Culm & ear lean (from heading)', min: 0, max: 2, step: 0.05, u: '×', live: 'geo' },
     { o: V, k: 'precip', t: 'check', l: 'Show rain', live: 'env' }, { o: V, k: 'shadows', t: 'check', l: 'Shadows', live: 'lod' }, { o: V, k: 'dynRes', t: 'check', l: 'Adaptive resolution (keeps it smooth)' },
     { o: V, k: 'quality', t: 'select', l: 'Render quality', opts: () => [['perf', 'Performance (laptop)'], ['bal', 'Balanced'], ['max', 'Maximum (strong GPU)']], live: 'q' },
     { o: V, k: 'lod0', t: 'range', l: 'Full-detail radius', min: 2, max: 30, step: 1, u: 'm', live: 'lod' },
@@ -1155,7 +1165,7 @@ function buildControls() {
         if (it.o === G) { if (it.k === 'seed') for (const p of plots) p.layout = buildLayout(p); if (it.k === 'soil') soilTexKey = ''; scheduleGlobal(); }
         else if (it.o === PL) { if (it.k === 'crop') { buildPlotList(); } schedulePlot(); }
         else if (it.live === 'q') { const Qs = { perf: [3, 80], bal: [5, 80], max: [12, 80] }[v]; view.lod0 = Qs[0]; view.lod1 = Qs[1]; ctrlRefresh.forEach(f => f()); }
-        else if (it.live === 'env') updateEnvironment(); else if (it.live === 'lod') { for (const p of plots) applyLOD(p, p.lod, true); updateEnvironment(); }
+        else if (it.live === 'geo') markAllDirty(); else if (it.live === 'env') updateEnvironment(); else if (it.live === 'lod') { for (const p of plots) applyLOD(p, p.lod, true); updateEnvironment(); }
       };
       inp.addEventListener(it.t === 'range' || it.t === 'md' ? 'input' : 'change', onChange);
       if (it.t === 'check') { row.classList.add('chk'); row.append(name, inp); } else if (it.t === 'select') row.append(name, inp); else row.append(name, val, inp);
@@ -1386,4 +1396,4 @@ function setTab(t) {
 document.querySelectorAll('[data-tab-btn]').forEach(b => b.onclick = () => setTab(b.dataset.tabBtn));
 window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (['train', 'docs'].includes(h)) setTab(h); });
 { const h = location.hash.slice(1); if (/^gpu=/.test(h)) window.__hhGpu = h; setTab(['train', 'docs'].includes(h) ? h : /^gpu=/.test(h) ? 'train' : 'sim'); }
-window.__fs = { setTab, loadReal, runMatch, realImgs, captureImpostor, frame, dcamPose, showMission, view, gcfg, plots, D, camera, renderer, scene, setDay, setCamMode, selectPlot, runMission, capture, flushAll, buildField, dataset, takeoff, downloadDataset, renderOnce: () => { scheduler(1e9); updateShadowCam(); renderer.render(scene, camera); }, get gIdx() { return gIdx; }, controls };
+window.__fs = { getW: () => W, markAllDirty, setTab, loadReal, runMatch, realImgs, captureImpostor, frame, dcamPose, showMission, view, gcfg, plots, D, camera, renderer, scene, setDay, setCamMode, selectPlot, runMission, capture, flushAll, buildField, dataset, takeoff, downloadDataset, renderOnce: () => { scheduler(1e9); updateShadowCam(); renderer.render(scene, camera); }, get gIdx() { return gIdx; }, controls };

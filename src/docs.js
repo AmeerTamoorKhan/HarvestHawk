@@ -82,6 +82,7 @@
     { id: 'scene', title: 'Simulator · Scene and views', rows: [
       ['Time of day', '4–21 h', 'Sun position (computed from latitude and date).'],
       ['Wind motion', '0–2.5×', 'Visual sway amplitude only (does not change the crop model).'],
+      ['Culm & ear lean (from heading)', '0–2× · default 1', 'From heading on (BBCH 45–65), culms lean under the ear’s weight and wind as in real plots: most 10–35° from vertical, about a third 40–75°, and border rows bend outward over the path; ears nod further on leaning culms. Seen from a drone, many ears are then side-on instead of tip-first. 0 = upright culms; raise it for windy or heavy-eared crops. Affects the image only, not the crop model.'],
       ['Show rain', 'on/off', 'Rain streaks on rainy days.'],
       ['Shadows', 'on/off', 'Sun shadows. Captured photos always use high-resolution shadows when this is on.'],
       ['Render quality', 'Performance · Balanced · Maximum', 'Presets for the two detail radii below.'],
