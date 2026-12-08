@@ -176,6 +176,12 @@ class H(BaseHTTPRequestHandler):
             os.makedirs(WORK, exist_ok=True); fp = os.path.join(WORK, 'dataset.zip.part')
             if part == 0 and os.path.exists(fp): os.remove(fp)
             size = os.path.getsize(fp) if os.path.exists(fp) else 0
+            if 'offset' in q:  # resumable: a retried chunk replaces whatever of it arrived before
+                off = int(q['offset'][0])
+                if size < off: return self.reply(409, dict(error=f'upload gap: server has {size} bytes, chunk starts at {off} — restart the upload', size=size))
+                if size > off:
+                    with open(fp, 'r+b') as f: f.truncate(off)
+                    size = off
             if size + n > MAX_UPLOAD: return self.reply(413, dict(error='dataset too large'))
             with open(fp, 'ab') as f:
                 left = n

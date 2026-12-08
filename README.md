@@ -38,7 +38,7 @@ It simulates wheat, barley, rye and triticale plot by plant, using a daily proce
   - renders that crop through the season and estimates the growth stage (BBCH) of each photo, using robust cues (visible ears, yellowing, bare soil) and nearest-match image statistics
   - matches lighting (sunny or overcast), exposure, and canopy, ear and soil colour balance
   - finds the ground resolution of every photo: from its metadata (DJI RelativeAltitude + calibrated or 35 mm-equivalent focal length), else from the camera and altitude or mm/px you enter (you are asked when a photo has no altitude), else estimated from the image content against renders of the matched crop at 0.25–8 mm/px (canopy texture spectrum + ear-ridge scale; about ±25 %)
-  - flies the simulated survey at the real altitude (when known, within 1.5–15 m) with the FOV that gives the same mm/px, so ears have the same size in pixels; Train & test reuses the same per-photo value for photos without metadata
+  - groups your photos by flight altitude and flies one simulated survey per altitude: real sensor frame and FOV, real altitude (1.5–15 m in the simulator, else the same resolution at the ears), random native-resolution windows of the frame, and the blur, noise and JPEG quality measured on that group's photos; Train & test resamples every image (simulated and real) to one common resolution at the ears (`gsd_canopy_mm`), so models trained on mixed altitudes see ears at one size
   - rebuilds the trial as all-matched-crop plots with varied treatments and sowing dates, then sets a survey campaign over the estimated stage window
 
   A side-by-side image and a statistics table show how close the match is.

@@ -25,7 +25,7 @@ const view = {
   hour: 12.5, windScale: 1, lean: 1, matchCrop: 'winter_wheat', matchSpread: 6, matchGsd: 1.5, matchGsdMode: 'auto', matchCam: 'mavic3', matchAlt: 10, realGsd: null, realAlt: null, simGsd: null, cloudOverride: null, expoGain: 1, headTint: [1, 1, 1], plantTint: [1, 1, 1], soilTint: [1, 1, 1], precip: true, shadows: true, quality: 'bal', lod0: 5, lod1: 80, dynRes: false,
   camMode: 'orbit', pip: true,
   // drone & camera
-  hfov: 60, gimbal: -90, capW: 1920, capH: 1440, tile: 640, alt: 3.5, speed: 2.5, overlapF: 0.7, overlapS: 0.6, area: 'all', fast: false, exAwns: false, exMinPx: 15, maskSS: 2, maskCloseMM: 6, randHour: false,
+  hfov: 60, gimbal: -90, capW: 1920, capH: 1440, tile: 640, alt: 3.5, speed: 2.5, overlapF: 0.7, overlapS: 0.6, area: 'all', fast: false, exAwns: false, exMinPx: 15, maskSS: 2, maskCloseMM: 6, frameW: 0, frameH: 0, winPerShot: 2, q: { blur: 0, noise: 0, jpeg: 0 }, altGroups: [], realCanopyH: null, randHour: false,
   campFrom: 0, campTo: 0, campEvery: 7
 };
 let W = null; // season weather
@@ -756,11 +756,15 @@ function dcamPose(cam = dcam) {
   const qy = new THREE.Quaternion().setFromAxisAngle(UP, D.yaw);
   cam.position.copy(D.pos).add(new THREE.Vector3(0.1, -0.06, 0).applyQuaternion(qy));
   cam.quaternion.setFromEuler(new THREE.Euler(view.gimbal * DEG, D.yaw - Math.PI / 2, 0, 'YXZ'));
-  cam.fov = vfov(); cam.aspect = view.capW / view.capH; cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+  cam.clearViewOffset(); cam.fov = vfov(); cam.aspect = camW() / camH(); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
   return cam;
 }
-function vfov() { return 2 * Math.atan(Math.tan(view.hfov * DEG / 2) * view.capH / view.capW) / DEG; }
-function footprint(alt) { const w = 2 * alt * Math.tan(view.hfov * DEG / 2); return { w, h: w * view.capH / view.capW }; }
+// The drone camera is either the capture size itself, or — when matched to real photos — the full real sensor frame
+// (view.frameW × frameH px, real FOV), of which each capture renders capW × capH windows at native resolution.
+function camW() { return view.frameW > 0 ? view.frameW : view.capW; }
+function camH() { return view.frameW > 0 ? view.frameH : view.capH; }
+function vfov() { return 2 * Math.atan(Math.tan(view.hfov * DEG / 2) * camH() / camW()) / DEG; }
+function footprint(alt) { const w = 2 * alt * Math.tan(view.hfov * DEG / 2); return { w, h: w * camH() / camW() }; }
 function dcamFocus() { const p = D.pos.clone(); if (view.gimbal < -60) { p.y = D.pos.y; return p; } const f = new THREE.Vector3(0, 0, -1).applyQuaternion(dcam.quaternion); const t = D.pos.y / Math.max(0.2, -f.y); return D.pos.clone().addScaledVector(f, Math.min(t, 15)).setY(D.pos.y); }
 function minAltAt(x, z) { let h = 0.11; for (const p of plots) if (Math.abs(x - p.cx) < p.Lx / 2 + 0.3 && Math.abs(z - p.cz) < p.Lz / 2 + 0.3) { const d = plotDay(p); if (d) h = Math.max(h, d.height + 0.45); } return h; }
 const keys = {};
@@ -814,8 +818,10 @@ function showMission() {
   const m = planMission(); const pts = [padPos.clone().setY(0.15), padPos.clone().setY(view.alt), ...m.wps.map(w => w.p), padPos.clone().setY(view.alt)];
   pathLine.geometry.dispose(); pathLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);
   wpPts.geometry.dispose(); wpPts.geometry = new THREE.BufferGeometry().setFromPoints(m.wps.map(w => w.p));
-  const gsd = m.fp.w / view.capW * 1000;
-  $('misInfo').textContent = `${m.wps.length} photos · ${m.nL} lines · footprint ${fmt(m.fp.w, 2)} × ${fmt(m.fp.h, 2)} m · GSD ${fmt(gsd, 2)} mm/px · line spacing ${fmt(m.lineSp, 2)} m`;
+  const gsd = m.fp.w / camW() * 1000;
+  const fr = view.frameW > 0 ? ` · real-camera frame ${view.frameW}×${view.frameH}, ${view.winPerShot} window${view.winPerShot > 1 ? 's' : ''} of ${view.capW}×${view.capH} per photo` : '';
+  const q = view.q.blur || view.q.noise || view.q.jpeg ? ` · blur ${view.q.blur} px, noise ${view.q.noise}, JPEG ${view.q.jpeg || 'none'}` : '';
+  $('misInfo').textContent = `${m.wps.length} photos · ${m.nL} lines · footprint ${fmt(m.fp.w, 2)} × ${fmt(m.fp.h, 2)} m · GSD ${fmt(gsd, 2)} mm/px · line spacing ${fmt(m.lineSp, 2)} m${fr}${q}`;
   return m;
 }
 async function runMission(opts = {}) {
@@ -830,7 +836,7 @@ async function runMission(opts = {}) {
       else { await flyTo(w.p, view.speed, { yaw: w.yaw }); await wait(250); }
       if (D.abort) break;
       $('misProg').textContent = `Photo ${k + 1} / ${m.wps.length}${opts.label ? ' · ' + opts.label : ''}`;
-      await capture({ wp: k, line: w.line, shot: w.shot, mission: missionNo });
+      await capture({ wp: k, line: w.line, shot: w.shot, mission: missionNo, group: view.curGroup || null });
       if (fast) await wait(0);
     }
   } catch (e) { console.error(e); setStatus('Mission error: ' + e.message); }
@@ -843,7 +849,7 @@ let missionNo = 1;
 async function runCampaign() {
   if (D.busy) return; const from = view.campFrom, to = view.campTo, step = Math.max(1, view.campEvery);
   const g0 = gIdx; D.campaign = true;
-  for (let g = from; g <= to; g += step) { if (D.abort) break; setDay(g); flushAll(); await runMission({ fast: true, label: dateStr(W[g].date) }); }
+  for (let g = from; g <= to; g += step) { if (D.abort) break; setDay(g); flushAll(); await runMission({ fast: true, label: (D.campLabel ? D.campLabel + ' · ' : '') + dateStr(W[g].date) }); }
   D.campaign = false; setDay(g0);
 }
 
@@ -902,7 +908,7 @@ function renderRGB(cam, Wd, Hd) {
   const c = CAPC; if (c.width !== Wd || c.height !== Hd) { c.width = Wd; c.height = Hd; } const g2 = c.getContext('2d', { willReadFrequently: true }); g2.clearRect(0, 0, Wd, Hd); g2.drawImage(renderer.domElement, 0, 0, Wd, Hd);
   renderer.setPixelRatio(pr); renderer.setSize(old.x, old.y, false); return c;
 }
-function updateShadowCamAt(cam) { shadowDirty(); _lastSh.set(1e9, 0, 0); const f = cam.position; const half = Math.max(4, footprint(Math.max(1, f.y)).w * 0.75); Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half }); sun.shadow.camera.updateProjectionMatrix(); sun.target.position.set(f.x, 0, f.z); sun.position.copy(sunDir).multiplyScalar(30).add(sun.target.position); }
+function updateShadowCamAt(cam) { shadowDirty(); _lastSh.set(1e9, 0, 0); const c0 = groundHit(cam, 0, 0); const f = c0 || cam.position; let half = Math.max(4, footprint(Math.max(1, cam.position.y)).w * 0.75); if (c0) { const ds = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => groundHit(cam, x, y)).filter(Boolean).map(g => Math.hypot(g.x - f.x, g.z - f.z)); if (ds.length === 4) half = clamp(Math.max(...ds) * 1.15, 4, 40); } Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half }); sun.shadow.camera.updateProjectionMatrix(); sun.target.position.set(f.x, 0, f.z); sun.position.copy(sunDir).multiplyScalar(30).add(sun.target.position); }
 // Ear labels. Three steps give clean, annotator-style instance masks that line up with the anti-aliased RGB:
 // 1. heads are drawn as their smooth envelope (earEnvelope), not as individual spikelets;
 // 2. the ID buffer is rendered at view.maskSS× and reduced by per-pixel majority vote (no MSAA blending of IDs);
@@ -988,21 +994,59 @@ const canvasPng = (c) => new Promise(res => c.toBlob(res, 'image/png'));
 async function encodeRGB(img, x0, y0, Wd, Hd, fullW) { const rgb = new Uint8Array(Wd * Hd * 3); for (let y = 0; y < Hd; y++) for (let x = 0; x < Wd; x++) { const s = ((y0 + y) * fullW + x0 + x) * 4, t = (y * Wd + x) * 3; rgb[t] = img[s]; rgb[t + 1] = img[s + 1]; rgb[t + 2] = img[s + 2]; } return pngRGB(Wd, Hd, rgb); }
 const MEM_LIMIT = 1.2e9; // bytes of captures kept in memory when disk storage is unavailable
 function memBytes() { let b = 0; for (const r of dataset) if (!r.key) b += r.rgb.size + r.sem.size + r.ins.size; return b; }
+function canopyAt(x, z) { for (const p of plots) if (Math.abs(x - p.cx) <= p.Lx / 2 && Math.abs(z - p.cz) <= p.Lz / 2) { const d = plotDay(p); return d && d.bbch >= 10 ? d.height : 0; } return 0; }
+function groundHit(cam, ndcX, ndcY) { const v = new THREE.Vector3(ndcX, ndcY, 0.5).unproject(cam).sub(cam.position).normalize(); if (v.y > -1e-3) return null; const t = -cam.position.y / v.y; return cam.position.clone().addScaledVector(v, t); }
+// random capW × capH windows of the full frame whose centre looks at the trial (real photos are cut the same way)
+function pickWindows(cam, n) {
+  const fw = view.frameW, fh = view.frameH, cw = Math.min(view.capW, fw), ch = Math.min(view.capH, fh); const a = missionArea(), out = [];
+  for (let k = 0; k < n; k++) { let best = null;
+    for (let t = 0; t < 24; t++) { const x = Math.round(Math.random() * (fw - cw)), y = Math.round(Math.random() * (fh - ch)); const g = groundHit(cam, (x + cw / 2) / fw * 2 - 1, 1 - (y + ch / 2) / fh * 2); best = { x, y, w: cw, h: ch }; if (g && g.x > a.x0 && g.x < a.x1 && g.z > a.z0 && g.z < a.z1) break; }
+    out.push(best); }
+  return out;
+}
+// Photographic degradation measured on the user's photos (view.q): Gaussian blur (σ px), sensor noise (σ in 8-bit
+// levels) and a JPEG round-trip at the same quality, so simulated pixels carry the same softness and artefacts.
+const QCAN = document.createElement('canvas');
+async function degrade(d, W, H, q) {
+  if (q.blur > 0.05) { const r = Math.ceil(q.blur * 3), k = []; let ks = 0; for (let i = -r; i <= r; i++) { const v = Math.exp(-0.5 * (i / q.blur) ** 2); k.push(v); ks += v; } for (let i = 0; i < k.length; i++) k[i] /= ks;
+    const tmp = new Float32Array(W * H * 3);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) for (let c = 0; c < 3; c++) { let a = 0; for (let i = -r; i <= r; i++) a += k[i + r] * d[(y * W + clamp(x + i, 0, W - 1)) * 4 + c]; tmp[(y * W + x) * 3 + c] = a; }
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) for (let c = 0; c < 3; c++) { let a = 0; for (let i = -r; i <= r; i++) a += k[i + r] * tmp[(clamp(y + i, 0, H - 1) * W + x) * 3 + c]; d[(y * W + x) * 4 + c] = a; } }
+  if (q.noise > 0.05) for (let i = 0; i < W * H; i++) { const n = gaussR() * q.noise; for (let c = 0; c < 3; c++) d[i * 4 + c] = clamp(d[i * 4 + c] + n * 0.6 + gaussR() * q.noise * 0.55, 0, 255); }
+  if (q.jpeg > 0 && q.jpeg < 100) { QCAN.width = W; QCAN.height = H; const g = QCAN.getContext('2d', { willReadFrequently: true }); g.putImageData(new ImageData(d, W, H), 0, 0);
+    const b = await new Promise(res => QCAN.toBlob(res, 'image/jpeg', q.jpeg / 100)); if (b) { const bm = await createImageBitmap(b); g.drawImage(bm, 0, 0); bm.close && bm.close(); d.set(g.getImageData(0, 0, W, H).data); } }
+}
+function gaussR() { let u = 0; while (!u) u = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(TAU * Math.random()); }
 async function capture(extra = {}) {
   const t0 = performance.now();
   if (!STORE.dir && memBytes() > MEM_LIMIT) throw new Error(`memory full (${(memBytes() / 1e9).toFixed(1)} GB of captures held in this tab because this page cannot use disk storage). Download the dataset or train now, then Clear — or use https://harvest-hawk.atkhan.info in Chrome, where captures go to disk`);
-  const Wd = view.capW, Hd = view.capH; const cam = dcamPose(new THREE.PerspectiveCamera());
   if (view.randHour) { view.hour = 8 + Math.random() * 9; updateEnvironment(); }
-  prepareCapture(cam); const restore = hideForCapture();
+  const cam = dcamPose(new THREE.PerspectiveCamera());
+  const wins = view.frameW > 0 ? pickWindows(cam, Math.max(1, view.winPerShot)) : [null];
+  for (let wi = 0; wi < wins.length; wi++) {
+    const win = wins[wi];
+    if (win) cam.setViewOffset(view.frameW, view.frameH, win.x, win.y, win.w, win.h); else cam.clearViewOffset();
+    cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+    await captureView(cam, extra, win, wins.length > 1 ? wi : -1);
+  }
+  snapPlotTruth(); if (STORE.dir) storeWrite('_truth.json', JSON.stringify([...truth])).catch(() => { });
+  flash(); updateDatasetUI(); D.lastCapMs = performance.now() - t0;
+}
+async function captureView(cam, extra, win, wi) {
+  const Wd = win ? win.w : view.capW, Hd = win ? win.h : view.capH;
   U.uTime.value += 0.3 + Math.random();
-  const gsd = footprint(Math.max(0.05, cam.position.y)).w / Wd * 1000;
-  const rgbC = renderRGB(cam, Wd, Hd); const ids = renderMaskPixels(cam, Wd, Hd, gsd); restore();
+  prepareCapture(cam); const restore = hideForCapture();
+  const gsd = footprint(Math.max(0.05, cam.position.y)).w / camW() * 1000;
+  const gc = groundHit(cam, 0, 0) || cam.position; const hC = canopyAt(gc.x, gc.z); const gsdC = gsd * Math.max(0.05, cam.position.y - hC) / Math.max(0.05, cam.position.y);
+  const rgbC = renderRGB(cam, Wd, Hd); const ids = renderMaskPixels(cam, Wd, Hd, gsdC); restore();
   const img = rgbC.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, Wd, Hd).data;
-  const w = wday(); const base = `${ymd(w.date)}_m${String(extra.mission ?? 0).padStart(2, '0')}_wp${String(extra.wp ?? dataset.length).padStart(3, '0')}`;
+  await degrade(img, Wd, Hd, view.q);
+  const w = wday(); const grp = extra.group ? `_a${extra.group.alt.toFixed(1).replace('.', 'p')}` : '';
+  const base = `${ymd(w.date)}${grp}_m${String(extra.mission ?? 0).padStart(2, '0')}_wp${String(extra.wp ?? dataset.length).padStart(3, '0')}${wi >= 0 ? '_w' + wi : ''}`;
   const tiles = []; const T = view.tile;
   if (T && T < Wd) { for (let ty = 0; ty + T <= Hd; ty += T) for (let tx = 0; tx + T <= Wd; tx += T) tiles.push([tx, ty, T, T, `${base}_patch_${ty / T}_${tx / T}`]); }
   else tiles.push([0, 0, Wd, Hd, base]);
-  const fy = Hd / 2 / Math.tan(cam.fov / 2 * DEG);
+  const vf = vfov(); const fy = camH() / 2 / Math.tan(vf / 2 * DEG); const ox = win ? win.x : 0, oy = win ? win.y : 0;
   for (const [tx, ty, tw, th, name] of tiles) {
     const sub = new Uint32Array(tw * th); for (let y = 0; y < th; y++) sub.set(ids.subarray((ty + y) * Wd + tx, (ty + y) * Wd + tx + tw), y * tw);
     const keep = analyseIds(sub, tw, th, view.exMinPx);
@@ -1011,13 +1055,14 @@ async function capture(extra = {}) {
     const anns = [...keep.values()].map(s => { const pi = plotOfId(s.id); const cls = LABELS[S.CROPS[plots[pi].over.crop].cls]; return { category_id: cls.id, plot: plots[pi].name, instance_color: s.id, bbox: [s.x0, s.y0, s.x1 - s.x0 + 1, s.y1 - s.y0 + 1], area: s.area, iscrowd: 0, segmentation: { size: [th, tw], counts: s.rle } }; });
     const plotsIn = [...new Set(anns.map(a => a.plot))];
     const meta = { file: name + '.png', width: tw, height: th, tile: tiles.length > 1 ? { x: tx, y: ty, full_width: Wd, full_height: Hd } : null, date: ymd(w.date), hour: +view.hour.toFixed(2), mission: extra.mission ?? null, waypoint: extra.wp ?? null,
+      frame: win ? { width: view.frameW, height: view.frameH, x: win.x, y: win.y } : null,
+      flight_group: extra.group ? { altitude_m: extra.group.alt, real_gsd_ground_mm: +extra.group.gsd.toFixed(3), real_images: extra.group.n } : null,
+      quality: { blur_px: view.q.blur, noise: view.q.noise, jpeg: view.q.jpeg },
       drone: { position: D.pos.toArray().map(v => +v.toFixed(3)), yaw_deg: +(D.yaw / DEG).toFixed(2), gimbal_pitch_deg: view.gimbal, altitude_agl_m: +D.pos.y.toFixed(3) },
-      camera: { hfov_deg: view.hfov, vfov_deg: +cam.fov.toFixed(3), fx: +fy.toFixed(3), fy: +fy.toFixed(3), cx: Wd / 2 - tx, cy: Hd / 2 - ty, gsd_ground_mm: +gsd.toFixed(3), position: cam.position.toArray().map(v => +v.toFixed(4)), quaternion: cam.quaternion.toArray().map(v => +v.toFixed(5)) },
+      camera: { hfov_deg: view.hfov, vfov_deg: +vf.toFixed(3), fx: +fy.toFixed(3), fy: +fy.toFixed(3), cx: camW() / 2 - ox - tx, cy: camH() / 2 - oy - ty, gsd_ground_mm: +gsd.toFixed(3), gsd_canopy_mm: +gsdC.toFixed(3), canopy_height_m: +hC.toFixed(3), position: cam.position.toArray().map(v => +v.toFixed(4)), quaternion: cam.quaternion.toArray().map(v => +v.toFixed(5)) },
       weather: { T: +w.T.toFixed(1), rain_mm: +w.rain.toFixed(1), wind_ms: +w.wind.toFixed(1), cloud: +w.cloud.toFixed(2) }, ears_in_image: anns.length, plots_in_view: plotsIn };
     dataset.push(await persist({ name, rgb: await encodeRGB(img, tx, ty, tw, th, Wd) || await canvasPng(rgbC), sem: await pngRGB(tw, th, sem), ins: await pngRGB(tw, th, ins), meta, anns, g: gIdx }));
   }
-  snapPlotTruth(); if (STORE.dir) storeWrite('_truth.json', JSON.stringify([...truth])).catch(() => { });
-  flash(); updateDatasetUI(); D.lastCapMs = performance.now() - t0;
 }
 const truth = new Map(); // key date|plot -> row
 function snapPlotTruth() {
@@ -1296,7 +1341,7 @@ pipScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMa
 let pipN = 0;
 function renderPip() {
   // drone feed: re-rendered into a small target every 4th frame, blitted to the corner every frame
-  const r = canvas.getBoundingClientRect(); const pw = Math.min(340, r.width * 0.32), ph = pw * view.capH / view.capW; const pad_ = 12, yb = pad_ + 22;
+  const r = canvas.getBoundingClientRect(); const pw = Math.min(340, r.width * 0.32), ph = pw * camH() / camW(); const pad_ = 12, yb = pad_ + 22;
   if (pipN++ % 4 === 0) { const cam = dcamPose(); const restore = hideForCapture(); renderer.setRenderTarget(pipRT); renderer.render(scene, cam); renderer.setRenderTarget(null); restore(); }
   renderer.autoClear = false; renderer.setScissorTest(true); const x = r.width - pw - pad_; renderer.setScissor(x, yb, pw, ph); renderer.setViewport(x, yb, pw, ph); renderer.render(pipScene, pipCam);
   renderer.setScissorTest(false); renderer.setViewport(0, 0, r.width, r.height); renderer.autoClear = true;
@@ -1307,7 +1352,7 @@ function renderPip() {
 const clock = new THREE.Clock(); let fpsAcc = 0, fpsN = 0, playAcc = 0;
 function resize() { const r = canvas.parentElement.getBoundingClientRect(); renderer.setSize(r.width, r.height, false); camera.aspect = r.width / Math.max(1, r.height); camera.updateProjectionMatrix(); drawCharts(); }
 new ResizeObserver(resize).observe(canvas.parentElement);
-function updateTelemetry() { const fp = footprint(Math.max(0.1, D.pos.y)); $('tAlt').textContent = fmt(D.pos.y, 1) + ' m'; $('tSpd').textContent = fmt(D.vel.length(), 1) + ' m/s'; $('tBat').textContent = fmt(D.battery) + '%'; $('tGsd').textContent = fmt(fp.w / view.capW * 1000, 2) + ' mm/px'; }
+function updateTelemetry() { const fp = footprint(Math.max(0.1, D.pos.y)); $('tAlt').textContent = fmt(D.pos.y, 1) + ' m'; $('tSpd').textContent = fmt(D.vel.length(), 1) + ' m/s'; $('tBat').textContent = fmt(D.battery) + '%'; $('tGsd').textContent = fmt(fp.w / camW() * 1000, 2) + ' mm/px'; }
 function updateFootprint() { const cam = dcamPose(); const ndc = [[-1, -1], [1, -1], [1, 1], [-1, 1]]; const a = footLine.geometry.attributes.position.array; const ray = new THREE.Ray(); ndc.forEach(([x, y], i) => { const v = new THREE.Vector3(x, y, 0.5).unproject(cam); ray.set(cam.position, v.sub(cam.position).normalize()); const t = ray.direction.y < -1e-3 ? (0.02 - ray.origin.y) / ray.direction.y : 30; const pt = ray.at(Math.min(t, 40), new THREE.Vector3()); a.set([pt.x, 0.03, pt.z], i * 3); }); footLine.geometry.attributes.position.needsUpdate = true; footLine.visible = D.mode !== 'landed'; }
 function loop() {
   const dt = Math.min(0.1, clock.getDelta());
@@ -1377,15 +1422,15 @@ async function imageMeta(file, w, h) { // -> { alt, gsd, src } or null
 function fft1(re, im, n) { for (let i = 1, j = 0; i < n; i++) { let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; } }
   for (let len = 2; len <= n; len <<= 1) { const a = -2 * Math.PI / len, wr = Math.cos(a), wi = Math.sin(a); for (let i = 0; i < n; i += len) { let cr = 1, ci = 0; for (let k = 0; k < len / 2; k++) { const p = i + k, q = p + len / 2, tr = re[q] * cr - im[q] * ci, ti = re[q] * ci + im[q] * cr; re[q] = re[p] - tr; im[q] = im[p] - ti; re[p] += tr; im[p] += ti; const nr = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = nr; } } } }
 const SPEC_N = 256, SPEC_BINS = 14, SPEC_F0 = 1 / 96, SPEC_F1 = 1 / 4.5; // top octave left out (JPEG, motion blur)
-function spectrumShape(lum, N = SPEC_N) {
+function spectrumShape(lum, N = SPEC_N, F0 = SPEC_F0, F1 = SPEC_F1, NB = SPEC_BINS) {
   let mean = 0; for (let i = 0; i < N * N; i++) mean += lum[i]; mean /= N * N;
   const re = new Float64Array(N * N), im = new Float64Array(N * N); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const wv = (0.5 - 0.5 * Math.cos(TAU * x / (N - 1))) * (0.5 - 0.5 * Math.cos(TAU * y / (N - 1))); re[y * N + x] = (lum[y * N + x] - mean) * wv; }
   const rr = new Float64Array(N), ri = new Float64Array(N);
   for (let y = 0; y < N; y++) { for (let x = 0; x < N; x++) { rr[x] = re[y * N + x]; ri[x] = im[y * N + x]; } fft1(rr, ri, N); for (let x = 0; x < N; x++) { re[y * N + x] = rr[x]; im[y * N + x] = ri[x]; } }
   for (let x = 0; x < N; x++) { for (let y = 0; y < N; y++) { rr[y] = re[y * N + x]; ri[y] = im[y * N + x]; } fft1(rr, ri, N); for (let y = 0; y < N; y++) { re[y * N + x] = rr[y]; im[y * N + x] = ri[y]; } }
-  const acc = new Float64Array(SPEC_BINS), cnt = new Float64Array(SPEC_BINS), l0 = Math.log(SPEC_F0), l1 = Math.log(SPEC_F1);
-  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const fx = (x < N / 2 ? x : x - N) / N, fy = (y < N / 2 ? y : y - N) / N, f = Math.hypot(fx, fy); if (f < SPEC_F0 || f >= SPEC_F1) continue; const b = Math.floor((Math.log(f) - l0) / (l1 - l0) * SPEC_BINS); const pw = re[y * N + x] ** 2 + im[y * N + x] ** 2; acc[b] += pw; cnt[b]++; }
-  const v = []; for (let b = 0; b < SPEC_BINS; b++) v.push(Math.log10(acc[b] / Math.max(1, cnt[b]) + 1e-9)); const m = v.reduce((s, x) => s + x, 0) / v.length; return v.map(x => x - m);
+  const acc = new Float64Array(NB), cnt = new Float64Array(NB), l0 = Math.log(F0), l1 = Math.log(F1);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const fx = (x < N / 2 ? x : x - N) / N, fy = (y < N / 2 ? y : y - N) / N, f = Math.hypot(fx, fy); if (f < F0 || f >= F1) continue; const b = Math.floor((Math.log(f) - l0) / (l1 - l0) * NB); const pw = re[y * N + x] ** 2 + im[y * N + x] ** 2; acc[b] += pw; cnt[b]++; }
+  const v = []; for (let b = 0; b < NB; b++) v.push(Math.log10(acc[b] / Math.max(1, cnt[b]) + 1e-9)); const m = v.reduce((s, x) => s + x, 0) / v.length; return v.map(x => x - m);
 }
 function fft2(re, im, N, inv) { // in place; inverse via conjugation, scaled by 1/N²
   if (inv) for (let i = 0; i < N * N; i++) im[i] = -im[i];
@@ -1444,6 +1489,34 @@ function estimateCanopyGsd(rf, lad) {
   const edge = i === 0 || i === R.length - 1;
   return { canopy: Math.exp(li), unc: edge ? 2 : 1.4, cues: [`texture + ear-ridge scale ${Math.exp(li).toFixed(2)}${edge ? ' (at the edge of the 0.25–8 mm/px search range)' : ''}`] };
 }
+// --- photographic quality of the real photos (matched per altitude group in the simulator's captures)
+const IJG_LUM = [16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29, 51, 87, 80, 62, 18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92, 49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99];
+function jpegQuality(buf) { // IJG-equivalent quality from the luminance quantisation table; null if not a JPEG
+  const d = new Uint8Array(buf); if (d[0] !== 0xFF || d[1] !== 0xD8) return null; let o = 2;
+  while (o + 4 < d.length) { if (d[o] !== 0xFF) return null; const mk = d[o + 1], len = (d[o + 2] << 8) | d[o + 3];
+    if (mk === 0xDB) { let p = o + 4; while (p < o + 2 + len) { const pq = d[p] >> 4, id = d[p] & 15; p++; const n = 64 * (pq ? 2 : 1); if (id === 0) { let sum = 0; for (let k = 0; k < 64; k++) sum += pq ? (d[p + 2 * k] << 8) | d[p + 2 * k + 1] : d[p + k]; const S_ = 100 * sum / IJG_LUM.reduce((a, b) => a + b, 0); return Math.round(clamp(S_ <= 100 ? (200 - S_) / 2 : 5000 / S_, 1, 100)); } p += n; } }
+    if (mk === 0xDA) break; o += 2 + len; }
+  return null;
+}
+function noiseSigma(lum, N) { // Immerkær (1996) fast noise estimate, 8-bit levels
+  let s = 0; for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) { const i = y * N + x; s += Math.abs(lum[i - N - 1] - 2 * lum[i - N] + lum[i - N + 1] - 2 * lum[i - 1] + 4 * lum[i] - 2 * lum[i + 1] + lum[i + N - 1] - 2 * lum[i + N] + lum[i + N + 1]); }
+  return s * Math.sqrt(Math.PI / 2) / (6 * (N - 2) * (N - 2));
+}
+const QB_F0 = 0.04, QB_F1 = 0.33, QB_N = 12; // band used to compare sharpness (stops below JPEG's strongest losses)
+function qualityStats(data, N) { const lum = new Float32Array(N * N); for (let i = 0; i < N * N; i++) lum[i] = 0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2]; return { noise: noiseSigma(lum, N), spec: spectrumShape(lum, N, QB_F0, QB_F1, QB_N) }; }
+function patchData(src, sx, sy, N) { const c = document.createElement('canvas'); c.width = c.height = N; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, sx, sy, N, N, 0, 0, N, N); return g.getImageData(0, 0, N, N).data; }
+function realQuality(r) { const N = Math.min(256, 1 << Math.floor(Math.log2(Math.min(r.w, r.h)))); if (N < 64) return null; const st = [];
+  for (const [fx, fy] of [[0.5, 0.5], [0.35, 0.4], [0.65, 0.6], [0.4, 0.65]]) st.push(qualityStats(patchData(r.img, Math.round(clamp(fx * r.w - N / 2, 0, r.w - N)), Math.round(clamp(fy * r.h - N / 2, 0, r.h - N)), N), N));
+  const nz = st.map(x => x.noise).sort((a, b) => a - b); return { N, noise: nz[nz.length >> 1], spec: st[0].spec.map((_, b) => st.reduce((a, x) => a + x.spec[b], 0) / st.length) }; }
+// Fit by running the simulator's own degradation chain on renders at the same resolution: blur σ so the spectrum
+// falls off like the real one (with the real JPEG quality applied), then noise σ so the measured noise floor matches.
+async function fitQuality(realQ, simImgs, N, jpeg) {
+  const stats = async (q) => { const r = []; for (const d of simImgs) { const c = Uint8ClampedArray.from(d); await degrade(c, N, N, q); r.push(qualityStats(c, N)); } return { noise: r.reduce((a, x) => a + x.noise, 0) / r.length, spec: r[0].spec.map((_, b) => r.reduce((a, x) => a + x.spec[b], 0) / r.length) }; };
+  let blur = 0, bd = Infinity; for (let sg = 0; sg <= 3.001; sg += 0.2) { const st = await stats({ blur: sg, noise: 0, jpeg }); const d = st.spec.reduce((a, x, b) => a + (x - realQ.spec[b]) ** 2, 0); if (d < bd) { bd = d; blur = sg; } }
+  let noise = 0, nd = Infinity; for (let nz = 0; nz <= 14.001; nz += 1) { const st = await stats({ blur, noise: nz, jpeg }); const d = Math.abs(st.noise - realQ.noise); if (d < nd) { nd = d; noise = nz; } else if (st.noise > realQ.noise) break; }
+  if (noise > 0) { let lo = Math.max(0, noise - 1), hi = noise + 1; for (let k = 0; k < 4; k++) { const m = (lo + hi) / 2; const st = await stats({ blur, noise: m, jpeg }); if (st.noise < realQ.noise) lo = m; else hi = m; } noise = (lo + hi) / 2; }
+  return { blur: +blur.toFixed(1), noise: +noise.toFixed(1) };
+}
 const REAL_GSD = new Map(); // file name -> { gsd, alt, src } decided at matching time, reused in Train & test
 
 // ================================================================ match the simulation to the user's real images
@@ -1475,7 +1548,7 @@ function featDist(a, b) {
   s += 6 * ((a.canChroma[0] - b.canChroma[0]) ** 2 + (a.canChroma[1] - b.canChroma[1]) ** 2) * 25; return Math.sqrt(s);
 }
 async function loadReal(files) {
-  for (const f of files) { if (!f.type.startsWith('image/')) continue; const url = URL.createObjectURL(f); const im = new Image(); im.src = url; await im.decode(); const w = im.naturalWidth, h = im.naturalHeight; realImgs.push({ name: f.name, url, img: im, w, h, feat: imgFeatures(im), meta: await imageMeta(f, w, h) }); }
+  for (const f of files) { if (!f.type.startsWith('image/')) continue; const url = URL.createObjectURL(f); const im = new Image(); im.src = url; await im.decode(); const w = im.naturalWidth, h = im.naturalHeight; realImgs.push({ name: f.name, url, img: im, w, h, feat: imgFeatures(im), meta: await imageMeta(f, w, h), jpegQ: jpegQuality(await f.slice(0, 131072).arrayBuffer()) }); }
   renderThumbs(); gsdNote();
 }
 // Tells the user what is known about flight altitude before matching, and asks for it when the photos don't carry it.
@@ -1548,13 +1621,15 @@ async function runMatch() {
       if (!e) { r.gsd = { gsd, alt: null, src: 'image too small to estimate; assumed' }; continue; }
       // canopy-level → ground-level at the altitude the simulated drone will fly
       const g0 = e.canopy * assumedAlt / Math.max(0.5, assumedAlt - hBest);
-      r.gsd = { gsd: g0, alt: null, est: true, unc: e.unc, src: `estimated from image (${e.cues.join(', ')} mm/px at canopy; ×/÷${e.unc.toFixed(2)})` };
+      r.gsd = { gsd: g0, canopy: e.canopy, alt: null, est: true, unc: e.unc, src: `estimated from image (${e.cues.join(', ')} mm/px at canopy; ×/÷${e.unc.toFixed(2)})` };
     }
+    // ear-plane resolution: what sets the pixel size of an ear (the canopy is much closer to a low drone than the ground)
+    for (const r of realImgs) { const a = r.gsd.alt || assumedAlt; r.flyAlt = a; if (!r.gsd.canopy) r.gsd.canopy = r.gsd.gsd * Math.max(0.05, a - hBest) / a; }
     { const v = realImgs.map(r => r.gsd.gsd).sort((a, b) => a - b); gsd = +v[v.length >> 1].toFixed(3); }
     const alts = realImgs.map(r => r.gsd.alt).filter(a => a > 0).sort((a, b) => a - b); const realAlt = alts.length ? alts[alts.length >> 1] : null;
     const anyEst = realImgs.some(r => r.gsd.est);
-    for (const r of realImgs) REAL_GSD.set(r.name, { gsd: r.gsd.gsd, alt: r.gsd.alt, src: r.gsd.src });
-    view.realGsd = gsd; view.realAlt = realAlt; view.realGsdSrc = anyEst ? 'estimated' : view.matchGsdMode === 'auto' ? 'metadata' : 'entered';
+    for (const r of realImgs) REAL_GSD.set(r.name, { gsd: r.gsd.gsd, canopy: r.gsd.canopy, alt: r.gsd.alt, src: r.gsd.src });
+    view.realGsd = gsd; view.realAlt = realAlt; view.realCanopyH = hBest; view.realGsdSrc = anyEst ? 'estimated' : view.matchGsdMode === 'auto' ? 'metadata' : 'entered';
     // 6. colour balance: canopy and soil chroma gains, exposure from mean luminance
     const gain = (realC, simC) => { if (!realC || !simC) return [1, 1, 1]; const lr = (realC[0] + realC[1] + realC[2]) / 3, ls = (simC[0] + simC[1] + simC[2]) / 3; return [0, 1, 2].map(k => clamp((realC[k] / lr) / (simC[k] / ls), 0.75, 1.3)); };
     const realCan = (() => { const a = [0, 0, 0]; let n = 0; for (const f of real) if (f.can) { for (let k = 0; k < 3; k++) a[k] += f.can[k]; n++; } return n ? a.map(x => x / n) : null; })();
@@ -1569,28 +1644,60 @@ async function runMatch() {
     view.campFrom = Math.max(0, gAt(Math.max(10, bMin - 4))); view.campTo = Math.min(W.length - 1, Math.max(gAt(Math.min(93, bMax + 4)), view.campFrom + 2)); view.campEvery = Math.max(1, Math.round((view.campTo - view.campFrom) / 6));
     const r0 = realImgs[0]; const T = (r0.w === r0.h && [512, 640].includes(r0.w)) ? r0.w : 0; view.tile = T;
     const hMax = Math.max(...plots.map(p => { const d = p.sim.days[Math.min(p.sim.days.length - 1, best.g - p.sim.startGi)]; return d ? d.height : 0; }));
-    // same flight geometry as the real survey: real altitude when known (within the simulator's 1.5–15 m), else the
-    // altitude assumed for the estimate; FOV then gives the same ground resolution, so ears have the same pixel size
-    const foot = view.capW * gsd / 1000; const altWant = realAlt || assumedAlt;
-    view.alt = +clamp(altWant, hMax + 1.2, 15).toFixed(1); let fov = 2 * Math.atan(foot / 2 / view.alt) / DEG;
-    if (fov > 90) { view.alt = +clamp(foot / 2 / Math.tan(45 * DEG), hMax + 1.2, 15).toFixed(1); fov = 2 * Math.atan(foot / 2 / view.alt) / DEG; }
-    if (fov < 10) { view.alt = +clamp(foot / 2 / Math.tan(5 * DEG), hMax + 1.2, 15).toFixed(1); fov = 2 * Math.atan(foot / 2 / view.alt) / DEG; }
-    view.hfov = +clamp(fov, 10, 90).toFixed(1); view.simGsd = +(footprint(view.alt).w / view.capW * 1000).toFixed(3);
+    // 7b. one simulated flight per real altitude: photos are grouped by flight altitude (and frame size); each group
+    // gets the real sensor frame and FOV, the altitude (1.5–15 m in the simulator) and the same ear-plane resolution,
+    // plus the blur, noise and JPEG quality measured on its photos.
+    const groups = []; for (const r of [...realImgs].sort((a, b) => a.flyAlt - b.flyAlt || a.gsd.canopy - b.gsd.canopy)) {
+      const g = groups.find(q => q.W === r.w && q.H === r.h && Math.abs(r.flyAlt / q.alt0 - 1) < 0.12 && Math.abs(r.gsd.canopy / q.can0 - 1) < 0.15);
+      if (g) g.imgs.push(r); else groups.push({ W: r.w, H: r.h, alt0: r.flyAlt, can0: r.gsd.canopy, imgs: [r] }); }
+    const medOf = (a) => { const v = [...a].sort((x, y) => x - y); return v[v.length >> 1]; };
+    for (const [gi, gp] of groups.entries()) {
+      status(`Matching flight ${gi + 1} / ${groups.length}: resolution and image quality…`); await wait(0);
+      gp.n = gp.imgs.length; gp.names = gp.imgs.map(r => r.name); gp.alt = +medOf(gp.imgs.map(r => r.flyAlt)).toFixed(2); gp.altKnown = gp.imgs.every(r => r.gsd.alt > 0);
+      gp.canopy = medOf(gp.imgs.map(r => r.gsd.canopy)); gp.gsd = medOf(gp.imgs.map(r => r.gsd.gsd));
+      gp.simAlt = +clamp(gp.alt, hMax + 0.6, 15).toFixed(1); const gsdSim = gp.canopy * gp.simAlt / Math.max(0.05, gp.simAlt - hBest);
+      const frame = gp.W > view.capW && gp.H > view.capH; gp.frame = frame ? [gp.W, gp.H] : [0, 0]; gp.cap = frame ? [view.capW, view.capH] : [gp.W - (gp.W % 2), gp.H - (gp.H % 2)];
+      const fw = frame ? gp.W : gp.cap[0]; gp.hfov = +clamp(2 * Math.atan(fw * gsdSim / 1000 / 2 / gp.simAlt) / DEG, 3, 120).toFixed(2);
+      gp.simGsd = 2 * gp.simAlt * Math.tan(gp.hfov * DEG / 2) / fw * 1000;
+      // quality: compare with renders at the group's ear-plane resolution (calibration camera at CAL_ALT)
+      const qs = gp.imgs.map(realQuality).filter(Boolean); const jq = gp.imgs.map(r => r.jpegQ).filter(x => x);
+      gp.q = { blur: 0, noise: 0, jpeg: jq.length ? Math.round(medOf(jq)) : 0 };
+      if (qs.length && qs[0].N === 256) {
+        const rq = { noise: medOf(qs.map(q => q.noise)), spec: qs[0].spec.map((_, b) => qs.reduce((a, q) => a + q.spec[b], 0) / qs.length) };
+        const gCal = gp.canopy * CAL_ALT / Math.max(0.5, CAL_ALT - hBest);
+        const sims = [0, 1].map(k => renderPlotAt(ref, best.g, gCal, k).getContext('2d', { willReadFrequently: true }).getImageData(0, 0, 256, 256).data.slice());
+        Object.assign(gp.q, await fitQuality(rq, sims, 256, gp.q.jpeg));
+      }
+      delete gp.imgs;
+    }
+    view.altGroups = groups; applyGroup(groups[0], false);
     view.randHour = true;
     gIdx = prevG; markAllDirty(); setDay(best.g); updateEnvironment();
-    syncDroneUI(); showMission(); refreshPlotList(); ctrlRefresh.forEach(f => f());
+    applyGroup(groups[0]); refreshPlotList(); ctrlRefresh.forEach(f => f());
     // 8. report + side-by-side comparison at the user's ground resolution
-    const cmp = $('mCmp'); const side = 220; cmp.width = side * 2; cmp.height = side; const cg = cmp.getContext('2d'); cg.drawImage(r0.img, 0, 0, side, side);
-    const simC = renderPlotAt(plots.find(p => p === ref) || ref, best.g, gsd, 0); markAllDirty(); cg.drawImage(simC, side, 0, side, side);
+    const cmp = $('mCmp'); const side = 220; cmp.width = side * 2; cmp.height = side; const cg = cmp.getContext('2d'); 
+    const gp0 = groups.find(g => g.names.includes(r0.name)) || groups[0];
+    const simC = renderPlotAt(ref, best.g, gp0.canopy * CAL_ALT / Math.max(0.5, CAL_ALT - hBest), 0); { const g2 = simC.getContext('2d', { willReadFrequently: true }); const id = g2.getImageData(0, 0, 256, 256); await degrade(id.data, 256, 256, gp0.q); g2.putImageData(id, 0, 0); }
+    markAllDirty(); const sq = Math.min(r0.w, r0.h, 256); cg.drawImage(r0.img, (r0.w - sq) / 2, (r0.h - sq) / 2, sq, sq, 0, 0, side, side); cg.drawImage(simC, 0, 0, sq, sq, side, 0, side, side);
     const simF = imgFeatures(simC);
     const pct = (x) => Math.round(x * 100) + '%'; const rows = [['Ear-like bright spots', pct(med('ear')), pct(simF.ear)], ['Green cover', pct(med('cover')), pct(simF.cover)], ['Yellow / ripe', pct(med('yellow')), pct(simF.yellow)], ['Pale (ears, awns)', pct(med('pale')), pct(simF.pale)], ['Bare soil', pct(med('soil')), pct(simF.soil)], ['Deep shadow', pct(med('dark')), pct(simF.dark)]];
     $('mTable').innerHTML = '<thead><tr><th></th><th>Your images</th><th>Simulation</th></tr></thead><tbody>' + rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('') + '</tbody>';
     $('mOut').hidden = false;
-    $('mSum').textContent = `${S.CROPS[crop].name}: growth stage BBCH ≈ ${Math.round(bMed)} (${S.bbchText(bMed).toLowerCase()})${realImgs.length > 1 ? `, range ${Math.round(bMin)}–${Math.round(bMax)}` : ''}. Lighting: ${sunny ? 'sunny, hard shadows' : 'overcast, soft light'}. Ground resolution ${gsd.toFixed(2)} mm/px (${anyEst ? `estimated from the images — if you know the flight altitude or mm/px, enter it above and re-run` : realImgs[0].gsd.src})${realAlt ? `, flown at ${realAlt.toFixed(1)} m` : anyEst ? `, ${assumedAlt} m flight altitude assumed` : ''}. Survey set to ${view.alt} m with ${view.hfov}° FOV (${view.simGsd.toFixed(2)} mm/px); the same value is used to scale your photos in Train & test. Campaign ${dateStr(W[view.campFrom].date)} – ${dateStr(W[view.campTo].date)}.`;
+    $('mSum').textContent = `${S.CROPS[crop].name}: growth stage BBCH ≈ ${Math.round(bMed)} (${S.bbchText(bMed).toLowerCase()})${realImgs.length > 1 ? `, range ${Math.round(bMin)}–${Math.round(bMax)}` : ''}. Lighting: ${sunny ? 'sunny, hard shadows' : 'overcast, soft light'}. ${groups.length} flight altitude${groups.length > 1 ? 's' : ''}: ${groups.map(g => `${g.alt.toFixed(1)} m${g.altKnown ? '' : ' (assumed)'} · ${g.n} photo${g.n > 1 ? 's' : ''} · ${g.gsd.toFixed(2)} mm/px ground, ${g.canopy.toFixed(2)} at the ears${g.simAlt !== g.alt ? ` · simulated at ${g.simAlt} m` : ''} · ${g.frame[0] ? `${g.frame[0]}×${g.frame[1]} frame, ${g.hfov}° FOV` : `${g.cap[0]}×${g.cap[1]} px, ${g.hfov}° FOV`} · blur ${g.q.blur} px, noise ${g.q.noise}, JPEG ${g.q.jpeg || 'none'}`).join('; ')}.${anyEst ? ' Resolution estimated from the images — if you know the flight altitude or mm/px, enter it above and re-run.' : ''} Each altitude is flown separately with these settings; Train & test scales every photo by the same ear-plane resolution. Campaign ${dateStr(W[view.campFrom].date)} – ${dateStr(W[view.campTo].date)}.`;
     renderThumbs(); status('Matched. Fly the matched campaign to generate training data.');
     $('mCamp').disabled = false;
   } catch (e) { console.error(e); $('mStatus').textContent = 'Matching failed: ' + e.message; }
   D.busy = false; $('mRun').disabled = !realImgs.length; setDroneUI();
+}
+function applyGroup(gp, sync = true) {
+  if (!gp) return; view.alt = gp.simAlt; view.hfov = gp.hfov; view.frameW = gp.frame[0]; view.frameH = gp.frame[1]; view.capW = gp.cap[0]; view.capH = gp.cap[1];
+  view.q = Object.assign({}, gp.q); view.curGroup = gp; view.simGsd = +gp.simGsd.toFixed(3); if (sync) { syncDroneUI(); showMission(); }
+}
+// fly the matched season campaign once per real flight altitude
+async function runMatchedCampaign() {
+  const gs = view.altGroups.length ? view.altGroups : [null];
+  for (let i = 0; i < gs.length; i++) { if (D.abort) break; if (gs[i]) applyGroup(gs[i]); D.campLabel = gs[i] ? `flight ${i + 1}/${gs.length} · ${gs[i].alt.toFixed(1)} m` : ''; await runCampaign(); }
+  D.campLabel = '';
 }
 function syncDroneUI() {
   const set = (id, v) => { const el = $(id); if (!el) return; if (el.type === 'checkbox') el.checked = v; else el.value = v; el.dispatchEvent(new Event(el.type === 'checkbox' || el.tagName === 'SELECT' ? 'change' : 'input')); };
@@ -1602,8 +1709,8 @@ function bindMatch() {
   const dz = $('mDrop'); dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('over'); }; dz.ondragleave = () => dz.classList.remove('over'); dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove('over'); loadReal([...e.dataTransfer.files]); };
   bindR('mGsd', 'matchGsd', gsdNote, v => v.toFixed(2) + ' mm/px'); bindR('mGsdMode', 'matchGsdMode', gsdNote); bindR('mAlt', 'matchAlt', gsdNote, v => v + ' m');
   { const cs = $('mCam'); for (const [k, [name]] of Object.entries(CAMS)) { const o = document.createElement('option'); o.value = k; o.textContent = name; cs.appendChild(o); } bindR('mCam', 'matchCam', gsdNote); } gsdNote(); bindR('mSpread', 'matchSpread', null, v => '±' + v + ' d');
-  $('mRun').onclick = runMatch; $('mCamp').onclick = () => { view.fast = true; $('dFast').checked = true; runCampaign(); };
-  $('mReset').onclick = () => { view.headTint = [1, 1, 1]; view.plantTint = [1, 1, 1]; view.soilTint = [1, 1, 1]; view.expoGain = 1; view.cloudOverride = null; updateEnvironment(); $('mOut').hidden = true; $('mStatus').textContent = 'Colour, light and exposure calibration removed.'; };
+  $('mRun').onclick = runMatch; $('mCamp').onclick = () => { view.fast = true; $('dFast').checked = true; runMatchedCampaign(); };
+  $('mReset').onclick = () => { view.headTint = [1, 1, 1]; view.plantTint = [1, 1, 1]; view.soilTint = [1, 1, 1]; view.expoGain = 1; view.cloudOverride = null; view.frameW = view.frameH = 0; view.q = { blur: 0, noise: 0, jpeg: 0 }; view.altGroups = []; view.curGroup = null; view.capH = Math.round(view.capW * 0.75); updateEnvironment(); showMission(); $('mOut').hidden = true; $('mStatus').textContent = 'Colour, light, exposure, real-camera frame and image-quality calibration removed.'; };
   renderThumbs();
 }
 

@@ -46,11 +46,18 @@ class Source:
     def load(self, base):
         rgb = Image.open(io.BytesIO(self.read(f'images/{base}.png'))).convert('RGB')
         m = np.asarray(Image.open(io.BytesIO(self.read(f'instances/{base}.png'))).convert('RGB')).astype(np.uint32)
-        gsd = None
+        return rgb, m[..., 0] | (m[..., 1] << 8) | (m[..., 2] << 16), self.gsd(base)['gsd']
+
+    def gsd(self, base):
+        """ear-plane resolution (gsd_canopy_mm) when the meta has it, else ground resolution"""
+        out = dict(gsd=None, ground=None, h=None, kind='ground')
         if base in self.meta:
-            try: gsd = json.loads(self.read(f'meta/{base}.json'))['camera']['gsd_ground_mm']
+            try:
+                cam = json.loads(self.read(f'meta/{base}.json'))['camera']
+                out.update(ground=cam.get('gsd_ground_mm'), h=cam.get('canopy_height_m'), gsd=cam.get('gsd_canopy_mm') or cam.get('gsd_ground_mm'),
+                           kind='canopy' if cam.get('gsd_canopy_mm') else 'ground')
             except Exception: pass
-        return rgb, m[..., 0] | (m[..., 1] << 8) | (m[..., 2] << 16), gsd
+        return out
 
 
 def ear_size(ids):
@@ -79,8 +86,8 @@ def polygons(ids):
 
 
 _W = {}
-def _init(srcs, root, scale):
-    _W.update(srcs=[Source(p) for p in srcs], root=root, scale=scale)
+def _init(srcs, root, scale, ref):
+    _W.update(srcs=[Source(p) for p in srcs], root=root, scale=scale, ref=ref)
 
 
 def _convert(task):
@@ -89,18 +96,27 @@ def _convert(task):
         rgb, ids, gsd = _W['srcs'][si].load(base)
     except Exception as e:
         return ('skip', base, str(e))
-    scale = _W['scale']; root = _W['root']
+    root = _W['root']; ref = _W['ref']
+    scale = _W['scale'] * (float(np.clip(gsd / ref, 0.25, 4.0)) if gsd and ref else 1.0)  # common ear-plane resolution
     W, H = rgb.size; w, h = max(32, round(W * scale)), max(32, round(H * scale))
     if (w, h) != (W, H):
         rgb = rgb.resize((w, h), Image.BILINEAR)
         ys = np.minimum(H - 1, ((np.arange(h) + .5) * H / h).astype(int)); xs = np.minimum(W - 1, ((np.arange(w) + .5) * W / w).astype(int))
         ids = ids[ys][:, xs]
-    name = f'{si}_{base}'
-    rgb.save(f'{root}/images/{split}/{name}.jpg', quality=95)
-    with open(f'{root}/labels/{split}/{name}.txt', 'w') as f:
-        for p in polygons(ids):
-            f.write('0 ' + ' '.join(f'{x / w:.5f} {y / h:.5f}' for x, y in p) + '\n')
-    return max(w, h), ear_size(ids), gsd
+    # images resampled up for a common ear-plane resolution can exceed the training size: tile them instead of letting
+    # YOLO shrink them (which would undo the resolution matching)
+    nx, ny = math.ceil(w / MAX_IMGSZ), math.ceil(h / MAX_IMGSZ); out = []
+    for ty in range(ny):
+        for tx in range(nx):
+            x0, x1 = tx * w // nx, (tx + 1) * w // nx; y0, y1 = ty * h // ny, (ty + 1) * h // ny
+            name = f'{si}_{base}' + (f'_t{ty}{tx}' if nx * ny > 1 else '')
+            t_ids = ids[y0:y1, x0:x1]; tw, th = x1 - x0, y1 - y0
+            rgb.crop((x0, y0, x1, y1)).save(f'{root}/images/{split}/{name}.jpg', quality=95)
+            with open(f'{root}/labels/{split}/{name}.txt', 'w') as f:
+                for p in polygons(t_ids):
+                    f.write('0 ' + ' '.join(f'{x / tw:.5f} {y / th:.5f}' for x, y in p) + '\n')
+            out.append((max(tw, th), ear_size(t_ids), gsd, split))
+    return out
 
 
 def build_dataset(srcs, root, scale=0.0, val=0.15, seed=1, log=print):
@@ -109,11 +125,16 @@ def build_dataset(srcs, root, scale=0.0, val=0.15, seed=1, log=print):
     S = [Source(p) for p in srcs]
     tasks = [(si, b) for si, s_ in enumerate(S) for b in s_.bases]
     if not tasks: raise ValueError('No images/ + instances/ pairs found in the dataset.')
+    gm = {(si, b): S[si].gsd(b) for si, b in tasks}
+    gl = sorted(g['gsd'] for g in gm.values() if g['gsd']); ref = gl[len(gl) // 2] if gl else None
+    norm = lambda g: float(np.clip(g / ref, 0.25, 4.0)) if g and ref else 1.0
+    rr = sorted(g['gsd'] / g['ground'] for g in gm.values() if g['kind'] == 'canopy' and g['ground']); hh = sorted(g['h'] for g in gm.values() if g['h'] is not None)
+    gsd_info = dict(gsdKind='canopy' if gm and all(g['kind'] == 'canopy' for g in gm.values()) else 'ground', canopyRatio=rr[len(rr) // 2] if rr else 1.0, canopyH=hh[len(hh) // 2] if hh else None)
     probe = []
     for si, b in tasks[:: max(1, len(tasks) // 12)][:12]:
-        try: probe.append(S[si].load(b)[1])
+        try: probe.append(ear_size(S[si].load(b)[1]) * norm(gm[(si, b)]['gsd']))
         except Exception: pass
-    e0 = np.nanmedian([ear_size(x) for x in probe])
+    e0 = np.nanmedian(probe)
     if not scale: scale = float(np.clip(round(EAR_TARGET / e0 * 20) / 20, 0.25, 2.0))
     random.Random(seed).shuffle(tasks); nv = max(1, round(len(tasks) * val))
     for sp in ('train', 'val'):
@@ -121,11 +142,11 @@ def build_dataset(srcs, root, scale=0.0, val=0.15, seed=1, log=print):
     jobs = [(si, b, 'val' if i < nv else 'train') for i, (si, b) in enumerate(tasks)]
     n_proc = max(1, min(16, os.cpu_count() or 2)); res = []; t0 = time.time()
     log(f'converting {len(jobs)} images to YOLO format on {n_proc} CPU cores (scale x{scale:.2f})…')
-    with get_context('fork').Pool(n_proc, initializer=_init, initargs=(srcs, root, scale)) as pool:
+    with get_context('fork').Pool(n_proc, initializer=_init, initargs=(srcs, root, scale, ref)) as pool:
         skipped = []
         for k, r in enumerate(pool.imap_unordered(_convert, jobs, chunksize=8), 1):
             if r[0] == 'skip': skipped.append(r[1]); continue
-            res.append(r)
+            res.extend(r)
             if k % 250 == 0 or k == len(jobs):
                 el = time.time() - t0; log(f'converted {k}/{len(jobs)} · {el:.0f} s, ~{el / k * (len(jobs) - k):.0f} s left')
     if skipped: log(f'skipped {len(skipped)} unreadable image(s), e.g. {skipped[0]}')
@@ -134,9 +155,10 @@ def build_dataset(srcs, root, scale=0.0, val=0.15, seed=1, log=print):
         f.write(f'path: {root}\ntrain: images/train\nval: images/val\nnames:\n  0: ear\n')
     sizes = [r[0] for r in res]; gsds = sorted(r[2] for r in res if r[2])
     imgsz = int(min(MAX_IMGSZ, math.ceil(max(sizes) / 32) * 32))
+    nv = sum(1 for r in res if r[3] == 'val')  # counted in tiles
     info = dict(scale=scale, imgsz=imgsz, earPx=float(np.nanmedian([r[1] for r in res])), n=len(res), nVal=nv,
-                trainGsdMM=(gsds[len(gsds) // 2] if gsds else None))
-    log(f"{len(res)} images ({len(res) - nv} train / {nv} val) · image size {imgsz} · median ear {info['earPx']:.1f} px")
+                trainGsdMM=ref, **gsd_info)
+    log(f"{len(res)} training images/tiles ({len(res) - nv} train / {nv} val) · image size {imgsz} · median ear {info['earPx']:.1f} px")
     return info
 
 
@@ -147,7 +169,7 @@ def run(A, log=print, stop=lambda: False, on_epoch=None, on_preview=None):
     info = build_dataset(A.zips, root, A.scale, A.val, A.seed, log)
     def make_cfg(model_name):
         return dict(kind='yolo', model=model_name, inputScale=info['scale'], imgsz=info['imgsz'], earPx=info['earPx'],
-                    trainGsdMM=info['trainGsdMM'], conf=0.25, iou=0.6, maxDet=1000, minArea=4, labelClass=A.label,
+                    trainGsdMM=info['trainGsdMM'], gsdKind=info['gsdKind'], canopyRatio=info['canopyRatio'], canopyH=info['canopyH'], conf=0.25, iou=0.6, maxDet=1000, minArea=4, labelClass=A.label,
                     created=time.strftime('%Y-%m-%dT%H:%M:%S'), images=info['n'])
     weights = f'yolo26{A.size}-seg.pt'
     try:

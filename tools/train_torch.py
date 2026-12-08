@@ -38,10 +38,12 @@ def read_zip(path):
         ins = f'instances/{base}.png'
         if ins not in names:
             continue
-        gsd = None
+        gsd = gsd_ground = h = None; kind = 'ground'
         mk = f'meta/{base}.json'
         if mk in names:
-            try: gsd = json.loads(rd(mk))['camera']['gsd_ground_mm']
+            try:
+                cam = json.loads(rd(mk))['camera']; gsd_ground = cam.get('gsd_ground_mm'); h = cam.get('canopy_height_m')
+                gsd = cam.get('gsd_canopy_mm') or gsd_ground; kind = 'canopy' if cam.get('gsd_canopy_mm') else 'ground'
             except Exception: pass
         try:
             rgb = np.asarray(Image.open(io.BytesIO(rd(k))).convert('RGB'))
@@ -49,7 +51,7 @@ def read_zip(path):
         except Exception as e:
             print(f'skipping unreadable {base}: {e}', flush=True); continue
         ids = m[..., 0] | (m[..., 1] << 8) | (m[..., 2] << 16)
-        out.append(dict(name=base, rgb=rgb, ids=ids, gsd=gsd))
+        out.append(dict(name=base, rgb=rgb, ids=ids, gsd=gsd, gsd_ground=gsd_ground, h=h, kind=kind))
     return out
 
 
@@ -290,10 +292,15 @@ def run(A, log=print, stop=lambda: False, on_epoch=None, on_preview=None):
 
     data = [s for z in A.zips for s in read_zip(z)]
     if not data: raise ValueError('No images/ + instances/ pairs found — pass HarvestHawk dataset .zip files.')
-    e0 = np.nanmedian([ear_size(s['ids']) for s in data[:12]])
-    scale = A.scale or float(np.clip(round(EAR_TARGET / e0 * 20) / 20, 0.25, 1.0))
-    data = [rescale(s, scale) if scale != 1 else s for s in data]
+    # one common ear-plane resolution for all flight altitudes (same as the browser trainer and the test step)
     gsds = sorted(s['gsd'] for s in data if s['gsd']); train_gsd = gsds[len(gsds) // 2] if gsds else None
+    gsd_kind = 'canopy' if all(s['kind'] == 'canopy' for s in data) else 'ground'
+    rr = sorted(s['gsd'] / s['gsd_ground'] for s in data if s['kind'] == 'canopy' and s['gsd_ground']); canopy_ratio = rr[len(rr) // 2] if rr else 1.0
+    hh = sorted(s['h'] for s in data if s['h'] is not None); canopy_h = hh[len(hh) // 2] if hh else None
+    norm = lambda s: float(np.clip(s['gsd'] / train_gsd, 0.25, 4.0)) if s['gsd'] and train_gsd else 1.0
+    e0 = np.nanmedian([ear_size(s['ids']) * norm(s) for s in data[:12]])
+    scale = A.scale or float(np.clip(round(EAR_TARGET / e0 * 20) / 20, 0.25, 1.0))
+    data = [rescale(s, scale * norm(s)) if abs(scale * norm(s) - 1) > 1e-6 else s for s in data]
     ear_px = float(np.nanmedian([ear_size(s['ids']) for s in data]))
     random.shuffle(data); nv = max(1, round(len(data) * A.val)); val, tr = data[:nv], data[nv:] or data[:nv]
     log(f'{len(data)} images ({len(tr)} train / {len(val)} val) · scale x{scale:.2f} · median ear {ear_px:.1f} px · device {dev}')
@@ -352,7 +359,7 @@ def run(A, log=print, stop=lambda: False, on_epoch=None, on_preview=None):
             best, best_state = iou, {k: v.detach().clone() for k, v in model.state_dict().items()}
             try:  # best-so-far model, so testing works while training continues or after Stop
                 m2 = EarUNet(A.width); m2.load_state_dict({k: v.cpu() for k, v in best_state.items()}); m2.eval()
-                export_tfjs(m2, dict(kind='torch', arch='conv', width=A.width, inputScale=scale, crop=C, trainGsdMM=train_gsd, earPx=ear_px, thrFg=0.5, thrB=0.5, minArea=6,
+                export_tfjs(m2, dict(kind='torch', arch='conv', width=A.width, inputScale=scale, crop=C, trainGsdMM=train_gsd, gsdKind=gsd_kind, canopyRatio=canopy_ratio, canopyH=canopy_h, earPx=ear_px, thrFg=0.5, thrB=0.5, minArea=6,
                                      labelClass=A.label, created=time.strftime('%Y-%m-%dT%H:%M:%S'), val=dict(iou=float(best)), epoch=ep + 1, partial=True),
                             os.path.join(A.out, 'best_partial.zip'))
             except Exception as e: log(f'snapshot failed: {e}')
@@ -361,7 +368,7 @@ def run(A, log=print, stop=lambda: False, on_epoch=None, on_preview=None):
     model.load_state_dict(best_state); model.eval().cpu()
 
     os.makedirs(A.out, exist_ok=True)
-    cfg = dict(kind='torch', arch='conv', width=A.width, inputScale=scale, crop=C, trainGsdMM=train_gsd, earPx=ear_px,
+    cfg = dict(kind='torch', arch='conv', width=A.width, inputScale=scale, crop=C, trainGsdMM=train_gsd, gsdKind=gsd_kind, canopyRatio=canopy_ratio, canopyH=canopy_h, earPx=ear_px,
                thrFg=0.5, thrB=0.5, minArea=6, labelClass=A.label, params=sum(p.numel() for p in model.parameters()),
                created=time.strftime('%Y-%m-%dT%H:%M:%S'), val=dict(iou=float(best)), scaleJit=A.scale_jit)
     zp = os.path.join(A.out, 'harvesthawk_model_torch.zip'); export_tfjs(model, cfg, zp); log('wrote ' + zp)

@@ -83,9 +83,19 @@ function gtFromMask(bmp, W, H) { // accepts semantic (palette colours) or instan
 }
 
 // ------------------------------------------------------------ data
+// Every image is resampled to one common ear-plane resolution (S_.refGsd, mm/px at canopy height) before the working
+// scale is applied, so photos from different flight altitudes show ears at the same pixel size — exactly what is done
+// to test photos (see modelGsd).
+function gsdOfMeta(m) { const c = m && m.camera; if (!c) return { gsd: null }; return { gsd: c.gsd_canopy_mm ?? c.gsd_ground_mm ?? null, kind: c.gsd_canopy_mm != null ? 'canopy' : 'ground', ground: c.gsd_ground_mm ?? null, h: c.canopy_height_m ?? null }; }
+function setRefGsd(list) { const g = list.map(x => x.gsd).filter(x => x > 0).sort((a, b) => a - b); S_.refGsd = g.length ? g[g.length >> 1] : null;
+  S_.gsdKind = list.length && list.every(x => x.kind === 'canopy') ? 'canopy' : 'ground';
+  const rr = list.filter(x => x.kind === 'canopy' && x.ground > 0).map(x => x.gsd / x.ground).sort((a, b) => a - b); S_.canopyRatio = rr.length ? rr[rr.length >> 1] : 1;
+  const hh = list.map(x => x.h).filter(x => x != null).sort((a, b) => a - b); S_.canopyH = hh.length ? hh[hh.length >> 1] : null;
+  const alts = new Set(list.map(x => x.gsd ? Math.round(Math.log(x.gsd) * 8) : 0)); S_.multiRes = alts.size > 1; }
 async function sampleFrom(rgbBlob, insBlob, name, gsd) {
   const im = await blobToBitmap(rgbBlob), ins = await blobToBitmap(insBlob);
-  const W = Math.max(16, Math.round(im.width * T.scale)), H = Math.max(16, Math.round(im.height * T.scale));
+  const f = gsd > 0 && S_.refGsd > 0 ? clamp(gsd / S_.refGsd, 0.25, 4) : 1;
+  const W = Math.max(16, Math.round(im.width * T.scale * f)), H = Math.max(16, Math.round(im.height * T.scale * f));
   const rgb = rgbaToRGB(bitmapRGB(im, W, H, true)); const ids = idsNearest(ins, W, H); im.close && im.close(); ins.close && ins.close();
   const cnt = new Map(); for (const v of ids) if (v) cnt.set(v, (cnt.get(v) || 0) + 1);
   const sizes = [...cnt.values()].filter(a => a >= 3).map(Math.sqrt);
@@ -107,9 +117,10 @@ function pickSubset(n) { if (n <= BROWSER_MAX) return [...Array(n).keys()]; cons
 async function loadSessionData() {
   S_.skipped = [];
   const ds = HH.dataset; if (!ds.length) throw new Error('No captured images in this session. Fly a survey in the Simulator tab, or load a dataset .zip.');
-  status('dataStatus', 'Measuring ear size to pick the working scale…'); await chooseScale(async i => [ds[i].rgb, ds[i].ins, ds[i].meta.camera.gsd_ground_mm], ds.length);
+  const gm = ds.map(r => gsdOfMeta(r.meta)); setRefGsd(gm);
+  status('dataStatus', 'Measuring ear size to pick the working scale…'); await chooseScale(async i => [ds[i].rgb, ds[i].ins, gm[i].gsd], ds.length);
   S_.dsTotal = ds.length; const pick = pickSubset(ds.length);
-  const out = []; for (let q = 0; q < pick.length; q++) { const i = pick[q], r = ds[i]; status('dataStatus', `Decoding ${q + 1} / ${pick.length}…`); try { out.push(await sampleFrom(r.rgb, r.ins, r.name, r.meta.camera.gsd_ground_mm)); } catch (e) { (S_.skipped = S_.skipped || []).push(r.name); console.warn('skipped', r.name, e); } if (i % 4 === 3) await sleep(0); }
+  const out = []; for (let q = 0; q < pick.length; q++) { const i = pick[q], r = ds[i]; status('dataStatus', `Decoding ${q + 1} / ${pick.length}…`); try { out.push(await sampleFrom(r.rgb, r.ins, r.name, gm[i].gsd)); } catch (e) { (S_.skipped = S_.skipped || []).push(r.name); console.warn('skipped', r.name, e); } if (i % 4 === 3) await sleep(0); }
   return out;
 }
 async function loadZipData(file) {
@@ -117,13 +128,15 @@ async function loadZipData(file) {
   const zip = await window.JSZip.loadAsync(file); const imgs = Object.keys(zip.files).filter(k => /^images\/.+\.png$/i.test(k)); if (!imgs.length) throw new Error('No images/ folder in this zip. Use a HarvestHawk dataset .zip.');
   const out = [];
   const pairs = imgs.filter(k => zip.file(`instances/${k.slice(7, -4)}.png`));
+  status('dataStatus', 'Reading flight metadata…');
+  const gm = []; for (const k of pairs) { const mf = zip.file(`meta/${k.slice(7, -4)}.json`); let m = null; if (mf) { try { m = JSON.parse(await mf.async('string')); } catch { } } gm.push(gsdOfMeta(m)); } setRefGsd(gm);
   status('dataStatus', 'Measuring ear size to pick the working scale…');
-  await chooseScale(async i => { const k = pairs[i], base = k.slice(7, -4); return [await zip.file(k).async('blob'), await zip.file(`instances/${base}.png`).async('blob'), null]; }, pairs.length);
+  await chooseScale(async i => { const k = pairs[i], base = k.slice(7, -4); return [await zip.file(k).async('blob'), await zip.file(`instances/${base}.png`).async('blob'), gm[i].gsd]; }, pairs.length);
   S_.dsTotal = pairs.length; const pick = pickSubset(pairs.length);
   for (let q = 0; q < pick.length; q++) {
     const k = pairs[pick[q]]; const base = k.slice(7, -4); const insF = zip.file(`instances/${base}.png`); const i = q;
     status('dataStatus', `Decoding ${q + 1} / ${pick.length}…`);
-    let gsd = null; const mf = zip.file(`meta/${base}.json`); if (mf) { try { gsd = JSON.parse(await mf.async('string')).camera?.gsd_ground_mm ?? null; } catch { } }
+    const gsd = gm[pairs.indexOf(k)].gsd;
     try { out.push(await sampleFrom(await zip.file(k).async('blob'), await insF.async('blob'), base, gsd)); } catch (e) { (S_.skipped = S_.skipped || []).push(base); console.warn('skipped', base, e); } if (i % 4 === 3) await sleep(0);
   }
   return out;
@@ -132,11 +145,11 @@ function splitData() {
   const r = rng(T.seed * 97 + 5); const idx = S_.samples.map((_, i) => i); for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [idx[i], idx[j]] = [idx[j], idx[i]]; }
   const nVal = Math.max(1, Math.round(idx.length * T.valFrac)); S_.val = idx.slice(0, nVal).map(i => S_.samples[i]); S_.train = idx.slice(nVal).map(i => S_.samples[i]);
   if (!S_.train.length) { S_.train = S_.val; }
-  const g = S_.samples.map(s => s.gsd).filter(x => x).sort((a, b) => a - b); S_.trainGsd = g.length ? g[g.length >> 1] : null;
+  const g = S_.samples.map(s => s.gsd).filter(x => x).sort((a, b) => a - b); S_.trainGsd = S_.refGsd || (g.length ? g[g.length >> 1] : null);
   const ears = S_.samples.reduce((s, x) => s + x.ears, 0); S_.earSize = medEar(S_.samples); S_.dataScale = T.scale;
   if (!S_.samples.length) throw new Error('none of the images could be decoded' + (S_.skipped && S_.skipped.length ? ` (e.g. ${S_.skipped[0]})` : ''));
   const tot = S_.dsTotal || S_.samples.length, sub = tot > S_.samples.length ? ` · ${tot.toLocaleString()} images in total — the remote GPU trains on all of them; this browser uses a random ${S_.samples.length}` : '';
-  status('dataStatus', `${S_.samples.length} images (${S_.train.length} train / ${S_.val.length} validation)${sub}${S_.skipped && S_.skipped.length ? ` · skipped ${S_.skipped.length} unreadable image(s), e.g. ${S_.skipped[0]}` : ''} · ${ears.toLocaleString()} ears · working size ${S_.samples[0].W}×${S_.samples[0].H} px (scale ×${T.scale.toFixed(2)})${S_.trainGsd ? ` · ground resolution ${(S_.trainGsd / T.scale).toFixed(2)} mm/px after scaling` : ''} · median ear ${isFinite(S_.earSize) ? S_.earSize.toFixed(1) : '?'} px${S_.earSize < 6 ? ' — small: raise the working scale' : ''}`);
+  status('dataStatus', `${S_.samples.length} images (${S_.train.length} train / ${S_.val.length} validation)${sub}${S_.skipped && S_.skipped.length ? ` · skipped ${S_.skipped.length} unreadable image(s), e.g. ${S_.skipped[0]}` : ''} · ${ears.toLocaleString()} ears · working size ${S_.samples[0].W}×${S_.samples[0].H} px (scale ×${T.scale.toFixed(2)})${S_.trainGsd ? ` · ${S_.gsdKind === 'canopy' ? 'ear-plane' : 'ground'} resolution ${(S_.trainGsd / T.scale).toFixed(2)} mm/px after scaling${S_.multiRes ? ' (images from different flight altitudes resampled to this common resolution)' : ''}` : ''} · median ear ${isFinite(S_.earSize) ? S_.earSize.toFixed(1) : '?'} px${S_.earSize < 6 ? ' — small: raise the working scale' : ''}`);
   drawDataPreview(); dataSent = false;
 }
 function drawDataPreview() {
@@ -162,7 +175,7 @@ async function train() {
   worker.postMessage({ cmd: 'train', T: TT, fresh });
 }
 async function onTrainDone(m) {
-  S_.hasModel = true; S_.cfg = { ...m.cfg, inputScale: S_.dataScale || m.cfg.inputScale, trainGsdMM: S_.trainGsd, earPx: S_.earSize, labelClass: S_.cls }; applyModelSettings(); modelUI(); S_.hist = m.hist; drawTrainChart(); renderValTable();
+  S_.hasModel = true; S_.cfg = { ...m.cfg, inputScale: S_.dataScale || m.cfg.inputScale, trainGsdMM: S_.trainGsd, gsdKind: S_.gsdKind, canopyRatio: S_.canopyRatio, canopyH: S_.canopyH, earPx: S_.earSize, labelClass: S_.cls }; applyModelSettings(); modelUI(); S_.hist = m.hist; drawTrainChart(); renderValTable();
   status('trStatus', m.stopped ? 'Stopped — best weights so far kept.' : `Done. Best validation weights restored (F1 ${(S_.hist.reduce((a, h) => Math.max(a, h.F1 || 0), 0) * 100).toFixed(1)} %).`);
   const host = $('valGallery'); host.innerHTML = '';
   for (const p of m.valPreds) { const s = S_.val.find(v => v.name === p.name); if (s) host.appendChild(card(overlay(s.rgb, s.W, s.H, p.lab, p.n, s.ids), s.name, `${p.n} predicted · ${p.m.nGt} true · F1 ${pct(p.m.F1)}`)); }
@@ -255,7 +268,7 @@ async function modelForTest() {
   if (RG.ok && RG.polling) { await rgSnapshot(true); if (S_.hasModel) return 'best model so far (remote, epoch ' + S_.hist.length + ')'; }
   if (S_.hasModel) return '';
   if (RG.ok) { try { const st = await (await rgFetch('/status?since=0', { signal: AbortSignal.timeout(20000) })).json(); if (st.state === 'done') { const b = await (await rgFetch('/model')).blob(); await loadModel(new File([b], 'harvesthawk_model.zip')); if (S_.hasModel) return 'finished remote model'; } } catch { } }
-  if (S_.busy && !RG.polling && S_.hist.length) { S_.cfg = { kind: 'tfjs', inputScale: S_.dataScale || T.scale, trainGsdMM: S_.trainGsd, earPx: S_.earSize, thrFg: T.thrFg, thrB: T.thrB, minArea: T.minArea, labelClass: S_.cls, partial: true }; S_.hasModel = true; return 'current weights of the training in this browser (epoch ' + S_.hist.length + ')'; }
+  if (S_.busy && !RG.polling && S_.hist.length) { S_.cfg = { kind: 'tfjs', inputScale: S_.dataScale || T.scale, trainGsdMM: S_.trainGsd, gsdKind: S_.gsdKind, canopyRatio: S_.canopyRatio, canopyH: S_.canopyH, earPx: S_.earSize, thrFg: T.thrFg, thrB: T.thrB, minArea: T.minArea, labelClass: S_.cls, partial: true }; S_.hasModel = true; return 'current weights of the training in this browser (epoch ' + S_.hist.length + ')'; }
   return null;
 }
 async function runTest() {
@@ -270,10 +283,11 @@ async function runTest() {
     for (let i = 0; i < testFiles.imgs.length; i++) {
       const f = testFiles.imgs[i]; let bmp; try { bmp = await blobToBitmap(f); } catch (e) { S_.testSkipped = (S_.testSkipped || []).concat(f.name); host.appendChild(card(document.createElement('canvas'), f.name, 'skipped: ' + e.message)); continue; } const gtFile = testFiles.masks.get(baseName(f.name));
       // same pipeline as training: the model's working scale, corrected for this image's ground resolution
-      const g = await testGsd(f, cfg); let sc = (cfg.inputScale || T.scale) * (cfg.trainGsdMM ? g.gsd / cfg.trainGsdMM : 1);
+      const g = await testGsd(f, cfg); const mg = modelGsd(g, cfg); let sc = (cfg.inputScale || T.scale) * (cfg.trainGsdMM ? mg / cfg.trainGsdMM : 1);
       sc = clamp(sc, 0.05, 2); while (bmp.width * sc * bmp.height * sc > 9e6) sc *= 0.9;
-      status('teStatus', `Predicting ${i + 1} / ${testFiles.imgs.length} (${g.gsd.toFixed(2)} mm/px ${g.src} → scale ×${sc.toFixed(2)})…`); await new Promise(r => setTimeout(r, 0));
-      const p = await predictAt(bmp, sc, gtFile); const m = p.m; const tried = [`${g.gsd.toFixed(2)} mm/px (${g.src})`];
+      const gtxt = cfg.gsdKind === 'canopy' ? `${mg.toFixed(2)} mm/px at the ears (${g.gsd.toFixed(2)} ground; ${g.src})` : `${g.gsd.toFixed(2)} mm/px (${g.src})`;
+      status('teStatus', `Predicting ${i + 1} / ${testFiles.imgs.length} (${gtxt} → scale ×${sc.toFixed(2)})…`); await new Promise(r => setTimeout(r, 0));
+      const p = await predictAt(bmp, sc, gtFile); const m = p.m; const tried = [gtxt];
       const rec = { name: f.name, W: p.W, H: p.H, w0: bmp.width, h0: bmp.height, lab: p.lab, n: p.n, ms: p.ms, m, scale: p.scale }; S_.tests.push(rec);
       host.appendChild(card(overlay(p.rgb, p.W, p.H, p.lab, p.n, p.gt), f.name, `${p.n} ears at ×${p.scale.toFixed(2)}${m ? ` · ${m.nGt} true · F1 ${pct(m.F1)} · IoU ${pct(m.iou)}` : ''} · ${p.ms.toFixed(0)} ms · ${tried[0]}`));
     }
@@ -305,7 +319,7 @@ async function saveModel() {
   if (!S_.hasModel) return; if ((S_.cfg || {}).kind === 'yolo') { if (S_.yoloBlob) await HH.saveFile('harvesthawk_model_yolo.zip', S_.yoloBlob); return; } const r = await call({ cmd: 'save' }); const zip = new window.JSZip();
   zip.file('model.json', JSON.stringify({ format: 'layers-model', generatedBy: 'HarvestHawk', convertedBy: null, modelTopology: r.topology, weightsManifest: [{ paths: ['weights.bin'], weights: r.weightSpecs }] }));
   zip.file('weights.bin', r.weightData); zip.file('harvesthawk_model.json', JSON.stringify(S_.cfg || {}, null, 1));
-  zip.file('README_inference.md', `# HarvestHawk ear-segmentation model\n\nTensorFlow.js layers model (\`model.json\` + \`weights.bin\`). Input: RGB in [0,1], any size divisible by 8, resized by \`inputScale\` × (your_gsd_mm / trainGsdMM) — see harvesthawk_model.json. Output: 2 channels (ear foreground, ear boundary), sigmoid.\n\nDecoding: core = (fg > thrFg) & (boundary < thrB); connected components (4-neighbour) on core; grow each component over fg for up to 6 px; leftover fg blobs become instances; drop instances smaller than minArea px.\n\n## Python / CPU deployment\n\n\`\`\`bash\npip install tensorflowjs tf2onnx onnxruntime\ntensorflowjs_converter --input_format=tfjs_layers_model --output_format=keras model.json ear_unet.h5\npython -m tf2onnx.convert --keras ear_unet.h5 --output ear_unet.onnx --opset 17\n\`\`\`\n\nThen run \`ear_unet.onnx\` with onnxruntime (CPUExecutionProvider), input NHWC float32.\n`);
+  zip.file('README_inference.md', `# HarvestHawk ear-segmentation model\n\nTensorFlow.js layers model (\`model.json\` + \`weights.bin\`). Input: RGB in [0,1], any size divisible by 8, resized by \`inputScale\` × (your_gsd_mm / trainGsdMM; if gsdKind is \"canopy\", your_gsd_mm is at the ears: ground GSD × (altitude − canopy height) / altitude) — see harvesthawk_model.json. Output: 2 channels (ear foreground, ear boundary), sigmoid.\n\nDecoding: core = (fg > thrFg) & (boundary < thrB); connected components (4-neighbour) on core; grow each component over fg for up to 6 px; leftover fg blobs become instances; drop instances smaller than minArea px.\n\n## Python / CPU deployment\n\n\`\`\`bash\npip install tensorflowjs tf2onnx onnxruntime\ntensorflowjs_converter --input_format=tfjs_layers_model --output_format=keras model.json ear_unet.h5\npython -m tf2onnx.convert --keras ear_unet.h5 --output ear_unet.onnx --opset 17\n\`\`\`\n\nThen run \`ear_unet.onnx\` with onnxruntime (CPUExecutionProvider), input NHWC float32.\n`);
   const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' }); await HH.saveFile('harvesthawk_model.zip', blob);
 }
 async function loadModel(file) {
@@ -336,11 +350,22 @@ const FMT = { valFrac: v => Math.round(v * 100) + ' %', scale: v => '×' + (+v).
 // ---------------- remote GPU (tools/colab_gpu.ipynb · tools/gpu_server.py)
 const RG = { url: '', key: '', ok: false, polling: false, logLen: 0 };
 try { RG.url = localStorage.getItem('hh_rg_url') || ''; } catch { }
-async function rgFetch(path, opt = {}) {
-  let r; try { r = await fetch(RG.url + path, { ...opt, headers: { ...(opt.headers || {}), 'X-HH-Key': RG.key } }); }
-  catch { throw new Error('cannot reach the GPU server — check the address and that the Colab cell is still running (the claude.ai preview blocks outside connections: use your deployed HarvestHawk site)'); }
-  if (!r.ok) { let m = r.status + ''; try { m = (await r.json()).error || m; } catch { } throw new Error(m); }
-  return r;
+// Network errors (tunnel hiccup, Colab restart with a new address) are retried with back-off; with the local helper
+// running, a replaced tunnel address is picked up automatically. HTTP errors are not retried.
+const IN_PREVIEW = /(^|\.)claude\.ai$|claudeusercontent|anthropic/i.test(location.hostname);
+async function rgRefreshUrl() { if (!AG.ok) return false; try { const st = await agFetch('/state'); if (st.state === 'up' && st.url && st.url !== RG.url) { RG.url = st.url; $('rgUrl').value = st.url; try { localStorage.setItem('hh_rg_url', RG.url); } catch { } return true; } } catch { } return false; }
+async function rgFetch(path, opt = {}, retries = 0) {
+  for (let k = 0; ; k++) {
+    let r; try { r = await fetch(RG.url + path, { ...opt, headers: { ...(opt.headers || {}), 'X-HH-Key': RG.key } }); }
+    catch (e) {
+      if (e && e.name === 'TimeoutError') { if (k < retries) { await sleep(2000 * 2 ** k); continue; } throw new Error(`the GPU server at ${RG.url} did not answer in time`); }
+      if (k < retries) { await rgRefreshUrl(); await sleep(2000 * 2 ** k); continue; }
+      throw new Error(IN_PREVIEW ? 'this preview blocks connections to outside servers — open your deployed HarvestHawk site (e.g. https://harvest-hawk.atkhan.info) and train from there'
+        : `cannot reach the GPU server at ${RG.url} (${(e && e.message) || 'network error'}). Usually the Colab runtime stopped (idle/session limit) or was restarted with a new trycloudflare address: re-run the Colab cell (or Start Colab GPU), paste the new address and click Connect.`);
+    }
+    if (!r.ok) { let m = r.status + ''; try { m = (await r.json()).error || m; } catch { } const err = new Error(m); err.status = r.status; throw err; }
+    return r;
+  }
 }
 // local helper (tools/hh_gpu.py install) that starts/stops the Colab runtime via Google's Colab CLI
 const AGENT = 'http://127.0.0.1:8767'; const AG = { ok: false, state: 'off', polling: false };
@@ -391,9 +416,10 @@ async function rgConnect() {
   rgUI();
 }
 async function rgUploadZip(blob) {
-  const CH = 48 << 20, parts = Math.max(1, Math.ceil(blob.size / CH)); const t0 = performance.now();
+  // 16 MB chunks with their byte offset: a retried chunk overwrites instead of duplicating (server truncates to offset)
+  const CH = 16 << 20, parts = Math.max(1, Math.ceil(blob.size / CH)); const t0 = performance.now();
   for (let i = 0; i < parts; i++) {
-    await rgFetch(`/upload?part=${i}&parts=${parts}`, { method: 'POST', body: blob.slice(i * CH, (i + 1) * CH) });
+    await rgFetch(`/upload?part=${i}&parts=${parts}&offset=${i * CH}`, { method: 'POST', body: blob.slice(i * CH, (i + 1) * CH) }, 5);
     const done = Math.min(blob.size, (i + 1) * CH) / 1e6, sec = (performance.now() - t0) / 1000;
     status('rgInfo', `Uploading dataset ${done.toFixed(0)} / ${(blob.size / 1e6).toFixed(0)} MB (${(done / sec).toFixed(1)} MB/s, ~${Math.round((blob.size / 1e6 - done) / Math.max(0.01, done / sec) / 60)} min left)…`);
   }
@@ -409,14 +435,14 @@ async function rgUploadSession() {
   }
   const id = h.toString(16) + '-' + files.length;
   status('rgInfo', 'Checking which captures the GPU already has…');
-  const { missing } = await (await rgFetch('/ds/begin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, files: files.map(f => f[0]) }) })).json();
+  const { missing } = await (await rgFetch('/ds/begin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, files: files.map(f => f[0]) }) }, 3)).json();
   const need = new Set(missing); const todo = files.filter(f => need.has(f[0])); if (!todo.length) { status('rgInfo', 'The GPU already has this dataset — skipping upload.'); return; }
   const total = todo.reduce((a, f) => a + f[1].size, 0); let sent = 0, k = 0; const t0 = performance.now();
   const worker = async () => {
     while (k < todo.length) {
       const [path, blob] = todo[k++];
       for (let tries = 0; ; tries++) {
-        try { await rgFetch(`/ds/file?id=${id}&path=${encodeURIComponent(path)}`, { method: 'POST', body: blob }); break; }
+        try { await rgFetch(`/ds/file?id=${id}&path=${encodeURIComponent(path)}`, { method: 'POST', body: blob }, 2); break; }
         catch (e) { if (tries >= 4) throw e; await sleep(2000 * (tries + 1)); }
       }
       sent += blob.size; const sec = (performance.now() - t0) / 1000, rate = sent / 1e6 / sec;
@@ -424,18 +450,22 @@ async function rgUploadSession() {
     }
   };
   await Promise.all(Array.from({ length: 6 }, worker));
-  await rgFetch('/ds/done', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  await rgFetch('/ds/done', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }, 3);
 }
 async function rgTrain() {
   if (!RG.ok || S_.busy) return;
   const zipF = S_.zipFile; if (!zipF && !HH.dataset.length) { status('rgInfo', 'Load training data first (step 1): a dataset .zip or this session’s captures.'); return; }
   S_.busy = true; setBusyUI(true); rgUI(); let source = 'zip'; RG.prevEpoch = 0; $('trPrev').innerHTML = '';
   try {
+    // check the server is still there before uploading (Colab runtimes stop when idle; tunnels get new addresses)
+    status('rgInfo', 'Checking the GPU server…'); const pj = await (await rgFetch('/ping', {}, 2)).json();
+    if (pj.state === 'running') { status('rgInfo', 'A training job is already running on the GPU — following it.'); S_.busy = false; rgPoll(); return; }
     if (zipF) await rgUploadZip(zipF); else { await rgUploadSession(); source = 'files'; }
     const settings = { source, model: T.model, size: T.yoloSize, width: T.width, epochs: T.epochs, steps: Math.max(T.maxSteps, 300), batch: T.model === 'yolo' ? Math.max(T.batch, 8) : Math.max(T.batch, 16), crop: T.crop, lr: T.lr, aug: T.aug, scale_jit: T.scaleJit, ear_bias: T.earBias, val: T.valFrac, label: S_.cls, seed: T.seed, scale: T.model === 'yolo' ? (T.yoloScale || 0) : T.autoScale ? 0 : T.scale };
-    await rgFetch('/train', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings }) });
+    try { await rgFetch('/train', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings }) }, 2); }
+    catch (e) { if (!/already training/.test(e.message)) throw e; } // a retried start whose first reply was lost
     S_.hist = []; drawTrainChart(); RG.logLen = 0; RG.prevEpoch = 0; $('trPrev').innerHTML = ''; status('rgInfo', 'Training on the remote GPU…'); rgPoll();
-  } catch (e) { status('rgInfo', 'Remote training failed: ' + e.message); S_.busy = false; setBusyUI(false); rgUI(); }
+  } catch (e) { if (!e.status) RG.ok = false; status('rgInfo', 'Remote training failed: ' + e.message); S_.busy = false; setBusyUI(false); rgUI(); }
 }
 async function rgPoll() {
   RG.polling = true; S_.busy = true; setBusyUI(true); rgUI(); let errs = 0;
@@ -475,16 +505,22 @@ function applyModelSettings() {
   syncInputs(); testAutoNote();
 }
 // ground resolution of one test image: DJI metadata (altitude + camera) → else the training flight plan
-async function testGsd(file, cfg) {
+async function testGsd(file, cfg) { // -> { gsd: ground mm/px, alt?, canopy?: ear-plane mm/px, src }
   if (T.gsdMode === 'value') return { gsd: T.testGsd, src: 'entered' };
-  if (T.gsdMode === 'camera') return { gsd: CAMS[T.cam][1] * T.alt, src: `${CAMS[T.cam][0].split(' (')[0]} at ${T.alt} m` };
+  if (T.gsdMode === 'camera') { const v = CAMS[T.cam][1] * T.alt; return { gsd: v, canopy: v, src: `${CAMS[T.cam][0].split(' (')[0]} at ${T.alt} m above the crop` }; }
   // same order as the Simulator's matching: metadata → value decided when matching (entered or estimated) → training plan
   let md = null; try { const bm = await createImageBitmap(file); md = await HH.imageMeta(file, bm.width, bm.height); bm.close(); } catch { }
-  if (md && md.gsd) return { gsd: md.gsd, src: md.src };
-  const m = HH.REAL_GSD.get(file.name); if (m) return { gsd: m.gsd, src: 'as matched in Simulator — ' + m.src.split(' (')[0] };
-  if (HH.view.realGsd) return { gsd: HH.view.realGsd, src: `your matched images (${HH.view.realGsdSrc})` };
-  if (cfg.trainGsdMM) return { gsd: cfg.trainGsdMM, src: 'training flight plan' };
+  if (md && md.gsd) return { gsd: md.gsd, alt: md.alt, src: md.src };
+  const m = HH.REAL_GSD.get(file.name); if (m) return { gsd: m.gsd, alt: m.alt, canopy: m.canopy, src: 'as matched in Simulator — ' + m.src.split(' (')[0] };
+  if (HH.view.realGsd) return { gsd: HH.view.realGsd, alt: HH.view.realAlt, src: `your matched images (${HH.view.realGsdSrc})` };
+  if (cfg.trainGsdMM) return cfg.gsdKind === 'canopy' ? { gsd: cfg.trainGsdMM / (cfg.canopyRatio || 1), canopy: cfg.trainGsdMM, src: 'training flight plan' } : { gsd: cfg.trainGsdMM, src: 'training flight plan' };
   return { gsd: T.testGsd, src: 'default' };
+}
+// resolution in the model's terms: at the ears (canopy height) for models trained on ear-plane resolution
+function modelGsd(g, cfg) {
+  if (cfg.gsdKind !== 'canopy') return g.gsd; if (g.canopy > 0) return g.canopy;
+  const h = HH.view.realCanopyH ?? cfg.canopyH; if (g.alt > 0 && h != null) return g.gsd * Math.max(0.05, g.alt - h) / g.alt;
+  return g.gsd * (cfg.canopyRatio || 1);
 }
 function testAutoNote() {
   const c = S_.cfg || {}, el = $('teAuto'); if (!el) return;
