@@ -214,7 +214,7 @@ function renderPreview(pv) {
   host.innerHTML = `<p class="note">Validation examples after epoch ${pv.epoch} — predicted ears (one colour each), ground truth (green) and the ear-probability heat map.</p>`;
   for (const [a, b, c, d, nP, nG] of rows) {
     const row = document.createElement('div'); row.className = 'prevrow';
-    for (const [el, t] of [[a, 'Image'], [b, `Prediction · ${nP} ears`], [c, `Ground truth · ${nG} ears`], [d, 'Heat map']]) { const f = document.createElement('figure'); el.className = 'previmg'; const cap = document.createElement('figcaption'); cap.textContent = t; f.append(el, cap); row.appendChild(f); }
+    for (const [el, t] of [[a, 'Image'], [b, `Prediction · ${nP} ears`], [c, `Ground truth · ${nG} ears`], [d, 'Heat map']]) { const f = document.createElement('figure'); el.className = 'previmg'; el.title = 'Click to enlarge'; el.onclick = () => el.classList.toggle('zoom'); const cap = document.createElement('figcaption'); cap.textContent = t; f.append(el, cap); row.appendChild(f); }
     host.appendChild(row);
   }
 }

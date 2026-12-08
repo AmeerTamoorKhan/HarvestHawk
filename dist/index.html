@@ -107,7 +107,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
 #cfgBox{width:100%;height:120px;background:var(--panel2);border:1px solid var(--line);color:var(--ink);font:11px ui-monospace,monospace}
 .note{font-size:11.5px;color:var(--mute);margin:0}
 .rgbox{margin-top:10px;padding:10px 12px;border:1px solid rgba(255,255,255,.1);border-radius:10px;display:grid;gap:8px}.rgbox h4{margin:0;font-size:13px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline}.rgguide{font-weight:500;font-size:12px}.rgbox details{display:grid;gap:6px}.rgbox summary{cursor:pointer}.rgbox input[type=url],.rgbox input[type=password]{width:100%;box-sizing:border-box;padding:7px 9px;border-radius:7px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.25);color:inherit;font:inherit}
-.prevrow{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:8px}.prevrow figure{margin:0}.previmg{width:100%;aspect-ratio:1;object-fit:cover;border-radius:6px;image-rendering:pixelated;display:block}.prevrow figcaption{font-size:11.5px;color:var(--mute);margin-top:3px}
+.prevrow{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:8px}.prevrow figure{margin:0}.previmg{width:100%;aspect-ratio:1;object-fit:cover;border-radius:6px;display:block;cursor:zoom-in}.previmg.zoom{position:fixed;inset:4vh 4vw;width:92vw;height:92vh;object-fit:contain;z-index:50;background:#111;cursor:zoom-out;aspect-ratio:auto}.prevrow figcaption{font-size:11.5px;color:var(--mute);margin-top:3px}
 .warnbox{margin:8px 0 0;padding:8px 12px;border:1px solid #c9683f;background:rgba(201,104,63,.12);border-radius:8px;font-size:12.5px;color:var(--ink,#eee)}.warnbox[hidden]{display:none}.warnline{color:#e8935f}
 #events{list-style:none;margin:0;padding:0 10px 10px;display:grid;gap:2px;font-size:12px}
 .ev{display:flex;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:6px;cursor:pointer;border-left:3px solid var(--line)}
@@ -2865,7 +2865,7 @@ function renderPreview(pv) {
   host.innerHTML = `<p class="note">Validation examples after epoch ${pv.epoch} — predicted ears (one colour each), ground truth (green) and the ear-probability heat map.</p>`;
   for (const [a, b, c, d, nP, nG] of rows) {
     const row = document.createElement('div'); row.className = 'prevrow';
-    for (const [el, t] of [[a, 'Image'], [b, `Prediction · ${nP} ears`], [c, `Ground truth · ${nG} ears`], [d, 'Heat map']]) { const f = document.createElement('figure'); el.className = 'previmg'; const cap = document.createElement('figcaption'); cap.textContent = t; f.append(el, cap); row.appendChild(f); }
+    for (const [el, t] of [[a, 'Image'], [b, `Prediction · ${nP} ears`], [c, `Ground truth · ${nG} ears`], [d, 'Heat map']]) { const f = document.createElement('figure'); el.className = 'previmg'; el.title = 'Click to enlarge'; el.onclick = () => el.classList.toggle('zoom'); const cap = document.createElement('figcaption'); cap.textContent = t; f.append(el, cap); row.appendChild(f); }
     host.appendChild(row);
   }
 }
