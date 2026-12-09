@@ -181,7 +181,10 @@ async function onTrainDone(m) {
   for (const p of m.valPreds) { const s = S_.val.find(v => v.name === p.name); if (s) host.appendChild(card(overlay(s.rgb, s.W, s.H, p.lab, p.n, s.ids), s.name, `${p.n} predicted · ${p.m.nGt} true · F1 ${pct(p.m.F1)}`)); }
   S_.busy = false; setBusyUI(false);
 }
-function setBusyUI(b) { $('trRun').disabled = b || isYolo(); $('trStop').disabled = !b; $('teRun').disabled = !!S_.testing || !testFiles.imgs.length; $('mdSave').disabled = b || !S_.hasModel; $('mdBench').disabled = b || !S_.hasModel; }
+function setBusyUI(b) { $('trRun').disabled = b || isYolo(); $('trStop').disabled = !b; $('teRun').disabled = !!S_.testing || !testFiles.imgs.length; // while the GPU trains, the browser is free: the model (or the best so far) can be downloaded at any time
+  const remote = RG.ok && (RG.polling || isYolo()); $('mdSave').disabled = (b && !remote) || !(S_.hasModel || remote);
+  $('mdSave').textContent = isYolo() ? (RG.polling ? 'Download best model so far (.zip)' : 'Download model (.zip)') : 'Download model (.zip)'; $('mdBench').disabled = b || !S_.hasModel || isYolo();
+  $('benchOut').textContent = isYolo() ? 'YOLO models download as a .zip with best.pt (Ultralytics) and best.onnx (finished models) plus the settings HarvestHawk uses; the ONNX runs on CPUs with onnxruntime.' : 'The model downloads as TensorFlow.js files with settings and a guide to convert it to ONNX for CPU devices.'; }
 function drawTrainChart() {
   const c = $('trChart'); const dpr = Math.min(2, devicePixelRatio || 1); const W = c.clientWidth, H = c.clientHeight; c.width = W * dpr; c.height = H * dpr; const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
   const h = S_.hist; g.font = '11px Inter, system-ui, sans-serif'; g.fillStyle = 'rgba(232,234,223,.6)';
@@ -271,9 +274,9 @@ async function rgUseYolo(partial) {
   S_.cfg = cfg; S_.hasModel = true; S_.yoloBlob = null; S_.yoloRemote = true; applyModelSettings(); modelUI();
   status('modelInfo', `${cfg.model || 'YOLO'} model ${partial ? '(best so far) ' : ''}ready on the remote GPU — Save downloads it.`); return cfg;
 }
-async function rgDownload(path, label) {
+async function rgDownload(path, label, el = 'teStatus') {
   const r = await rgFetch(path); const total = +r.headers.get('Content-Length') || 0; const rd = r.body.getReader(); const parts = []; let got = 0, last = Date.now();
-  for (;;) { const t = setTimeout(() => rd.cancel('stalled'), 60000); const { done, value } = await rd.read(); clearTimeout(t); if (done) break; parts.push(value); got += value.length; if (Date.now() - last > 400) { last = Date.now(); status('teStatus', `${label} ${Math.round(got / 1e6)}${total ? ' / ' + Math.round(total / 1e6) : ''} MB…`); } }
+  for (;;) { const t = setTimeout(() => rd.cancel('stalled'), 60000); const { done, value } = await rd.read(); clearTimeout(t); if (done) break; parts.push(value); got += value.length; if (Date.now() - last > 400) { last = Date.now(); status(el, `${label} ${Math.round(got / 1e6)}${total ? ' / ' + Math.round(total / 1e6) : ''} MB…`); } }
   return new Blob(parts);
 }
 async function modelForTest() {
@@ -369,7 +372,8 @@ async function savePredictions() {
 
 // ------------------------------------------------------------ export / import / benchmark
 async function saveModel() {
-  if (!S_.hasModel) return; if ((S_.cfg || {}).kind === 'yolo') { if (!S_.yoloBlob && S_.yoloRemote && RG.ok) { try { S_.yoloBlob = await rgDownload(S_.cfg.partial ? '/model?partial=1' : '/model', 'Downloading the model'); } catch (e) { status('modelInfo', 'Download failed: ' + e.message); return; } } if (S_.yoloBlob) await HH.saveFile('harvesthawk_model_yolo.zip', S_.yoloBlob); return; } const r = await call({ cmd: 'save' }); const zip = new window.JSZip();
+  if (!S_.hasModel && RG.ok && RG.polling && isYolo()) { try { await rgUseYolo(true); } catch (e) { status('modelInfo', 'No model yet: ' + e.message); return; } }
+  if (!S_.hasModel) return; if ((S_.cfg || {}).kind === 'yolo') { if (S_.yoloRemote && RG.ok && (RG.polling || !S_.yoloBlob)) { try { S_.yoloBlob = await rgDownload(RG.polling ? '/model?partial=1' : '/model', 'Downloading the model', 'modelInfo'); status('modelInfo', 'Model downloaded.'); } catch (e) { status('modelInfo', 'Download failed: ' + e.message); return; } } if (S_.yoloBlob) await HH.saveFile('harvesthawk_model_yolo.zip', S_.yoloBlob); return; } const r = await call({ cmd: 'save' }); const zip = new window.JSZip();
   zip.file('model.json', JSON.stringify({ format: 'layers-model', generatedBy: 'HarvestHawk', convertedBy: null, modelTopology: r.topology, weightsManifest: [{ paths: ['weights.bin'], weights: r.weightSpecs }] }));
   zip.file('weights.bin', r.weightData); zip.file('harvesthawk_model.json', JSON.stringify(S_.cfg || {}, null, 1));
   zip.file('README_inference.md', `# HarvestHawk ear-segmentation model\n\nTensorFlow.js layers model (\`model.json\` + \`weights.bin\`). Input: RGB in [0,1], any size divisible by 8, resized by \`inputScale\` × (your_gsd_mm / trainGsdMM; if gsdKind is \"canopy\", your_gsd_mm is at the ears: ground GSD × (altitude − canopy height) / altitude) — see harvesthawk_model.json. Output: 2 channels (ear foreground, ear boundary), sigmoid.\n\nDecoding: core = (fg > thrFg) & (boundary < thrB); connected components (4-neighbour) on core; grow each component over fg for up to 6 px; leftover fg blobs become instances; drop instances smaller than minArea px.\n\n## Python / CPU deployment\n\n\`\`\`bash\npip install tensorflowjs tf2onnx onnxruntime\ntensorflowjs_converter --input_format=tfjs_layers_model --output_format=keras model.json ear_unet.h5\npython -m tf2onnx.convert --keras ear_unet.h5 --output ear_unet.onnx --opset 17\n\`\`\`\n\nThen run \`ear_unet.onnx\` with onnxruntime (CPUExecutionProvider), input NHWC float32.\n`);
