@@ -1,0 +1,34 @@
+name: GPU Gateway V2 preview checks
+
+on:
+  push:
+    branches:
+      - gpu-connectivity-v2
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate JavaScript and gateway behavior
+        run: |
+          node --check gpu-gateway/session.mjs
+          node --check gpu-gateway/worker.mjs
+          node --check src/gpu_gateway.js
+          node --check src/train.js
+          node --test gpu-gateway/tests/session.test.mjs
+      - name: Validate Python and agent transfers
+        run: |
+          python3 -m py_compile tools/gpu_agent.py gpu-gateway/probe.py build.py
+          python3 -m unittest discover -s gpu-gateway/tests -p 'test_*.py'
+      - name: Verify the generated preview HTML
+        run: |
+          python3 build.py
+          git diff --exit-code -- dist/index.html
