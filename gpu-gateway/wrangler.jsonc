@@ -1,0 +1,28 @@
+{
+  "name": "harvesthawk-gpu-gateway-dev",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "PROBES",
+        "class_name": "ConnectivityProbe"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "ConnectivityProbe"
+      ]
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "GPU_BUCKET",
+      "bucket_name": "harvesthawk-gpu"
+    }
+  ]
+}
