@@ -427,16 +427,20 @@ function syncInputs_() { for (const [id, key] of BIND) { const el = $(id); if (!
 const BIND = [['trValFrac', 'valFrac'], ['trScale', 'scale'], ['trCrop', 'crop'], ['trWidth', 'width'], ['trEpochs', 'epochs'], ['trBatch', 'batch'], ['trLr', 'lr'], ['trAug', 'aug'], ['trEarBias', 'earBias'], ['trThrFg', 'thrFg'], ['trThrB', 'thrB'], ['trMinA', 'minArea'], ['teGsd', 'testGsd'], ['trBackend', 'backend'], ['trArch', 'arch'], ['trScaleJit', 'scaleJit'], ['trMaxSteps', 'maxSteps'], ['trAutoScale', 'autoScale'], ['teGsdMode', 'gsdMode'], ['teCam', 'cam'], ['teAlt', 'alt'], ['trModel', 'model'], ['trYoloSize', 'yoloSize']];
 const FMT = { valFrac: v => Math.round(v * 100) + ' %', scale: v => '×' + (+v).toFixed(2), crop: v => v + ' px', width: v => v + ' base filters', epochs: v => v, batch: v => v, lr: v => (+v).toExponential(1), aug: v => Math.round(v * 100) + ' %', earBias: v => Math.round(v * 100) + ' %', thrFg: v => (+v).toFixed(2), thrB: v => (+v).toFixed(2), minArea: v => v + ' px', testGsd: v => (+v).toFixed(2) + ' mm/px', backend: v => v, arch: v => v, scaleJit: v => '±' + Math.round(v * 100) + ' %', maxSteps: v => v + ' steps', autoScale: v => v, gsdMode: v => v, cam: v => v, alt: v => (+v).toFixed(1) + ' m', model: v => v, yoloSize: v => v, yoloInit: v => v };
 // ---------------- remote GPU (tools/colab_gpu.ipynb · tools/gpu_server.py)
-const RG = { url: '', key: '', ok: false, polling: false, logLen: 0 };
+const RG = { url: '', key: '', ok: false, polling: false, logLen: 0, via: false };   // via: through the local helper's relay
 try { RG.url = localStorage.getItem('hh_rg_url') || ''; } catch { }
 // Network errors (tunnel hiccup, Colab restart with a new address) are retried with back-off; with the local helper
 // running, a replaced tunnel address is picked up automatically. HTTP errors are not retried.
 const IN_PREVIEW = /(^|\.)claude\.ai$|claudeusercontent|anthropic/i.test(location.hostname);
 async function rgRefreshUrl() { if (!AG.ok) return false; try { const st = await agFetch('/state'); if (st.state === 'up' && st.url && st.url !== RG.url) { RG.url = st.url; $('rgUrl').value = st.url; try { localStorage.setItem('hh_rg_url', RG.url); } catch { } return true; } } catch { } return false; }
+async function rgCanRelay() { if (!AG.ok || !AG.relay) return false; try { const st = await agFetch('/state'); return st.state === 'up' && !!st.url && st.url.replace(/\/+$/, '') === RG.url; } catch { return false; } }
 async function rgFetch(path, opt = {}, retries = 0) {
   for (let k = 0; ; k++) {
-    let r; try { r = await fetch(RG.url + path, { ...opt, headers: { ...(opt.headers || {}), 'X-HH-Key': RG.key } }); }
+    let r; try { r = await fetch((RG.via ? AGENT + '/tunnel' : RG.url) + path, { ...opt, headers: { ...(opt.headers || {}), 'X-HH-Key': RG.key } }); if (RG.via && r.status === 502) throw new TypeError('relay: ' + ((await r.clone().json().catch(() => ({}))).error || 'tunnel unreachable')); }
     catch (e) {
+      // this computer cannot reach the tunnel (often a stale DNS entry for the new trycloudflare name): go through the helper
+      if (!RG.via && e && e.name !== 'TimeoutError' && e.name !== 'AbortError' && await rgCanRelay()) { RG.via = true; k--; continue; }
+      if (RG.via && e && e.name !== 'TimeoutError') RG.via = false;   // relay failed too: the next attempt tries directly again
       if (e && e.name === 'TimeoutError') { if (k < retries) { await sleep(2000 * 2 ** k); continue; } throw new Error(`the GPU server at ${RG.url} did not answer in time`); }
       if (k < retries) { await rgRefreshUrl(); await sleep(2000 * 2 ** k); continue; }
       throw new Error(IN_PREVIEW ? 'this preview blocks connections to outside servers — open your deployed HarvestHawk site (e.g. https://harvest-hawk.atkhan.info) and train from there'
@@ -455,7 +459,7 @@ async function agFetch(path, opt = {}) {
 }
 const AG_HELP = 'One-time setup on this computer: <code>uv tool install google-colab-cli</code>, <code>colab sessions</code> (sign in), then in the HarvestHawk folder <code>python3 tools/hh_gpu.py install --site ' + location.origin + '</code>. Use Chrome and allow “local network access” if asked. <a href="#doc-gpu" onclick="event.preventDefault();document.getElementById(\'rgGuide\').click()">Setup guide</a>';
 async function agCheck() {
-  try { const h = await agFetch('/hello'); AG.ok = true; $('agInfo').textContent = h.colab ? 'GPU helper ready on this computer.' : 'GPU helper running, but the Colab CLI is missing: uv tool install google-colab-cli'; const st = await agFetch('/state'); agShow(st); if (st.state === 'starting') agPoll(); }
+  try { const h = await agFetch('/hello'); AG.ok = true; AG.relay = !!h.relay; $('agInfo').textContent = h.colab ? 'GPU helper ready on this computer.' : 'GPU helper running, but the Colab CLI is missing: uv tool install google-colab-cli'; const st = await agFetch('/state'); agShow(st); if (st.state === 'starting') agPoll(); }
   catch (e) { AG.ok = false; $('agInfo').innerHTML = /claude\.ai|claudeusercontent/.test(location.host) ? 'The claude.ai preview cannot reach this computer — open your deployed HarvestHawk site to use the GPU.' : (/not allowed/.test(e.message) ? e.message + '. ' : 'GPU helper not found. ') + AG_HELP; }
   agUI();
 }
@@ -472,7 +476,7 @@ async function agPoll() {
     if (st.state === 'starting') { status('rgInfo', `${st.msg} (${Math.round((Date.now() - t0) / 1000)} s)`); continue; }
     agShow(st);
     if (st.state === 'up' && st.url) { $('rgUrl').value = st.url; for (let k = 0; k < 30 && !RG.ok && AG.state === 'up'; k++) { await rgConnect(); if (!RG.ok && AG.state === 'up') { status('rgInfo', `Waiting for the tunnel to come online… (${k + 1}/30)`); await sleep(4000); } }
-    if (!RG.ok && AG.state === 'up') status('rgInfo', 'The GPU is running but this computer cannot reach its tunnel. Flush the DNS cache (Terminal: sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder) and click Reconnect.'); }
+    if (!RG.ok && AG.state === 'up') status('rgInfo', AG.relay ? 'The GPU is running but its tunnel does not answer (directly or through the helper). Click Reconnect in a minute; if it persists, Release and Start again.' : 'The GPU is running but this computer cannot reach its tunnel. Update the helper (git pull in the HarvestHawk folder, then python3 tools/hh_gpu.py install) — it then relays around this — and click Reconnect.'); }
     break;
   }
   AG.polling = false; agUI();
@@ -489,12 +493,12 @@ async function agStop() {
 }
 function rgUI() { const sn = $('trSnap'); if (sn) sn.disabled = !RG.polling; $('rgTrain').disabled = !RG.ok || S_.busy; $('rgStop').disabled = !RG.ok || !RG.polling; $('rgLock').textContent = RG.ok ? '🔓' : '🔒'; if (AG) agUI(); }
 async function rgConnect() {
-  RG.url = $('rgUrl').value.trim().replace(/\/+$/, ''); RG.key = $('rgKey').value; RG.ok = false; rgUI();
+  RG.url = $('rgUrl').value.trim().replace(/\/+$/, ''); RG.key = $('rgKey').value; RG.ok = false; RG.via = false; rgUI();
   if (!/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)[:/])/.test(RG.url + '/')) { status('rgInfo', 'Paste the https://….trycloudflare.com address printed by the Colab notebook.'); return; }
   if (!RG.key) { status('rgInfo', 'No access key — start the GPU with Start Colab GPU, or open the link the Colab notebook prints.'); return; }
   status('rgInfo', 'Connecting…');
   try { const j = await (await rgFetch('/ping')).json(); RG.ok = true; try { localStorage.setItem('hh_rg_url', RG.url); } catch { }
-    status('rgInfo', `Connected: ${j.name}${j.memory_gb ? ` (${j.memory_gb} GB)` : ''} · PyTorch ${j.torch}${j.device === 'cpu' ? ' — no GPU on this runtime: in Colab choose Runtime → Change runtime type → GPU' : ''}${j.state === 'running' ? ' · a job is running, following it' : ''}`);
+    status('rgInfo', `Connected${RG.via ? ' (through the helper)' : ''}: ${j.name}${j.memory_gb ? ` (${j.memory_gb} GB)` : ''} · PyTorch ${j.torch}${j.device === 'cpu' ? ' — no GPU on this runtime: in Colab choose Runtime → Change runtime type → GPU' : ''}${j.state === 'running' ? ' · a job is running, following it' : ''}`);
     if (j.state === 'running' && !RG.polling) rgPoll();
     rgHeadsInfo();
   } catch (e) { status('rgInfo', 'Not connected: ' + e.message); }

@@ -158,7 +158,9 @@
 <h3>Troubleshooting</h3>
 <ul>
 <li><b>“GPU helper not found”</b> — the helper is not running: repeat <code>python3 tools/hh_gpu.py install</code>. Log: <code>~/Library/Logs/harvesthawk-gpu.log</code> (macOS).</li>
-<li><b>“Waiting for the tunnel” for minutes</b> — your computer may have cached the new address as missing. On macOS run <code>sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder</code> (asks for your Mac login password), then click <b>Reconnect</b>.</li>
+<li><b>“Waiting for the tunnel” for minutes</b> — usually your computer has cached the fresh trycloudflare address as missing. The helper detects this and relays the connection itself (it looks the address up over DNS-over-HTTPS); “Connected (through the helper)” then shows. If it still fails, wait a minute and click <b>Reconnect</b>.</li>
+<li><b>“Colab needs you to sign in” / “not available to the background helper”</b> — the helper cannot use the macOS Keychain where the Colab CLI keeps its sign-in. Run once in Terminal: <code>cd ~/HarvestHawk && python3 tools/hh_gpu.py login</code> (allow Keychain access if asked), then click <b>Start Colab GPU</b>.</li>
+<li><b>“Colab did not provide an L4 within 4 minutes”</b> — no L4 free for your account right now; the helper then starts a T4 automatically. Choose T4 directly to skip the wait.</li>
 <li><b>Wrong GPU type</b> — an already running session is reused. Click <b>Release GPU</b>, choose the GPU, then <b>Start Colab GPU</b>.</li>
 <li><b>“CUDA out of memory”</b> — YOLO keeps all ear masks of a batch on the GPU; if memory runs out it restarts automatically with half the batch size. You can also lower <i>Batch size</i> or use YOLO26-seg size n.</li>
 <li><b>Long training runs</b> — while the GPU is up, the helper keeps the Colab kernel active (Colab reclaims idle runtimes) and replaces the web tunnel if it drops; the page follows the job to the new address by itself and keeps retrying for 15 minutes. Keep the Mac awake (System Settings → Battery/Energy → prevent sleeping) during long runs, because the helper runs on it.</li>
