@@ -458,10 +458,23 @@ async function rgConnect() {
   } catch (e) { status('rgInfo', 'Not connected: ' + e.message); }
   rgUI();
 }
+// The GPU fetches the published head model from this site by itself; if it could not (network, Cloudflare), the
+// browser fetches it from its own site and uploads it — same file, no user action.
+async function rgEnsureHeads() {
+  let h = await (await rgFetch('/heads/info', {}, 1)).json().catch(() => ({}));
+  if (h.available) return h;
+  const man = await (await fetch('models/heads.json', { cache: 'no-cache' })).json().catch(() => null);
+  if (!man || !man.pt) throw new Error('no head model is published with this site');
+  const base = new URL('models/heads.json', location.href), CH = 16 << 20; const buf = new Uint8Array(man.pt.bytes); let o = 0;
+  for (const p of man.pt.parts) { status('rgHeads', `Head model for the GPU: getting it from this site ${Math.round(o / 1e6)} / ${Math.round(man.pt.bytes / 1e6)} MB…`); const b = new Uint8Array(await (await fetch(new URL(p, base))).arrayBuffer()); buf.set(b, o); o += b.length; }
+  if (o !== man.pt.bytes) throw new Error('incomplete head model download');
+  const parts = Math.ceil(o / CH); let last = null;
+  for (let i = 0; i < parts; i++) { status('rgHeads', `Head model for the GPU: uploading ${Math.round(Math.min(o, (i + 1) * CH) / 1e6)} / ${Math.round(o / 1e6)} MB…`); last = await rgFetch(`/heads/upload?part=${i}&parts=${parts}&offset=${i * CH}`, { method: 'POST', body: buf.subarray(i * CH, Math.min(o, (i + 1) * CH)) }, 4); }
+  h = await last.json(); if (!h.available) throw new Error(h.error || 'the GPU did not accept the head model'); return h;
+}
 async function rgHeadsInfo() {
-  try { const h = await (await rgFetch('/heads/info', {}, 1)).json();
-    status('rgHeads', h.available ? 'Head model on the GPU: ready — choose “HarvestHawk head model” as the model to fine-tune it.' : 'Head model on the GPU: still downloading from the site (or not published).');
-  } catch (e) { status('rgHeads', ''); }
+  try { const h = await rgEnsureHeads(); status('rgHeads', `Head model on the GPU: ready (${h.classes ? h.classes.join(', ') : 'head'}, ${h.imgsz || 1024} px) — choose “HarvestHawk head model” as the model to fine-tune it.`); }
+  catch (e) { status('rgHeads', 'Head model on the GPU: ' + e.message); }
 }
 async function rgUploadZip(blob) {
   // 16 MB chunks with their byte offset: a retried chunk overwrites instead of duplicating (server truncates to offset)
@@ -508,7 +521,7 @@ async function rgTrain() {
     // check the server is still there before uploading (Colab runtimes stop when idle; tunnels get new addresses)
     status('rgInfo', 'Checking the GPU server…'); const pj = await (await rgFetch('/ping', {}, 2)).json();
     if (pj.state === 'running') { status('rgInfo', 'A training job is already running on the GPU — following it.'); S_.busy = false; rgPoll(); return; }
-    if (T.model === 'heads') { const h = await (await rgFetch('/heads/info', {}, 2)).json().catch(() => ({})); if (!h.available) throw new Error('the GPU has not got the head model yet — it downloads it from this site when it starts; restart the GPU (Release, then Start) if this persists'); }
+    if (T.model === 'heads') await rgEnsureHeads().catch(e => { throw new Error('could not put the head model on the GPU: ' + e.message); });
     if (zipF) await rgUploadZip(zipF); else { await rgUploadSession(); source = 'files'; }
     const settings = { source, model: isYolo() ? 'yolo' : T.model, size: T.yoloSize, init: T.model === 'heads' ? 'heads' : '', width: T.width, epochs: T.epochs, steps: Math.max(T.maxSteps, 300), batch: isYolo() ? Math.max(T.batch, 8) : Math.max(T.batch, 16), crop: T.crop, lr: T.lr, aug: T.aug, scale_jit: T.scaleJit, ear_bias: T.earBias, val: T.valFrac, label: S_.cls, seed: T.seed, scale: isYolo() ? (T.yoloScale || 0) : T.autoScale ? 0 : T.scale };
     try { await rgFetch('/train', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings }) }, 2); }

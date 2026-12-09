@@ -34,25 +34,26 @@ def fetch_site_heads(site=None):
     """download the head model (.pt) published with the HarvestHawk site (tools/publish_head_model.py) -> path or None"""
     import urllib.request
     site = (site or os.environ.get('HH_SITE') or 'https://harvest-hawk.atkhan.info').rstrip('/')
+    get = lambda u, t: urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0 (HarvestHawk GPU server)', 'Accept': '*/*'}), timeout=t).read()  # Cloudflare rejects the default urllib agent
     try:
-        man = json.loads(urllib.request.urlopen(site + '/models/heads.json', timeout=30).read())
+        man = json.loads(get(site + '/models/heads.json', 30))
         pt = man.get('pt')
         if not pt: return None
         dst = os.path.join(WORK, f"site_heads_{man['version']}.pt")
         if not os.path.exists(dst):
             os.makedirs(WORK, exist_ok=True); tmp = dst + '.part'
             with open(tmp, 'wb') as f:
-                for part in pt['parts']: f.write(urllib.request.urlopen(f'{site}/models/{part}', timeout=120).read())
+                for part in pt['parts']: f.write(get(f'{site}/models/{part}', 180))
             if os.path.getsize(tmp) != pt['bytes']: os.remove(tmp); raise IOError('incomplete download')
             os.replace(tmp, dst)
         HEADS.update(pt=dst, onnx=None, info=None, src='site'); log(f'head model from {site} ({pt["bytes"] / 1e6:.0f} MB) ready as YOLO start weights')
         return dst
     except Exception as e:
-        print('no published head model:', e, flush=True); return None
+        print('no published head model:', e, flush=True); HEADS['fetch_error'] = str(e); return None
 
 
 def heads_info():
-    if not HEADS['pt']: return dict(available=False)
+    if not HEADS['pt']: return dict(available=False, error=HEADS.get('fetch_error'))
     if HEADS['info'] is None:
         from ultralytics import YOLO
         m = YOLO(HEADS['pt'])
