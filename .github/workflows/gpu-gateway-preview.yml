@@ -23,7 +23,7 @@ jobs:
           node --check gpu-gateway/worker.mjs
           node --check src/gpu_gateway.js
           node --check src/train.js
-          node --test gpu-gateway/tests/session.test.mjs
+          node --test gpu-gateway/tests/session.test.mjs gpu-gateway/tests/charts.test.mjs
       - name: Validate Python and agent transfers
         run: |
           python3 -m py_compile tools/gpu_agent.py tools/hh_gateway_helper.py gpu-gateway/probe.py build.py

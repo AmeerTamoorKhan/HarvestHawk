@@ -240,7 +240,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
 #dayLbl{font-variant-numeric:tabular-nums;min-width:96px;font-weight:600}
 .tlrow .btn{min-height:36px;padding:6px 12px}
 .jump{display:flex;gap:4px;flex-wrap:wrap}.jump button{background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:5px 8px;font-size:12px;cursor:pointer;min-height:32px}
-.fig{position:relative;height:172px}#charts{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair}
+.fig{position:relative;height:218px}#charts{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair}
 @media (max-width:900px){
   .hud.b{display:none}
   body{grid-template-columns:1fr}
@@ -248,7 +248,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
   body.panel-open aside{transform:none}
   #panelBtn{display:block}
   .hud.b{display:none}
-  .fig{height:130px}
+  .fig{height:198px}
 }
 @media (max-width:520px){.hud.a{padding:9px 10px}.mets{grid-template-columns:repeat(3,1fr)}.bars{display:none}}
 </style>
@@ -2268,28 +2268,99 @@ const TRACKS = [
   { key: 'sev', label: 'Leaf disease', min: 0, max: 1, col: '#d9764a' },
   { key: 'yield', label: 'Projected yield t/ha', min: 0, max: 14, col: '#f2e7c4' }
 ];
-function drawCharts() {
-  if (!W) return; const dpr = Math.min(2, window.devicePixelRatio || 1); const Wc = chartC.clientWidth, Hc = chartC.clientHeight; if (!Wc || !Hc) return;
-  chartC.width = Wc * dpr; chartC.height = Hc * dpr; const g = chartC.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, Wc, Hc);
-  const n = W.length; const left = 8, right = 8, th = (Hc - 16) / TRACKS.length; const xs = (i) => left + (Wc - left - right) * i / (n - 1);
-  const p = plots[sel]; const sd = p && p.sim; g.font = '11px Inter, system-ui, sans-serif';
-  g.strokeStyle = 'rgba(255,255,255,0.06)'; g.fillStyle = 'rgba(232,234,223,0.45)';
-  W.forEach((d, i) => { if (d.date.getUTCDate() === 1) { g.beginPath(); g.moveTo(xs(i), 0); g.lineTo(xs(i), Hc - 14); g.stroke(); g.fillText(d.date.toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' }), xs(i) + 3, Hc - 3); } });
-  if (sd) { g.fillStyle = 'rgba(226,196,107,0.06)'; g.fillRect(xs(sd.startGi), 0, xs(sd.startGi + sd.days.length - 1) - xs(sd.startGi), Hc - 14); }
-  TRACKS.forEach((t, k) => {
-    const y0 = 2 + k * th, y1 = y0 + th - 4; const ys = (v) => y1 - (y1 - y0) * clamp((v - t.min) / (t.max - t.min), 0, 1);
-    const series = t.weather ? W.map((d, i) => [i, d]) : sd ? sd.days.map((d, i) => [sd.startGi + i, d]) : [];
-    if (t.bars) { g.fillStyle = t.barCol; for (const [i, d] of series) { const v = d[t.bars] + (d.irr || 0); if (v > 0.5) { const h = (y1 - y0) * clamp(v / t.barMax, 0, 1); g.fillRect(xs(i), y1 - h, Math.max(1, xs(1) - xs(0) - 0.3), h); } } }
-    if (t.ref != null) { g.strokeStyle = 'rgba(255,255,255,0.18)'; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(left, ys(t.ref)); g.lineTo(Wc - right, ys(t.ref)); g.stroke(); g.setLineDash([]); }
-    g.strokeStyle = t.col; g.lineWidth = 1.4; g.beginPath(); series.forEach(([i, d], j) => { const v = d[t.key]; j ? g.lineTo(xs(i), ys(v)) : g.moveTo(xs(i), ys(v)); }); g.stroke();
-    g.fillStyle = 'rgba(232,234,223,0.7)'; g.fillText(t.label, left + 2, y0 + 10);
-    const cd = t.weather ? W[gIdx] : plotDay(p); if (cd) { g.fillStyle = t.col; g.textAlign = 'right'; g.fillText(fmt(cd[t.key], t.key === 'bbch' || t.key === 'T' ? 0 : t.key === 'yield' ? 1 : 2), Wc - right - 2, y0 + 10); g.textAlign = 'left'; }
-  });
-  if (sd) for (const e of sd.events) { if (!['N', 'fung', 'herb', 'pgr', 'ins'].includes(e.type)) continue; const x = xs(sd.startGi + e.i); g.fillStyle = { N: '#9fcf6a', fung: '#d9764a', herb: '#b58fd6', pgr: '#e2c46b', ins: '#6ad6c4' }[e.type]; g.beginPath(); g.moveTo(x, 0); g.lineTo(x + 4, 6); g.lineTo(x - 4, 6); g.fill(); }
-  for (const r of dataset) { if (r.g == null) continue; g.fillStyle = '#7fe0ff'; g.fillRect(xs(r.g) - 1, Hc - 18, 2, 4); }
-  const x = xs(gIdx); g.strokeStyle = '#fff'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, Hc - 14); g.stroke();
+// Keep labels and readouts outside the data viewport. The same geometry
+// is used for painting and pointer-to-day conversion at every canvas size.
+const CHART_FONT = '11px Inter, system-ui, sans-serif';
+function chartLayout(width, height, g) {
+  g.font = CHART_FONT;
+  const pad = Math.min(8, width * .025);
+  const labelW = Math.min(Math.ceil(Math.max(...TRACKS.map(t => g.measureText(t.label).width))) + 12, width * .36);
+  const valueW = Math.min(48, width * .19);
+  const left = pad + labelW, right = width - pad - valueW;
+  const top = 9, bottom = Math.max(top, height - 23);
+  const gap = Math.min(4, (bottom - top) / (TRACKS.length * 3));
+  const trackH = (bottom - top - gap * (TRACKS.length - 1)) / TRACKS.length;
+  return {pad, left, right, width:right-left, top, bottom, gap, trackH};
 }
-chartC.addEventListener('pointerdown', (ev) => { const r = chartC.getBoundingClientRect(); setDay(Math.round((ev.clientX - r.left - 8) / (r.width - 16) * (W.length - 1))); });
+function drawCharts() {
+  if (!W || !W.length) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1), Wc = chartC.clientWidth, Hc = chartC.clientHeight;
+  if (Wc < 40 || Hc < 40) return;
+  chartC.width = Math.round(Wc * dpr); chartC.height = Math.round(Hc * dpr);
+  const g = chartC.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, Wc, Hc);
+  const L = chartLayout(Wc, Hc, g), n = W.length;
+  const xs = i => L.left + L.width * i / Math.max(1, n - 1);
+  const inRange = i => Number.isFinite(i) && i >= 0 && i < n;
+  const p = plots[sel], sd = p && p.sim;
+  const months = W.flatMap((d,i) => d.date.getUTCDate() === 1 ? [{i,label:d.date.toLocaleDateString('en-GB',{month:'short',timeZone:'UTC'})}] : []);
+  g.textBaseline = 'middle';
+  TRACKS.forEach((t,k) => {
+    const y0 = L.top + k * (L.trackH + L.gap), y1 = y0 + L.trackH;
+    const inset = Math.min(1.25,L.trackH/4);
+    const ys = v => y1 - inset - (L.trackH - 2*inset) * clamp((v-t.min)/(t.max-t.min),0,1);
+    const series = t.weather ? W.map((d,i)=>[i,d]) : sd ? sd.days.map((d,i)=>[sd.startGi+i,d]) : [];
+    // All data, shading, grid lines and reference lines are confined to this track.
+    g.save(); g.beginPath(); g.rect(L.left,y0,L.width,L.trackH); g.clip();
+    g.fillStyle='rgba(255,255,255,0.025)'; g.fillRect(L.left,y0,L.width,L.trackH);
+    if(sd && sd.days.length){
+      const x0=xs(Math.max(0,sd.startGi)), x1=xs(Math.min(n-1,sd.startGi+sd.days.length-1));
+      if(x1>=x0){g.fillStyle='rgba(226,196,107,0.06)';g.fillRect(x0,y0,x1-x0,L.trackH);}
+    }
+    g.strokeStyle='rgba(255,255,255,0.07)'; g.lineWidth=1;
+    for(const m of months){const x=xs(m.i);g.beginPath();g.moveTo(x,y0);g.lineTo(x,y1);g.stroke();}
+    if(t.bars){
+      g.fillStyle=t.barCol;
+      const bw=Math.max(1,L.width/Math.max(1,n-1)-.3);
+      for(const [i,d] of series){
+        const v=d[t.bars]+(d.irr||0);
+        if(!inRange(i)||!Number.isFinite(v)||v<=.5)continue;
+        const h=L.trackH*clamp(v/t.barMax,0,1);g.fillRect(xs(i)-bw/2,y1-h,bw,h);
+      }
+    }
+    if(t.ref!=null){g.strokeStyle='rgba(255,255,255,0.18)';g.setLineDash([3,3]);g.beginPath();g.moveTo(L.left,ys(t.ref));g.lineTo(L.right,ys(t.ref));g.stroke();g.setLineDash([]);}
+    g.strokeStyle=t.col;g.lineWidth=1.4;g.beginPath();let connected=false;
+    for(const [i,d] of series){
+      const v=d[t.key];if(!inRange(i)||!Number.isFinite(v)){connected=false;continue;}
+      if(connected)g.lineTo(xs(i),ys(v));else g.moveTo(xs(i),ys(v));connected=true;
+    }
+    g.stroke();g.restore();
+    g.strokeStyle='rgba(255,255,255,0.09)';g.lineWidth=1;
+    g.strokeRect(L.left+.5,y0+.5,Math.max(0,L.width-1),Math.max(0,L.trackH-1));
+    // Draw the two text gutters separately; maxWidth preserves space on narrow screens.
+    const cy=(y0+y1)/2;
+    g.fillStyle='rgba(232,234,223,0.75)';g.textAlign='left';
+    g.fillText(t.label,L.pad,cy,Math.max(1,L.left-L.pad-6));
+    const cd=t.weather?W[gIdx]:p?plotDay(p):null;
+    g.fillStyle=t.col;g.textAlign='right';
+    g.fillText(cd&&Number.isFinite(cd[t.key])?fmt(cd[t.key],t.key==='bbch'||t.key==='T'?0:t.key==='yield'?1:2):'–',Wc-L.pad,cy,Math.max(1,Wc-L.pad-L.right-5));
+  });
+  // Shared cursor and markers must also remain inside the plot columns.
+  g.save();g.beginPath();g.rect(L.left,0,L.width,L.bottom+6);g.clip();
+  if(sd)for(const e of sd.events){
+    if(!['N','fung','herb','pgr','ins'].includes(e.type)||!inRange(sd.startGi+e.i))continue;
+    const x=xs(sd.startGi+e.i);g.fillStyle={N:'#9fcf6a',fung:'#d9764a',herb:'#b58fd6',pgr:'#e2c46b',ins:'#6ad6c4'}[e.type];
+    g.beginPath();g.moveTo(x,1);g.lineTo(x+4,7);g.lineTo(x-4,7);g.fill();
+  }
+  g.fillStyle='#7fe0ff';for(const r of dataset){if(inRange(r.g))g.fillRect(xs(r.g)-1,L.bottom+1,2,4);}
+  if(inRange(gIdx)){const x=xs(gIdx);g.strokeStyle='#fff';g.lineWidth=1;g.beginPath();g.moveTo(x,L.top);g.lineTo(x,L.bottom);g.stroke();}
+  g.restore();
+  // Skip crowded month labels rather than letting them overlap on small screens.
+  g.fillStyle='rgba(232,234,223,0.55)';g.textAlign='center';let previousRight=-Infinity;
+  for(const m of months){
+    const w=g.measureText(m.label).width;if(w>L.width)continue;
+    const x=clamp(xs(m.i),L.left+w/2,L.right-w/2);
+    if(x-w/2<previousRight+7)continue;
+    g.fillText(m.label,x,Hc-7);previousRight=x+w/2;
+  }
+}
+chartC.addEventListener('pointerdown',ev=>{
+  if(!W||!W.length)return;
+  const r=chartC.getBoundingClientRect();if(!r.width||chartC.clientWidth<40||chartC.clientHeight<40)return;
+  const L=chartLayout(chartC.clientWidth,chartC.clientHeight,chartC.getContext('2d'));
+  const x=(ev.clientX-r.left)*chartC.clientWidth/r.width;
+  if(x<L.left||x>L.right)return; // clicks on labels/readouts do not seek
+  setDay(Math.round(clamp((x-L.left)/L.width,0,1)*(W.length-1)));
+});
 
 // ================================================================ controls
 const MD = (doy) => { const d = new Date(Date.UTC(2025, 0, doy)); return String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0'); };
