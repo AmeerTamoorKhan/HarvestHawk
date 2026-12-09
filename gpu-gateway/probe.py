@@ -3,6 +3,7 @@ import argparse
 import getpass
 import json
 import random
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -25,6 +26,7 @@ def call(base, token, path, body=None, attempts=4):
         req = urllib.request.Request(base + path, data=data, headers={
             "Authorization": "Bearer " + token, "Content-Type": "application/json",
             "Accept": "application/json", "Cache-Control": "no-store",
+            "User-Agent": "HarvestHawk-GPU/2.0",
         })
         try:
             with OPENER.open(req, timeout=10) as response:
@@ -32,10 +34,13 @@ def call(base, token, path, body=None, attempts=4):
                 return result, round((time.monotonic() - start) * 1000)
         except urllib.error.HTTPError as exc:
             if exc.code not in (408, 429, 500, 502, 503, 504) or attempt == attempts - 1:
-                raise RuntimeError(f"Gateway returned HTTP {exc.code}") from None
-        except (urllib.error.URLError, TimeoutError, ConnectionError):
+                raise RuntimeError(f"Gateway returned HTTP {exc.code} ({exc.reason}) for {path}") from None
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+            reason = getattr(exc, "reason", exc)
+            if isinstance(reason, ssl.SSLCertVerificationError):
+                raise RuntimeError(f"TLS certificate verification failed: {reason}") from exc
             if attempt == attempts - 1:
-                raise RuntimeError("Gateway unreachable after bounded retries") from None
+                raise RuntimeError(f"Gateway unreachable after {attempts} attempts: {type(reason).__name__}: {reason}") from exc
         time.sleep(min(8, 2 ** attempt) + random.random() * 0.5)
     raise RuntimeError("Request failed")
 
