@@ -387,8 +387,29 @@ const pad = (() => {
   const top = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.04, 1.6), [new THREE.MeshStandardMaterial({ color: 0x222426 }), new THREE.MeshStandardMaterial({ color: 0x222426 }), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8 }), new THREE.MeshStandardMaterial({ color: 0x222426 }), new THREE.MeshStandardMaterial({ color: 0x222426 }), new THREE.MeshStandardMaterial({ color: 0x222426 })]);
   top.position.y = 0.02; top.receiveShadow = true; g.add(top);
   const caseM = new THREE.MeshStandardMaterial({ color: 0x3d4246, roughness: 0.6 }); const box = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.35, 0.35), caseM); box.position.set(1.15, 0.175, 0.4); box.castShadow = true; g.add(box);
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.6, 6), new THREE.MeshStandardMaterial({ color: 0x888888 })); pole.position.set(1.15, 0.8, -0.6); g.add(pole);
-  const sock = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.45, 10, 1, true).rotateZ(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xff6a1a, side: THREE.DoubleSide })); sock.position.set(1.15 + 0.24, 1.52, -0.6); g.add(sock); g.userData.sock = sock;
+  // A windsock rotates about its actual mast, not its mesh centre.
+  const mastMaterial = new THREE.MeshStandardMaterial({ color: 0x888888 });
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.6, 12), mastMaterial);
+  pole.position.set(1.15, 0.8, -0.6); pole.castShadow = true; g.add(pole);
+  const swivel = new THREE.Group();
+  swivel.position.set(pole.position.x, 1.67, pole.position.z); g.add(swivel);
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.10, 12), mastMaterial);
+  stem.position.y = -0.04; swivel.add(stem);
+  const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.10, 8).rotateZ(Math.PI / 2), mastMaterial);
+  arm.position.x = 0.05; swivel.add(arm);
+  // Pitch is independent of yaw; the open mouth stays on the swivel arm.
+  const tilt = new THREE.Group(); tilt.position.x = 0.10; swivel.add(tilt);
+  const length = 0.45, mouthRadius = 0.09;
+  const fabric = new THREE.Mesh(new THREE.CylinderGeometry(mouthRadius, 0.026, length, 24, 1, true)
+    .rotateZ(Math.PI / 2).translate(length / 2, 0, 0),
+    new THREE.MeshStandardMaterial({ color: 0xff6a1a, side: THREE.DoubleSide, roughness: 0.9 }));
+  tilt.add(fabric); fabric.castShadow = true;
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(mouthRadius, 0.006, 8, 24).rotateY(Math.PI / 2), mastMaterial);
+  tilt.add(rim);
+  // Radial hanger connects the inlet hoop to its central bearing.
+  const hanger = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, mouthRadius * 2, 8), mastMaterial);
+  tilt.add(hanger);
+  g.userData.sock = swivel; g.userData.sockTilt = tilt;
   scene.add(g); return g;
 })();
 const drone = (() => {
@@ -750,7 +771,7 @@ function updateEnvironment() {
   renderer.toneMappingExposure = clamp(1.15 / (0.22 + 0.2 * sun.intensity / 3.4 + 0.5 * hemi.intensity / 2.0), 0.6, 3.2) * view.expoGain;
   for (const k of ['leaf', 'stem']) MAT[k].color.setRGB(...view.plantTint); for (const k of ['head', 'awn']) MAT[k].color.setRGB(...view.plantTint.map((x, i) => x * view.headTint[i]));
   const wd = (w.doy * 0.37 + w.wind) % TAU; U.uWindDir.value.set(Math.cos(wd), Math.sin(wd)); U.uWind.value = w.wind * view.windScale;
-  pad.userData.sock.rotation.y = -wd; pad.userData.sock.rotation.z = -0.5 + Math.min(0.5, w.wind / 16);
+  pad.userData.sock.rotation.y = -wd; pad.userData.sockTilt.rotation.z = -0.5 + Math.min(0.5, w.wind / 16);
   const sp = plots[sel] && plotDay(plots[sel]); updateSoilTexture(sp ? sp.Dr / sp.TAW : 0.2);
   const wet = w.rain > 2 ? 1 : sp ? clamp(sp.soilWet, 0, 1) : 0.3; groundMat.color.setRGB(...view.soilTint).multiplyScalar(1 - 0.35 * wet); groundMat.roughness = 0.95 - 0.35 * (w.rain > 2 ? 1 : 0);
   rain.visible = view.precip && w.rain > 1.5; rain.material.opacity = clamp(0.15 + w.rain / 40, 0.15, 0.55);
