@@ -3,9 +3,16 @@ import io
 import unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"tools"))
-from hh_gateway_helper import runtime_id, remote_code, Manager, exec_command, exec_diagnostics
+from hh_gateway_helper import runtime_id, remote_code, Manager, exec_command, exec_diagnostics, helper_origin_allowed
 
 class HelperTest(unittest.TestCase):
+    def test_exact_website_origins(self):
+        for origin in ("https://harvest-hawk.atkhan.info","https://harvesthawk-gpu-gateway-dev.drop-in-26c.workers.dev"):
+            self.assertTrue(helper_origin_allowed("127.0.0.1:8768",origin))
+        for origin in (None,"null","http://harvest-hawk.atkhan.info","https://harvest-hawk.atkhan.info.evil.example","https://other.workers.dev"):
+            self.assertFalse(helper_origin_allowed("127.0.0.1:8768",origin))
+        self.assertFalse(helper_origin_allowed("evil.example:8768","https://harvest-hawk.atkhan.info"))
+
     def test_exact_named_runtime(self):
         out="[harvesthawk] gpu-l4-old | Hardware: L4\n[?] gpu-t4-other | Hardware: T4\n[hh-v2-123456abcdef] gpu-l4-new | Hardware: L4"
         self.assertEqual(runtime_id("hh-v2-123456abcdef",out),"gpu-l4-new")

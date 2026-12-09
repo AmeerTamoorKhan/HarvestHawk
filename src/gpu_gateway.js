@@ -1,5 +1,5 @@
 // Gateway V2 preview: same-origin API, scoped browser capability, no tunnel.
-const GW_ENABLED = /^harvesthawk-gpu-gateway-dev\.[a-z0-9-]+\.workers\.dev$/i.test(location.hostname);
+const GW_ENABLED = ["https://harvest-hawk.atkhan.info","https://harvesthawk-gpu-gateway-dev.drop-in-26c.workers.dev"].includes(location.origin);
 const GW_STORE = "harvesthawk.gateway.v2.session";
 const GW = {session:null,state:null,localBusy:false,ownsBusy:false,polling:false,epoch:0,cancel:false,modelPromise:null,autoAttempt:null,modelError:null};
 const gwHex = data => Array.from(new Uint8Array(data), b=>b.toString(16).padStart(2,"0")).join("");

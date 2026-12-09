@@ -107,3 +107,17 @@ Colab runtime limits or the agent's bounded idle exit. Diagnostic output is
 classified rather than logged verbatim to protect credentials. If exec exits
 unexpectedly while the remote agent/job may be active, the helper preserves
 that runtime for explicit recovery/release rather than destroying it.
+
+## Custom-domain cutover
+The frontend and local helper accept the exact HTTPS preview origin and
+https://harvest-hawk.atkhan.info. Keep the existing gateway Worker and its
+workers.dev endpoint, bindings, secrets and Durable Object identities.
+Deploy this branch to that Worker before moving the custom domain from the
+old static Worker. Do not delete the old Worker; it provides a rollback.
+The helper and GPU agent continue using the existing canonical gateway URL.
+Browser storage is origin-scoped: authorize the helper once on the new domain
+using the existing local access code (copy-code), then reconnect a managed
+session if needed. Export browser-only datasets and models before switching.
+The domain move itself is a Cloudflare dashboard operation; this commit does
+not change DNS or routes. Do not enable the new frontend on the old static
+Worker, which does not implement /v2 APIs.

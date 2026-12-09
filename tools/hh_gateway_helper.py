@@ -26,6 +26,7 @@ import uuid
 from gpu_agent import Gateway, DEFAULT_GATEWAY
 
 ORIGIN = DEFAULT_GATEWAY
+ALLOWED_ORIGINS = frozenset({ORIGIN, 'https://harvest-hawk.atkhan.info'})
 PORT = 8768
 SERVICE = "HarvestHawk-Gateway-V2"
 ROOT = Path.home() / ".config" / "harvesthawk-v2"
@@ -368,6 +369,10 @@ class Manager:
             self.note("error","Cannot verify recovered runtime: "+str(e))
 
 
+def helper_origin_allowed(host, origin):
+    return host == f"127.0.0.1:{PORT}" and origin in ALLOWED_ORIGINS
+
+
 def serve():
     browser = secret("browser")
     secret("admin")  # fail closed before accepting commands
@@ -378,7 +383,7 @@ def serve():
             super().setup()
             self.connection.settimeout(10)
         def allowed(self):
-            return self.headers.get("Host") == f"127.0.0.1:{PORT}" and self.headers.get("Origin") == ORIGIN
+            return helper_origin_allowed(self.headers.get("Host"), self.headers.get("Origin"))
         def auth(self):
             supplied = self.headers.get("Authorization","")
             return len(supplied)<256 and hmac.compare_digest(supplied,"Bearer "+browser)
@@ -386,7 +391,7 @@ def serve():
             content = b"" if data is None else json.dumps(data).encode()
             self.send_response(status)
             if self.allowed():
-                self.send_header("Access-Control-Allow-Origin",ORIGIN)
+                self.send_header("Access-Control-Allow-Origin",self.headers.get("Origin"))
                 self.send_header("Access-Control-Allow-Methods","GET, POST, OPTIONS")
                 self.send_header("Access-Control-Allow-Headers","Authorization, Content-Type")
                 self.send_header("Access-Control-Allow-Private-Network","true")
