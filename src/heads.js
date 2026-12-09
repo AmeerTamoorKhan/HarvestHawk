@@ -30,15 +30,30 @@ async function loadHeadModel(bytes, name, persist = true, src = 'user') {
   Object.assign(HEADM, { session, ep, name, mb: bytes.length / 1e6, imgsz: meta.imgsz || 1024, names: meta.names || ['head'], nc: (meta.names || ['head']).length, inName: session.inputNames[0] });
   HEADM.src = src; if (persist) { await headStore('put', bytes); await headStore('src', src + '|' + name); } headUI(); return HEADM;
 }
+// a small light in the header: red while the page is still getting ready, green once the scene and the head model are
+// loaded (details in its tooltip only)
+function readyUI() {
+  const d = $('readyDot'); if (!d) return; const scene = !!window.__sceneReady, head = !!HEADM.session;
+  const ok = scene && head; d.classList.toggle('ok', ok);
+  const t = ok ? 'Ready' : !scene ? 'Loading the simulator…' : HEADM.missing ? 'Head model not available' : /could not/.test(($('mHeadInfo') || {}).textContent || '') ? 'Head model could not be loaded — reload the page' : 'Loading the head model…';
+  d.title = t; d.setAttribute('aria-label', t);
+}
+// any YOLO-seg ONNX (e.g. best.onnx of a YOLO model trained here) as a model object for headsOnImage
+async function createSegModel(bytes, imgsz) {
+  const ort = await ensureOrt(); const meta = onnxMeta(bytes); let session = null, ep = null;
+  for (const eps of (navigator.gpu ? [['webgpu'], ['wasm']] : [['wasm']])) { try { session = await ort.InferenceSession.create(bytes, { executionProviders: eps, graphOptimizationLevel: 'all' }); ep = eps[0]; break; } catch (e) { console.warn('model on', eps[0], 'failed:', e); } }
+  if (!session || session.outputNames.length < 2) throw new Error('this ONNX file is not a YOLO segmentation model');
+  return { session, ep, imgsz: imgsz || meta.imgsz || 640, inName: session.inputNames[0] };
+}
 function headUI(msg) {
-  const el = $('mHeadInfo'); if (!el) return;
+  const el = $('mHeadInfo'); setTimeout(readyUI, 0); if (!el) return;
   el.textContent = msg || (HEADM.session ? `Head model: ready · ${HEADM.names.join(', ')} · ${HEADM.imgsz} px · ${HEADM.ep === 'webgpu' ? 'runs on your GPU (WebGPU)' : 'runs on the CPU (WebAssembly — slower)'}${HEADM.license || HEADM.credit ? ' · ' + [HEADM.license, HEADM.credit].filter(Boolean).join(' · ') : ''}` : HEADM.missing ? 'Head model: not published with this site yet — matching uses colour and texture statistics only.' : 'Head model: loading…');
 }
 // ---- inference on one square tile (RGBA, side ≤ imgsz; smaller tiles are padded, never rescaled)
-async function headsInTile(rgba, side, conf = 0.3, iouT = 0.6) {
-  const S = HEADM.imgsz, ort = window.ort, x = new Float32Array(3 * S * S).fill(114 / 255);
+async function headsInTile(rgba, side, conf = 0.3, iouT = 0.6, M = HEADM) {
+  const S = M.imgsz, ort = window.ort, x = new Float32Array(3 * S * S).fill(114 / 255);
   for (let y = 0; y < side; y++) for (let xx = 0; xx < side; xx++) { const i = (y * side + xx) * 4, o = y * S + xx; x[o] = rgba[i] / 255; x[S * S + o] = rgba[i + 1] / 255; x[2 * S * S + o] = rgba[i + 2] / 255; }
-  const out = await HEADM.session.run({ [HEADM.inName]: new ort.Tensor('float32', x, [1, 3, S, S]) });
+  const out = await M.session.run({ [M.inName]: new ort.Tensor('float32', x, [1, 3, S, S]) });
   const ts = Object.values(out); const det = ts.find(t => t.dims.length === 3), pro = ts.find(t => t.dims.length === 4);
   const C = det.dims[1], A = det.dims[2], nc = C - 4 - pro.dims[1], D = det.data, P = pro.data, np = pro.dims[1], ph = pro.dims[2], pw = pro.dims[3];
   let cand = [];
@@ -154,15 +169,15 @@ async function autoHeadModel() {
   } catch (e) { console.warn('head model download failed', e); headUI('Head model: could not load (' + e.message + ') — reload the page to retry.'); }
 }
 // full image, native resolution: tiles with overlap; an instance belongs to the tile whose core holds its centroid
-async function headsOnImage(src, W, H, conf = 0.3, onTile) {
-  const S = HEADM.imgsz, ov = Math.min(128, Math.floor(S / 8)), step = S - 2 * ov; const lab = new Uint32Array(W * H); let n = 0; const t0 = performance.now();
+async function headsOnImage(src, W, H, conf = 0.3, onTile, M = HEADM) {
+  const S = M.imgsz, ov = Math.min(128, Math.floor(S / 8)), step = S - 2 * ov; const lab = new Uint32Array(W * H); let n = 0; const t0 = performance.now();
   const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, 0, 0, W, H);
   const xs = [], ys = []; for (let x = 0; ; x += step) { xs.push(Math.min(x, Math.max(0, W - S))); if (x + S >= W) break; } for (let y = 0; ; y += step) { ys.push(Math.min(y, Math.max(0, H - S))); if (y + S >= H) break; }
   const tot = xs.length * ys.length; let k = 0;
   for (const ty of ys) for (const tx of xs) {
     const tw = Math.min(S, W - tx), th = Math.min(S, H - ty), side = Math.max(tw, th); onTile && onTile(++k, tot);
     const rgba = new Uint8ClampedArray(side * side * 4); const d = g.getImageData(tx, ty, tw, th).data; for (let y = 0; y < th; y++) rgba.set(d.subarray(y * tw * 4, (y + 1) * tw * 4), y * side * 4);
-    const inst = await headsInTile(rgba, side, conf);
+    const inst = await headsInTile(rgba, side, conf, 0.6, M);
     const cx0 = tx === xs[0] ? 0 : tx + ov, cx1 = tx === xs.at(-1) ? W : tx + S - ov, cy0 = ty === ys[0] ? 0 : ty + ov, cy1 = ty === ys.at(-1) ? H : ty + S - ov;
     for (const it of inst) { let mx = 0, my = 0; for (const q of it.pix) { mx += q % side; my += (q / side) | 0; } mx = tx + mx / it.pix.length; my = ty + my / it.pix.length; if (mx < cx0 || mx >= cx1 || my < cy0 || my >= cy1) continue;
       n++; for (const q of it.pix) { const x = tx + q % side, y = ty + ((q / side) | 0); if (x < W && y < H && !lab[y * W + x]) lab[y * W + x] = n; } }
@@ -190,5 +205,5 @@ function bindHeads() {
     if (b && b.length > 1e5 && src.startsWith('site:')) { try { await loadHeadModel(b, src.split('|')[1] || 'heads.onnx', false, src.split('|')[0]); } catch (e) { console.warn(e); } }
     await autoHeadModel();
   })();
-  window.HH = Object.assign(window.HH || {}, { heads: { ready: () => !!HEADM.session, failed: () => !!HEADM.missing || /could not/.test(($('mHeadInfo') || {}).textContent || ''), status: () => ($('mHeadInfo') || {}).textContent || '', info: () => ({ name: HEADM.name, imgsz: HEADM.imgsz, ep: HEADM.ep, src: HEADM.src }), onImage: headsOnImage, pseudo: pseudoLabelled, photos: () => realImgs.filter(r => r.gsd) } });
+  window.HH = Object.assign(window.HH || {}, { seg: { create: createSegModel, onImage: headsOnImage }, heads: { ready: () => !!HEADM.session, failed: () => !!HEADM.missing || /could not/.test(($('mHeadInfo') || {}).textContent || ''), status: () => ($('mHeadInfo') || {}).textContent || '', info: () => ({ name: HEADM.name, imgsz: HEADM.imgsz, ep: HEADM.ep, src: HEADM.src }), onImage: headsOnImage, pseudo: pseudoLabelled, photos: () => realImgs.filter(r => r.gsd) } });
 }

@@ -99,6 +99,43 @@ def load_predictor(zp):
     return cfg
 
 
+# Every finished or stopped run is kept (out/ is wiped by the next run): WORK/models/<id>.zip + index.json with its
+# kind and best validation score (mask mAP50 for YOLO, IoU for the U-Net), so the best model stays available across
+# runs, stops, browser disconnects and server restarts on the same runtime.
+REG_LOCK = threading.Lock()
+
+
+def reg_path(): return os.path.join(WORK, 'models')
+
+
+def reg_load():
+    try: return json.load(open(os.path.join(reg_path(), 'index.json')))
+    except Exception: return []
+
+
+def reg_add(zp, kind, hist, settings):
+    with REG_LOCK:
+        os.makedirs(reg_path(), exist_ok=True); reg = reg_load()
+        mid = time.strftime('%Y%m%d-%H%M%S') + f'-{kind}'; dst = os.path.join(reg_path(), mid + '.zip'); shutil.copyfile(zp, dst)
+        score = max([float(h.get('iou') or 0) for h in hist] or [0])
+        reg.append(dict(id=mid, kind=kind, score=score, epochs=len(hist), init=settings.get('init') or '', size=settings.get('size'), created=time.time(), bytes=os.path.getsize(dst)))
+        reg = sorted(reg, key=lambda r: -r['score'])
+        keep = {k: [r for r in reg if r['kind'] == k][:3] for k in {r['kind'] for r in reg}}   # 3 best per kind
+        ids = {r['id'] for v in keep.values() for r in v}
+        for r in reg:
+            if r['id'] not in ids:
+                try: os.remove(os.path.join(reg_path(), r['id'] + '.zip'))
+                except OSError: pass
+        reg = [r for r in reg if r['id'] in ids]
+        json.dump(reg, open(os.path.join(reg_path(), 'index.json'), 'w'))
+        return mid
+
+
+def reg_best(kind=None):
+    reg = [r for r in reg_load() if kind is None or r['kind'] == kind]
+    return max(reg, key=lambda r: r['score']) if reg else None
+
+
 def train_job(settings):
     try:
         src = os.path.join(WORK, 'ds') if settings.get('source') == 'files' else os.path.join(WORK, 'dataset.zip')
@@ -125,8 +162,11 @@ def train_job(settings):
             zp = train_yolo.run(A, log=log, stop=STOP.is_set, on_epoch=on_epoch, on_preview=on_preview); load_predictor(zp); log('model loaded on the GPU for testing')
         else:
             zp = train_torch.run(A, log=log, stop=STOP.is_set, on_epoch=on_epoch, on_preview=on_preview)
+        with LOCK: hist = list(STATE['hist'])
+        try: mid = reg_add(zp, 'yolo' if settings.get('model') == 'yolo' else 'unet', hist, settings); log(f'kept as model {mid}')
+        except Exception as e: log(f'could not keep the model: {e}')
         with LOCK: STATE.update(state='done', model=zp, finished=time.time())
-        log('finished')
+        log('finished' if not STOP.is_set() else 'stopped — best weights kept')
     except Exception as e:
         traceback.print_exc()
         with LOCK: STATE.update(state='error', error=str(e), finished=time.time())
@@ -202,7 +242,7 @@ class H(BaseHTTPRequestHandler):
                     zp = os.path.join(WORK, 'partial_yolo.zip')
                     with zipfile.ZipFile(zp, 'w') as z:
                         z.write(best, 'best.pt'); c = json.load(open(cf)); c.update(partial=True, created=time.strftime('%Y-%m-%dT%H:%M:%S')); z.writestr('harvesthawk_model.json', json.dumps(c))
-                    with LOCK_GPU: load_predictor(zp)
+                    with LOCK_GPU: load_predictor(zp); PRED['src'] = 'partial'
                 else:
                     zp = os.path.join(out, 'best_partial.zip')
                     if not os.path.exists(zp): return self.reply(409, dict(error='no epoch finished yet'))
@@ -211,6 +251,9 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 return self.reply(500, dict(error=f'snapshot failed: {e}'))
         q = parse_qs(u.query)
+        if u.path == '/models':  # kept models + the run in progress, best first
+            with LOCK: cur = dict(state=STATE['state'], kind=STATE['kind'], score=max([float(h.get('iou') or 0) for h in STATE['hist']] or [0]), epochs=len(STATE['hist']))
+            return self.reply(200, dict(models=sorted(reg_load(), key=lambda r: -r['score']), current=cur))
         if u.path == '/model/use':  # YOLO: put the best (?partial=1) or finished model into the GPU predictor; return only its settings
             try:
                 if 'partial' in q and STATE['state'] == 'running' and STATE['kind'] == 'yolo':
@@ -219,18 +262,23 @@ class H(BaseHTTPRequestHandler):
                     zp = os.path.join(WORK, 'partial_yolo.zip')
                     with zipfile.ZipFile(zp, 'w') as z:
                         z.write(best, 'best.pt'); c = json.load(open(cf)); c.update(partial=True, created=time.strftime('%Y-%m-%dT%H:%M:%S')); z.writestr('harvesthawk_model.json', json.dumps(c))
-                    with LOCK_GPU: cfg = load_predictor(zp)
+                    with LOCK_GPU: cfg = load_predictor(zp); PRED['src'] = 'partial'
                     return self.reply(200, cfg)
-                if STATE['state'] == 'done' and STATE['model'] and STATE['kind'] == 'yolo':
-                    if not (PRED['cfg'] and PRED.get('src') == STATE['model']):
-                        with LOCK_GPU: load_predictor(STATE['model']); PRED['src'] = STATE['model']
-                    return self.reply(200, PRED['cfg'])
+                mid = q.get('id', [None])[0]; r = next((x for x in reg_load() if x['id'] == mid), None) if mid else reg_best('yolo')
+                if r and r['kind'] == 'yolo':
+                    zp = os.path.join(reg_path(), r['id'] + '.zip')
+                    if not (PRED['cfg'] and PRED.get('src') == zp):
+                        with LOCK_GPU: load_predictor(zp); PRED['src'] = zp
+                    return self.reply(200, dict(PRED['cfg'], modelId=r['id'], score=r['score']))
                 return self.reply(409, dict(error='no YOLO model on the GPU yet'))
             except Exception as e:
                 traceback.print_exc(); return self.reply(500, dict(error=str(e)))
-        if u.path == '/model':
-            if STATE['state'] != 'done' or not STATE['model']: return self.reply(409, dict(error='no finished model yet'))
-            with open(STATE['model'], 'rb') as f: data = f.read()
+        if u.path == '/model':  # ?id=<kept model> | ?kind=yolo|unet (best kept of that kind) | (no args: best kept of the last run's kind)
+            mid = q.get('id', [None])[0]; kind = q.get('kind', [None])[0] or (('yolo' if STATE['kind'] == 'yolo' else 'unet') if STATE['kind'] else None)
+            r = next((x for x in reg_load() if x['id'] == mid), None) if mid else reg_best(kind)
+            fp = os.path.join(reg_path(), r['id'] + '.zip') if r else (STATE['model'] if STATE['state'] == 'done' else None)
+            if not fp or not os.path.exists(fp): return self.reply(409, dict(error='no finished model yet'))
+            with open(fp, 'rb') as f: data = f.read()
             return self.reply(200, body=data, ctype='application/zip')
         self.reply(404, dict(error='not found'))
 

@@ -886,13 +886,26 @@ async function storeWrite(name, data) { const fh = await STORE.dir.getFileHandle
 async function persist(rec) {
   if (!STORE.dir) return { ...rec, nAnn: rec.anns.length };
   try {
-    const key = String(++STORE.seq).padStart(6, '0') + '_' + rec.name;
+    // time-ordered unique key: two open tabs (or a reload) can never overwrite each other's captures
+    const key = String(Date.now()).padStart(14, '0') + Math.random().toString(36).slice(2, 6) + '_' + rec.name; STORE.seq++;
     const rgb = await storeWrite(key + '.rgb.png', rec.rgb), sem = await storeWrite(key + '.sem.png', rec.sem), ins = await storeWrite(key + '.ins.png', rec.ins);
     await storeWrite(key + '.json', JSON.stringify({ name: rec.name, meta: rec.meta, anns: rec.anns, g: rec.g }));
     return { name: rec.name, rgb, sem, ins, meta: rec.meta, anns: null, nAnn: rec.anns.length, g: rec.g, key };
   } catch (e) { console.warn('could not store capture on disk, keeping it in memory', e); return { ...rec, nAnn: rec.anns.length }; }
 }
-async function annsOf(r) { if (r.anns) return r.anns; const f = await (await STORE.dir.getFileHandle(r.key + '.json')).getFile(); return JSON.parse(await f.text()).anns; }
+// A capture's files, robustly: the File snapshot taken at capture time stops being readable if the file was replaced or
+// removed (another tab, Clear elsewhere, browser storage cleanup); then the file is re-opened by key, and a capture whose
+// files are really gone is reported (null) instead of breaking the whole export or training.
+async function recPart(r, k) {
+  const b = r[k]; if (!b) return null;
+  try { await b.slice(0, 1).arrayBuffer(); return b; } catch (e) {
+    if (!r.key || !STORE.dir) return null;
+    try { const f = await (await STORE.dir.getFileHandle(r.key + '.' + k + '.png')).getFile(); r[k] = f; return f; } catch { return null; }
+  }
+}
+async function recParts(r) { const [rgb, sem, ins] = await Promise.all(['rgb', 'sem', 'ins'].map(k => recPart(r, k))); return rgb && sem && ins ? { rgb, sem, ins } : null; }
+function dropLost(lost) { if (!lost.length) return; const set = new Set(lost); for (let i = dataset.length - 1; i >= 0; i--) if (set.has(dataset[i])) dataset.splice(i, 1); updateDatasetUI(); }
+async function annsOf(r) { if (r.anns) return r.anns; try { const f = await (await STORE.dir.getFileHandle(r.key + '.json')).getFile(); return JSON.parse(await f.text()).anns; } catch { return []; } }
 async function storeClear() { if (!STORE.dir) return; try { const root = await navigator.storage.getDirectory(); await root.removeEntry('hh_captures', { recursive: true }); STORE.dir = await root.getDirectoryHandle('hh_captures', { create: true }); STORE.seq = 0; } catch (e) { console.warn(e); } }
 async function storeRestore() {
   if (!STORE.dir) return 0;
@@ -1133,24 +1146,28 @@ class ZipStream {
 }
 async function downloadDataset() {
   if (!(navigator.storage && navigator.storage.getDirectory)) return downloadDatasetMem();
-  if (!dataset.length) { setStatus('No images yet — fly a mission or press Capture.'); return; }
-  $('dlBtn').disabled = true; setStatus('Packing…');
+  $('dlBtn').disabled = true; if (STORE.ready) { setStatus('Loading saved captures…'); await STORE.ready; }
+  if (!dataset.length) { $('dlBtn').disabled = false; setStatus('No images yet — fly a mission or press Capture.'); return; }
+  setStatus('Packing…');
   try {
     const root = await navigator.storage.getDirectory(); const fh = await root.getFileHandle('hh_export.zip', { create: true }); const zw = new ZipStream(await fh.createWritable());
     const Q = []; const zip = { file: (n, d) => Q.push([n, d]) };
     const flushQ = async () => { while (Q.length) { const [n, d] = Q.shift(); await zw.add(n, typeof d === 'string' ? new TextEncoder().encode(d) : d); } };
     const coco = { info: { description: 'HarvestHawk — synthetic cereal trial drone survey', date_created: new Date().toISOString() }, categories: Object.values(LABELS).map(l => ({ id: l.id, name: l.name, supercategory: 'ear', color: l.rgb })), images: [], annotations: [] };
-    let aid = 1;
-    for (let i = 0; i < dataset.length; i++) { const r = dataset[i]; zip.file(`images/${r.name}.png`, r.rgb); zip.file(`masks/${r.name}.png`, r.sem); zip.file(`instances/${r.name}.png`, r.ins); zip.file(`meta/${r.name}.json`, JSON.stringify(r.meta, null, 1)); coco.images.push({ id: i + 1, file_name: `images/${r.name}.png`, width: r.meta.width, height: r.meta.height, date: r.meta.date }); for (const a of await annsOf(r)) coco.annotations.push(Object.assign({ id: aid++, image_id: i + 1 }, a));  await flushQ(); if (i % 50 === 49) setStatus(`Packing ${i + 1} / ${dataset.length}…`); }
+    let aid = 1; const lost = [], names = new Set(); const recs = dataset.slice(); let packed = 0;
+    for (let i = 0; i < recs.length; i++) { const r = recs[i]; const P = await recParts(r); if (!P) { lost.push(r); continue; } packed++; if (i % 25 === 0) setStatus(`Packing ${i + 1} / ${recs.length}…`);
+      let nm = r.name; for (let k = 2; names.has(nm); k++) nm = `${r.name}_${k}`; names.add(nm);   // never two zip entries with one name
+      zip.file(`images/${nm}.png`, P.rgb); zip.file(`masks/${nm}.png`, P.sem); zip.file(`instances/${nm}.png`, P.ins); zip.file(`meta/${nm}.json`, JSON.stringify(Object.assign({}, r.meta, { file: nm + '.png' }), null, 1)); coco.images.push({ id: i + 1, file_name: `images/${nm}.png`, width: r.meta.width, height: r.meta.height, date: r.meta.date }); for (const a of await annsOf(r)) coco.annotations.push(Object.assign({ id: aid++, image_id: i + 1 }, a));  await flushQ(); if (i % 50 === 49) setStatus(`Packing ${i + 1} / ${dataset.length}…`); }
     zip.file('annotations_coco.json', JSON.stringify(coco));
     zip.file('plots.csv', csv([...truth.values()]));
-    zip.file('images.csv', csv(dataset.map(r => ({ file: r.meta.file, date: r.meta.date, mission: r.meta.mission, waypoint: r.meta.waypoint, x: r.meta.drone.position[0], y_alt: r.meta.drone.position[1], z: r.meta.drone.position[2], yaw_deg: r.meta.drone.yaw_deg, gsd_mm: r.meta.camera.gsd_ground_mm, ears: r.meta.ears_in_image, plots: r.meta.plots_in_view.join(' ') }))));
+    zip.file('images.csv', csv(recs.filter(r => !lost.includes(r)).map(r => ({ file: r.meta.file, date: r.meta.date, mission: r.meta.mission, waypoint: r.meta.waypoint, x: r.meta.drone.position[0], y_alt: r.meta.drone.position[1], z: r.meta.drone.position[2], yaw_deg: r.meta.drone.yaw_deg, gsd_mm: r.meta.camera.gsd_ground_mm, ears: r.meta.ears_in_image, plots: r.meta.plots_in_view.join(' ') }))));
     zip.file('label_classes.json', JSON.stringify(Object.values(LABELS).map(l => ({ name: l.name, png_index: l.rgb })), null, 1));
     zip.file('trial_design.json', JSON.stringify({ global: gcfg, field: { rows: view.rows, cols: view.cols, plot_len_m: view.plotX, plot_width_m: view.plotZ, path_x_m: view.pathX, path_z_m: view.pathZ }, plots: plots.map(p => ({ plot: p.name, row: p.row, col: p.col, x: p.cx, z: p.cz, ...p.over })) }, null, 1));
     zip.file('README.txt', 'HarvestHawk drone survey of a synthetic cereal trial.\nimages/     RGB (PNG)\nmasks/      semantic: ear pixels in class colour on black (wheat F7C703, barley EC7172, rye E043D9, triticale 08EF3B)\ninstances/  24-bit id = R + 256 G + 65536 B; plot index = (id >> 18) - 1\nmeta/       per-image drone pose, camera intrinsics, GSD, weather, plots in view\nannotations_coco.json  boxes + uncompressed column-major RLE, each with its plot\nplots.csv   per-plot ground truth per survey date (BBCH, ears/m2, height, stresses, projected and final yield)\nimages.csv  flight log\nCoordinates: metres, x east, y up, z south; field centred at origin.\nAwns ' + (view.exAwns ? 'included in' : 'excluded from') + ' ear masks. Masks follow the smooth ear outline (envelope of the spikelets), rendered at ' + view.maskSS + 'x supersampling with per-pixel majority vote. Occluded ear parts are not labelled, except gaps under occluders narrower than ' + view.maskCloseMM + ' mm (culms, awns, leaf edges), closed within the ear outline. meta/ camera.gsd_ground_mm is the ground resolution at ground level.\n');
-    await flushQ(); await zw.finish(); const blob = await fh.getFile();
-    const fname = `harvesthawk_${dataset.length}img.zip`; setStatus(`Ready (${(blob.size / 1e6).toFixed(1)} MB) — saving…`);
-    if (await saveFile(fname, blob)) setStatus(`Saved ${fname}`);
+    await flushQ(); await zw.finish(); const blob = await fh.getFile(); const n = packed;
+    const fname = `harvesthawk_${n}img.zip`; setStatus(`Ready (${(blob.size / 1e6).toFixed(1)} MB) — saving…`);
+    if (await saveFile(fname, blob)) setStatus(`Saved ${fname}${lost.length ? ` — ${lost.length} capture(s) whose files were no longer in browser storage were left out and removed from the list` : ''}`);
+    dropLost(lost);
   } catch (e) { console.error(e); setStatus('Packing failed: ' + e.message); }
   $('dlBtn').disabled = false;
 }
@@ -1261,7 +1278,7 @@ const SCHEMA = [
     { o: PL, k: 'herb.autumn', t: 'check', l: 'Herbicide early' }, { o: PL, k: 'herb.spring', t: 'check', l: 'Herbicide spring' },
     { o: PL, k: 'weedSeedbank', t: 'range', l: 'Weed pressure', min: 0, max: 400, step: 10, u: '/m²' },
     { o: PL, k: 'insecticide', t: 'check', l: 'Aphid insecticide' }, { o: PL, k: 'pgr.gs31', t: 'check', l: 'Growth regulator BBCH 31' },
-    { o: PL, k: 'irrigation.mode', t: 'select', l: 'Irrigation', opts: () => [['none', 'Rain-fed'], ['auto', 'Automatic (deficit trigger)']] },
+    { o: PL, k: 'irrigation.mode', t: 'select', l: 'Irrigation', opts: () => [['none', 'Rain-fed'], ['auto', 'Automatic']] },
     { o: PL, k: 'tawMul', t: 'range', l: 'Soil water capacity', min: 0.5, max: 1.5, step: 0.05, u: '×' }]],
   ['weather', 'Season & weather (whole field)', [
     { o: G, k: 'climate', t: 'select', l: 'Climate', opts: () => Object.entries(S.CLIMATES).map(([k, v]) => [k, v.name]) },
@@ -1280,7 +1297,7 @@ const SCHEMA = [
     { o: V, k: 'windScale', t: 'range', l: 'Wind motion', min: 0, max: 2.5, step: 0.05, u: '×', live: 'env' },
     { o: V, k: 'lean', t: 'range', l: 'Culm & ear lean (from heading)', min: 0, max: 2, step: 0.05, u: '×', live: 'geo' },
     { o: V, k: 'precip', t: 'check', l: 'Show rain', live: 'env' }, { o: V, k: 'shadows', t: 'check', l: 'Shadows', live: 'lod' }, { o: V, k: 'dynRes', t: 'check', l: 'Adaptive resolution (keeps it smooth)' },
-    { o: V, k: 'quality', t: 'select', l: 'Render quality', opts: () => [['perf', 'Performance (laptop)'], ['bal', 'Balanced'], ['max', 'Maximum (strong GPU)']], live: 'q' },
+    { o: V, k: 'quality', t: 'select', l: 'Render quality', opts: () => [['perf', 'Performance'], ['bal', 'Balanced'], ['max', 'Maximum']], live: 'q' },
     { o: V, k: 'lod0', t: 'range', l: 'Full-detail radius', min: 2, max: 30, step: 1, u: 'm', live: 'lod' },
     { o: V, k: 'lod1', t: 'range', l: 'Medium-detail radius', min: 5, max: 60, step: 1, u: 'm', live: 'lod' }]]
 ];
@@ -1410,7 +1427,7 @@ function frame(dt) {
 //   3. otherwise an estimate from the image content, calibrated against renders of the matched crop and stage:
 //      ear width (distance transform of ear-like pixels) and the radial power spectrum of the canopy texture.
 // GSD is ground sampling distance at ground level (mm/px), as in the dataset meta.
-const CAMS = { mavic3: ['DJI Mavic 3 / 3E / 3M (4/3", 24 mm eq.)', 0.2666], p4rtk: ['DJI Phantom 4 RTK / Multispectral', 0.274], m3t: ['DJI Mavic 3T wide', 0.36], m30: ['DJI M30 wide', 0.36], p1_35: ['DJI Zenmuse P1, 35 mm', 0.125], p1_24: ['DJI Zenmuse P1, 24 mm', 0.182], mini: ['DJI Mini 3/4 Pro (1/1.3")', 0.37] };
+const CAMS = { mavic3: ['DJI Mavic 3', 0.2666], p4rtk: ['DJI Phantom 4 RTK', 0.274], m3t: ['DJI Mavic 3T', 0.36], m30: ['DJI M30', 0.36], p1_35: ['DJI P1 35 mm', 0.125], p1_24: ['DJI P1 24 mm', 0.182], mini: ['DJI Mini 3/4 Pro', 0.37] };
 const CAM_MODELS = [[/\bM3E\b|\bM3M\b|Mavic ?3 ?E|Mavic ?3 ?M|\bL2\b/i, 'mavic3'], [/FC6310|FC6360|Phantom ?4/i, 'p4rtk'], [/\bM3T\b|Mavic ?3 ?T/i, 'm3t'], [/\bM30T?\b/i, 'm30'], [/ZenmuseP1|Zenmuse ?P1/i, 'p1_35'], [/FC3582|FC8482|Mini ?[34]/i, 'mini']];
 function exifTags(buf) { // minimal JPEG/EXIF reader: Model, FocalLength, FocalLengthIn35mmFilm, PixelX/YDimension
   const dv = new DataView(buf), out = {}; if (dv.byteLength < 4 || dv.getUint16(0) !== 0xFFD8) return out;
@@ -1783,8 +1800,8 @@ buildField();
 { const i = W.findIndex(d => d.date.getUTCMonth() === 5 && d.date.getUTCDate() === 20); gIdx = i > 0 ? i : 300; view.campFrom = W.findIndex(d => d.date.getUTCMonth() === 4 && d.date.getUTCDate() === 25); view.campTo = W.findIndex(d => d.date.getUTCMonth() === 7 && d.date.getUTCDate() === 5); ['cFrom', 'cTo'].forEach(id => { $(id).max = W.length - 1; }); $('cFrom').value = view.campFrom; $('cTo').value = view.campTo; $('cFrom').dispatchEvent(new Event('input')); $('cTo').dispatchEvent(new Event('input')); }
 if (innerWidth < 600) { document.querySelector('.hud.a').classList.add('mini'); $('hudBtn').textContent = 'More'; }
 selectPlot(7, false); setDay(gIdx); renderEvents(); setCamMode('orbit'); setDroneUI(); showMission(); updateDatasetUI(); resize(); loop();
-(async () => { await storeInit(); updateDatasetUI(); const n = await storeRestore(); if (n) { updateDatasetUI(); try { drawCharts(); } catch { } setStatus(`Restored ${n} captures from your last session (kept on this computer). Clear starts fresh.`); } })();
-window.HH = Object.assign(window.HH || {}, { dataset, saveFile, LABELS, view, S, setTab, CAMS, CAM_MODELS, imageMeta, REAL_GSD });
+STORE.ready = (async () => { await storeInit(); updateDatasetUI(); const n = await storeRestore(); if (n) { updateDatasetUI(); try { drawCharts(); } catch { } setStatus(`Restored ${n} captures from your last session (kept on this computer). Clear starts fresh.`); } })().catch(e => console.error(e));
+window.HH = Object.assign(window.HH || {}, { storeReady: () => STORE.ready, recParts, dropLost, dataset, saveFile, LABELS, view, S, setTab, CAMS, CAM_MODELS, imageMeta, REAL_GSD });
 function setTab(t) {
   document.body.dataset.tab = t; document.querySelectorAll('[data-tab-btn]').forEach(b => b.setAttribute('aria-selected', b.dataset.tabBtn === t));
   if (t === 'sim') { resize(); clock.getDelta(); } if (window.HH.onTab) window.HH.onTab(t);
@@ -1793,4 +1810,5 @@ function setTab(t) {
 document.querySelectorAll('[data-tab-btn]').forEach(b => b.onclick = () => setTab(b.dataset.tabBtn));
 window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (['train', 'docs'].includes(h)) setTab(h); });
 { const h = location.hash.slice(1); if (/^gpu=/.test(h)) window.__hhGpu = h; setTab(['train', 'docs'].includes(h) ? h : /^gpu=/.test(h) ? 'train' : 'sim'); }
+window.__sceneReady = true; try { readyUI(); } catch { }
 window.__fs = { runMatchedCampaign, matchedPlan, loadHeadModel, HEADM, headsInTile, __renderPlotAt: renderPlotAt, scaleLadder, estimateCanopyGsd, realScaleFeatures, getW: () => W, markAllDirty, plotDay, setTab, loadReal, runMatch, realImgs, captureImpostor, frame, dcamPose, showMission, view, gcfg, plots, D, camera, renderer, scene, setDay, setCamMode, selectPlot, runMission, capture, flushAll, buildField, dataset, takeoff, downloadDataset, renderOnce: () => { scheduler(1e9); updateShadowCam(); renderer.render(scene, camera); }, get gIdx() { return gIdx; }, controls };

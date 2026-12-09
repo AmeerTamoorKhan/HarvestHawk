@@ -23,27 +23,27 @@
 
   // ---------- Climates (monthly normals) ----------
   const CLIMATES = {
-    dk_taastrup: { name: 'Denmark — Taastrup (55.7°N)', lat: 55.67,
+    dk_taastrup: { name: 'Taastrup, DK', lat: 55.67,
       T: [1.5, 1.6, 3.8, 7.8, 11.9, 15.2, 17.8, 17.6, 14.2, 9.8, 5.8, 2.8],
       P: [50, 38, 38, 33, 45, 58, 65, 75, 60, 70, 62, 58],
       ETo: [0.2, 0.4, 1.0, 2.0, 3.2, 3.8, 3.7, 3.0, 1.8, 0.8, 0.3, 0.2],
       DTR: [4, 5, 7, 9, 10, 10, 10, 9, 8, 6, 4, 4], wetP: [0.55, 0.48, 0.45, 0.38, 0.38, 0.4, 0.42, 0.45, 0.45, 0.52, 0.56, 0.58], wind: 4.5 },
-    se_alnarp: { name: 'Sweden — Alnarp/Skåne (55.7°N)', lat: 55.66,
+    se_alnarp: { name: 'Alnarp, SE', lat: 55.66,
       T: [0.5, 0.5, 2.8, 7.0, 11.5, 15.0, 17.5, 17.0, 13.5, 9.0, 5.0, 2.0],
       P: [48, 35, 40, 35, 45, 60, 70, 72, 60, 65, 62, 55],
       ETo: [0.2, 0.4, 0.9, 1.9, 3.1, 3.7, 3.6, 2.9, 1.7, 0.7, 0.3, 0.2],
       DTR: [4, 5, 7, 9, 10, 10, 10, 9, 8, 6, 4, 4], wetP: [0.55, 0.48, 0.45, 0.38, 0.38, 0.4, 0.42, 0.45, 0.47, 0.52, 0.56, 0.58], wind: 5.0 },
-    se_uppsala: { name: 'Sweden — Uppsala (59.9°N)', lat: 59.86,
+    se_uppsala: { name: 'Uppsala, SE', lat: 59.86,
       T: [-3.0, -3.2, 0.0, 5.3, 10.8, 15.0, 17.6, 16.3, 11.6, 6.4, 2.0, -1.5],
       P: [40, 30, 30, 32, 40, 60, 70, 70, 55, 55, 50, 45],
       ETo: [0.1, 0.3, 0.8, 1.8, 3.0, 3.7, 3.6, 2.7, 1.5, 0.6, 0.2, 0.1],
       DTR: [4, 5, 7, 9, 10, 10, 10, 9, 8, 6, 4, 4], wetP: [0.5, 0.45, 0.42, 0.38, 0.38, 0.42, 0.45, 0.47, 0.47, 0.5, 0.52, 0.52], wind: 3.8 },
-    de_central: { name: 'Central Germany (51.5°N)', lat: 51.5,
+    de_central: { name: 'Central Germany', lat: 51.5,
       T: [0.8, 1.5, 4.8, 8.8, 13.2, 16.3, 18.3, 17.9, 14.0, 9.6, 4.9, 1.8],
       P: [50, 42, 48, 45, 62, 70, 80, 70, 55, 50, 55, 58],
       ETo: [0.3, 0.6, 1.3, 2.4, 3.4, 3.9, 4.0, 3.3, 2.0, 1.0, 0.4, 0.2],
       DTR: [5, 6, 8, 10, 11, 11, 11, 11, 10, 8, 5, 4], wetP: [0.5, 0.45, 0.45, 0.42, 0.45, 0.45, 0.45, 0.42, 0.4, 0.42, 0.5, 0.52], wind: 3.5 },
-    pannonian: { name: 'Pannonian / continental (47°N)', lat: 47.0,
+    pannonian: { name: 'Pannonian', lat: 47.0,
       T: [-0.5, 1.5, 6.5, 12.0, 17.0, 20.5, 22.5, 22.0, 17.0, 11.5, 5.5, 1.0],
       P: [30, 30, 32, 45, 60, 70, 55, 50, 45, 40, 48, 40],
       ETo: [0.4, 0.8, 1.8, 3.0, 4.2, 5.0, 5.5, 4.7, 3.0, 1.6, 0.6, 0.3],
@@ -68,21 +68,21 @@
       leaf: { len: 0.23, w: 0.018, n: 7 }, stemR: 0.002,
       col: { leaf: [85, 117, 83], glauc: 0.3, head: [142, 166, 128], ripe: [206, 178, 112], stemRipe: [214, 196, 140] },
       fhbSus: 1.0, lodgeRes: 1.0, frostKill: -6 },
-    winter_barley: { name: 'Winter barley (6-row)', cls: 'barley', winter: true, sow: [9, 12],
+    winter_barley: { name: 'Winter barley', cls: 'barley', winter: true, sow: [9, 12],
       stages: [[0, 0], [10, 140], [13, 310], [21, 420], [25, 530], [30, 700], [31, 750], [32, 800], [37, 890], [39, 940], [45, 1000], [49, 1040], [51, 1070], [55, 1110], [59, 1150], [61, 1180], [65, 1220], [69, 1260], [71, 1300], [75, 1420], [77, 1490], [83, 1600], [85, 1680], [87, 1760], [89, 1880], [92, 1960]],
       Hpot: 0.95, Ntot: 200, tillPot: 4.0, tillSurv: 0.55, seedRate: 280, gpsPot: 42, tgwPot: 46, rowSp: 0.125,
       spike: { len: 0.07, w: 0.018, th: 0.016, n: 16, awn: 0.12, awnSpread: 0.35, nod: 1.0, density: 1.0, sixRow: true },
       leaf: { len: 0.2, w: 0.014, n: 8 }, stemR: 0.0021,
       col: { leaf: [102, 127, 63], glauc: 0.1, head: [138, 156, 86], ripe: [214, 190, 118], stemRipe: [220, 204, 146] },
       fhbSus: 0.6, lodgeRes: 0.75, frostKill: -14 },
-    spring_barley: { name: 'Spring barley (2-row)', cls: 'barley', winter: false, sow: [4, 1],
+    spring_barley: { name: 'Spring barley', cls: 'barley', winter: false, sow: [4, 1],
       stages: [[0, 0], [10, 130], [13, 270], [21, 350], [25, 430], [30, 540], [31, 580], [32, 620], [37, 700], [39, 740], [45, 790], [49, 820], [51, 850], [55, 880], [59, 910], [61, 940], [65, 980], [69, 1020], [71, 1060], [75, 1170], [77, 1240], [83, 1340], [85, 1420], [87, 1490], [89, 1590], [92, 1660]],
       Hpot: 0.78, Ntot: 140, tillPot: 3.6, tillSurv: 0.72, seedRate: 340, gpsPot: 22, tgwPot: 50, rowSp: 0.125,
       spike: { len: 0.075, w: 0.010, th: 0.009, n: 22, awn: 0.12, awnSpread: 0.18, nod: 1.0, density: 1.0 },
       leaf: { len: 0.18, w: 0.013, n: 7 }, stemR: 0.0019,
       col: { leaf: [100, 124, 61], glauc: 0.08, head: [140, 158, 88], ripe: [216, 192, 120], stemRipe: [222, 206, 150] },
       fhbSus: 0.6, lodgeRes: 0.8, frostKill: -5 },
-    winter_rye: { name: 'Winter rye (hybrid)', cls: 'rye', winter: true, sow: [9, 15],
+    winter_rye: { name: 'Winter rye', cls: 'rye', winter: true, sow: [9, 15],
       stages: [[0, 0], [10, 140], [13, 300], [21, 400], [25, 500], [30, 680], [31, 730], [32, 780], [37, 870], [39, 910], [45, 970], [51, 1010], [55, 1060], [59, 1110], [61, 1160], [65, 1220], [69, 1280], [71, 1340], [75, 1480], [77, 1570], [83, 1700], [85, 1800], [87, 1890], [89, 2020], [92, 2120]],
       Hpot: 1.45, Ntot: 185, tillPot: 4.5, tillSurv: 0.5, seedRate: 200, gpsPot: 52, tgwPot: 38, rowSp: 0.125,
       spike: { len: 0.11, w: 0.010, th: 0.009, n: 26, awn: 0.03, awnSpread: 0.25, nod: 0.6, density: 1.0 },
@@ -109,7 +109,7 @@
   ];
   function bbchText(b) { let t = BBCH_TEXT[0][1]; for (const [k, s] of BBCH_TEXT) if (b >= k) t = s; return t; }
 
-  const SOILS = { sand: { name: 'Sandy', taw: 85, colour: [112, 94, 74] }, loam: { name: 'Sandy loam / loam', taw: 155, colour: [82, 66, 54] }, clay: { name: 'Clay loam', taw: 180, colour: [74, 64, 56] } };
+  const SOILS = { sand: { name: 'Sandy', taw: 85, colour: [112, 94, 74] }, loam: { name: 'Sandy loam', taw: 155, colour: [82, 66, 54] }, clay: { name: 'Clay loam', taw: 180, colour: [74, 64, 56] } };
 
   const DEFAULTS = {
     crop: 'winter_wheat', climate: 'dk_taastrup', year: 2026, seed: 7, sowDOYshift: 0,

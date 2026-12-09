@@ -208,12 +208,14 @@ def run(A, log=print, stop=lambda: False, on_epoch=None, on_preview=None):
     # overlap_mask=True keeps ONE index map per image instead of one full-size mask per ear, and
     # mask_ratio=4 stores targets at the prototype-mask resolution the loss uses anyway.
     batch = A.batch
+    cpu = not torch.cuda.is_available()
+    if cpu: batch = min(batch, int(os.environ.get('HH_CPU_BATCH', 2))); log(f'no GPU: training on the CPU with batch {batch} (slow)')
     while True:
         try:
             model.train(data=f'{root}/data.yaml', epochs=A.epochs, imgsz=info['imgsz'], batch=batch, device=0 if torch.cuda.is_available() else 'cpu',
                         project=A.out, name='run', exist_ok=True, plots=False, verbose=False, workers=A.workers, seed=A.seed,
                         patience=max(10, A.epochs // 3), overlap_mask=True, mask_ratio=4, max_det=1000, close_mosaic=max(1, A.epochs // 10),
-                        degrees=90, flipud=0.5, fliplr=0.5, scale=A.scale_jit, hsv_h=0.02, hsv_s=0.5 * A.aug + 0.2, hsv_v=0.3 * A.aug + 0.1, cache='ram')
+                        degrees=90, flipud=0.5, fliplr=0.5, scale=A.scale_jit, hsv_h=0.02, hsv_s=0.5 * A.aug + 0.2, hsv_v=0.3 * A.aug + 0.1, cache=False if cpu else 'ram')
             break
         except torch.OutOfMemoryError:
             if batch <= 2 or stop(): raise
