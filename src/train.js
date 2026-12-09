@@ -677,7 +677,7 @@ function bind() {
     else status('rgInfo', 'GPU address received — enter its access key under Connect manually.'); }
   $('rgUrl').value = RG.url; $('rgConnect').onclick = rgConnect; $('rgKey').onkeydown = (e) => { if (e.key === 'Enter') (AG.ok ? agStart() : rgConnect()); };
   $('rgGuide').onclick = (e) => { e.preventDefault(); HH.setTab('docs'); setTimeout(() => { const d = document.getElementById('doc-gpu'); if (d) d.scrollIntoView({ block: 'start' }); }, 80); };
-  $('agStart').onclick = agStart; $('agStop').onclick = agStop; agCheck();
+  $('agStart').onclick = agStart; $('agStop').onclick = agStop; if (!GW_ENABLED) agCheck();
   $('rgTrain').onclick = rgTrain; $('trSnap').onclick = rgSnapshot; $('rgStop').onclick = async () => { try { await rgFetch('/stop', { method: 'POST' }); status('rgInfo', 'Stopping after the current step — the best weights so far will be downloaded…'); } catch (e) { status('rgInfo', e.message); } };
   rgUI();
   HH.rgFetch = rgFetch; HH.rgReady = () => RG.ok;
@@ -693,5 +693,7 @@ function bind() {
   new ResizeObserver(drawTrainChart).observe($('trChart')); drawTrainChart(); setBusyUI(false);
   HH.onTab = (t) => { if (t === 'train') { ensureTF().catch(e => status('trStatus', e.message)); if (HH.dataset.length && !S_.samples.length) status('dataStatus', `${HH.dataset.length} images captured in this session — click “Use this session's captures”.`); } };
 }
+/*GPU_GATEWAY*/
 bind();
+gwBind();
 window.__train = { T, S_, train, runTest, loadSessionData, splitData, ensureTF, call: (m, t) => call(m, t) };

@@ -1,52 +1,73 @@
-# HarvestHawk GPU Gateway — Phase 1 connectivity experiment
+# HarvestHawk GPU Gateway V2 — isolated integration preview
 
-This is a deliberately isolated test Worker, not a production training backend.
-It does not change the existing website, local helper, GPU server or trainers.
-It proves outbound HTTPS from a permitted compute environment, authenticated
-heartbeats with persisted sequence numbers, bounded retry, and a private R2
-write/read/delete round trip. It creates no permanent dataset or model.
+The verified Phase 1 probe remains available at /health and /v1/*. This branch
+adds a real browser-to-GPU training workflow on the existing dev Worker,
+without changing the production Worker or its main branch. The preview
+contains the existing HarvestHawk frontend and its new Remote GPU panel.
 
-## Deploy from a terminal authenticated to your Cloudflare account
+## Deploy and test
+From the repository root, on gpu-connectivity-v2:
 
-From the repository root on the gpu-connectivity-v2 branch:
-
-    npx wrangler login
+    git pull --ff-only origin gpu-connectivity-v2
+    python3 build.py
+    node --test gpu-gateway/tests/session.test.mjs
+    python3 -m unittest discover -s gpu-gateway/tests -p 'test_*.py'
     npx wrangler deploy --config gpu-gateway/wrangler.jsonc
-    npx wrangler secret put GPU_PROBE_TOKEN --config gpu-gateway/wrangler.jsonc
 
-Generate a unique 32-byte random secret locally (for example
-`openssl rand -hex 32`) and paste it at the Wrangler prompt. Keep it in a
-password manager. Do not commit it, share it in chat, or put it in JavaScript.
-Deployment before setting the secret is fail-closed. Use the dev Worker HTTPS
-URL printed by Wrangler, not the existing HarvestHawk domain.
+The tests use mock Cloudflare storage; they do not prove live GPU training.
+The migration adds a separate SQLite Durable Object class GPUSession. The
+existing ConnectivityProbe and private harvesthawk-gpu R2 bucket remain.
 
-## Test
+Create a separate provisioning secret (not the probe token):
 
-    python3 gpu-gateway/probe.py --url https://YOUR-DEV-WORKER.workers.dev
+    SESSION_TOKEN=$(openssl rand -hex 32)
+    printf '%s' "$SESSION_TOKEN" | npx wrangler secret put GPU_SESSION_ADMIN_TOKEN --config gpu-gateway/wrangler.jsonc
+    printf '%s' "$SESSION_TOKEN" | pbcopy
 
-Repeat from a permitted Colab environment: open a notebook, clone this branch,
-then run the following in a cell, substituting the actual dev Worker origin.
+Save this secret securely. Never put it in website code, GitHub, or chat.
+The existing GPU_PROBE_TOKEN is unchanged.
 
-    import sys, getpass
-    sys.path.insert(0, "/content/HarvestHawk/gpu-gateway")
-    from probe import run
-    run("https://YOUR-DEV-WORKER.workers.dev", getpass.getpass("Gateway probe token: "))
+1. Open https://harvesthawk-gpu-gateway-dev.drop-in-26c.workers.dev/#train
+2. Open the V2 Colab notebook linked from the Remote GPU panel. Use a runtime
+   and plan that permit this remote training workflow; select a CUDA GPU.
+   Alternatively run tools/gpu_agent.py on a GPU you control after installing
+   the same dependencies as the existing trainers.
+3. Run the notebook setup and agent cells. Enter the new session provisioning
+   secret in the hidden prompt. The agent prints a one-time pairing code.
+4. Paste only that code in the preview site and click Pair GPU.
+5. Export/select a small HarvestHawk dataset ZIP or use simulator captures.
+   Select U-Net or YOLO and a short run (e.g. 1–2 epochs) for validation.
+   Click Train on GPU (gateway). The browser chunks the dataset into private
+   R2, the agent claims the job, downloads and verifies every chunk and invokes
+   the existing trainer. The chart receives epoch metrics.
+6. When the model is persisted, click Load saved model; browser inference
+   works for U-Net and YOLO if the latter exports ONNX successfully. Download
+   the ZIP before starting another job or the session expires.
+7. Click Stop agent and separately disconnect/delete the Colab runtime to
+   release compute. Stop training is cooperative; no epoch can be interrupted
+   instantly by the gateway.
 
-Use a Colab plan/runtime that permits the intended remote GPU use. See
-https://research.google.com/colaboratory/faq.html. This finite diagnostic does
-not attempt to keep an idle runtime alive or evade quotas. A CPU runtime is
-sufficient to test networking; reserve a GPU for genuine training tests.
-
-Expected: R2 PASS, six heartbeat PASS lines, replay and persisted status PASS.
-Without the token the authenticated endpoints must return 401 (503 until a
-valid secret is configured). The last heartbeat becomes stale after 30 seconds.
-Records expire after approximately 24 hours. R2 diagnostic objects are deleted.
-
-## Not implemented yet
-
-Browser pairing, per-user authentication, automatic GPU provisioning, training,
-job leases, multipart transfer, checkpoint recovery and production deployment.
-The single shared probe token is for one trusted operator only, not for browser
-or multi-user access. No Cloudflare access tokens are required by the probe.
-Delete the dev Worker when the experiment is no longer needed; keep the R2 bucket
-private. No changes should be merged to main until the live tests pass.
+## Preview boundaries
+- Pairing code expires after 15 minutes; the scoped browser/agent tokens and
+  artifacts expire after 24 hours. No anonymous GPU allocation. The browser
+  defaults to sessionStorage; opt-in remembers its session in localStorage on
+  a trusted device. Production will need stronger user authentication,
+  access controls and CSP/supply-chain review.
+- Single active job, up to three jobs per session, 2 GiB dataset, 512 MiB model.
+  The most recent job is visible; old artifacts expire with the session.
+  Captures packaged in-browser are limited to 512 MiB. ZIPs from disk can
+  be larger. A partially uploaded ZIP can resume when reselected; all stored
+  chunks are verified against the selected content. Capture packaging is
+  deterministic for the same records/order/time zone. Browser-memory limits
+  and large datasets need stress testing.
+- Gateway connection retries use deadlines and jitter. Running training
+  proceeds independently of browser connection, while the agent is alive.
+  A Colab runtime that is destroyed cannot yet resume the optimizer or job.
+  Full checkpoint persistence, automatic replacement, live validation previews,
+  remote inference for models lacking ONNX and one-click Colab CLI provisioning
+  are not implemented. Do not promise unlimited Colab sessions.
+- R2 objects are session-scoped, private, and cleaned by a DO alarm. Usage is
+  billed according to the Cloudflare plan; verify cleanup and set an R2
+  lifecycle rule for the gateway-v2/ prefix as a safety net if desired.
+- Test network interruption, upload retry, browser refresh, stop and
+  cross-session isolation on the deployed preview before production.

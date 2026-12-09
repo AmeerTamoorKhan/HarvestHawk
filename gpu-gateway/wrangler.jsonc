@@ -8,6 +8,10 @@
       {
         "name": "PROBES",
         "class_name": "ConnectivityProbe"
+      },
+      {
+        "name": "SESSIONS",
+        "class_name": "GPUSession"
       }
     ]
   },
@@ -17,6 +21,12 @@
       "new_sqlite_classes": [
         "ConnectivityProbe"
       ]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": [
+        "GPUSession"
+      ]
     }
   ],
   "r2_buckets": [
@@ -24,5 +34,15 @@
       "binding": "GPU_BUCKET",
       "bucket_name": "harvesthawk-gpu"
     }
-  ]
+  ],
+  "assets": {
+    "directory": "../dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": [
+      "/health",
+      "/v1/*",
+      "/v2/*"
+    ]
+  }
 }

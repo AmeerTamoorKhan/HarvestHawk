@@ -329,7 +329,21 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       <label class="row chk unet-only"><input id="trFresh" type="checkbox" checked><span>Start from scratch (untick to fine-tune the current model)</span></label>
       <div class="btns unet-only"><button class="btn" id="trRun">Train in this browser</button><button class="btn ghost" id="trStop" disabled>Stop</button></div>
       <p class="note" id="modelInfo"></p>
-      <div class="rgbox">
+      <div class="rgbox" id="gwPanel" hidden>
+       <h4>Remote GPU · Gateway V2 (preview)</h4>
+       <p class="note">No temporary tunnels. Select an allowed GPU runtime and run the <a href="https://colab.research.google.com/github/AmeerTamoorKhan/HarvestHawk/blob/gpu-connectivity-v2/tools/colab_gateway.ipynb" target="_blank" rel="noopener">V2 Colab notebook</a>. Enter the one-time pairing code printed by the agent. The provisioning secret stays in the notebook or terminal, never in the browser.</p>
+       <label class="row select"><span>One-time pairing code</span><input id="gwCode" type="password" autocomplete="off" spellcheck="false" placeholder="Session ID and pairing code"></label>
+       <label class="row chk"><input type="checkbox" id="gwRemember"><span>Remember this scoped session on this device for up to 24 h</span></label>
+       <div class="btns"><button class="btn" id="gwPairBtn">Pair GPU</button><button class="btn ghost" id="gwForget">Forget connection</button></div>
+       <p class="note" role="status" id="gwInfo">Not paired.</p>
+       <p class="note" id="gwJob">No job submitted.</p>
+       <div class="btns"><button class="btn" id="gwTrain" disabled>Train on GPU (gateway)</button><button class="btn ghost" id="gwStop" disabled>Stop training</button></div>
+       <div class="btns"><button class="btn ghost" id="gwLoad" disabled>Load saved model</button><button class="btn ghost" id="gwRelease" disabled>Stop agent</button></div>
+       <p class="note" role="status" id="gwTransfer"></p>
+       <p class="note">Preview limits: 2 GiB dataset ZIP, 512 MiB model, three jobs per session, 24-hour private storage. Export a ZIP for large capture sets. The GPU runtime must be released in Colab separately. Runtime replacement and training checkpoint resume are not yet supported.</p>
+      </div>
+      <style>#gwPanel[hidden],#legacyGpu[hidden]{display:none!important}</style>
+      <div class="rgbox" id="legacyGpu">
        <h4><span id="rgLock" aria-hidden="true">🔒</span> Remote GPU (Google Colab) <a href="#doc-gpu" id="rgGuide" class="rgguide">Setup guide for your own Colab →</a></h4>
        <p class="note" id="agInfo">Checking for the HarvestHawk GPU helper on this computer…</p>
        <label class="row select"><span>Colab GPU</span><select id="agGpu"><option value="L4" selected>L4</option><option value="T4">T4</option><option value="A100">A100</option><option value="H100">H100</option></select></label>
@@ -3973,7 +3987,7 @@ function bind() {
     else status('rgInfo', 'GPU address received — enter its access key under Connect manually.'); }
   $('rgUrl').value = RG.url; $('rgConnect').onclick = rgConnect; $('rgKey').onkeydown = (e) => { if (e.key === 'Enter') (AG.ok ? agStart() : rgConnect()); };
   $('rgGuide').onclick = (e) => { e.preventDefault(); HH.setTab('docs'); setTimeout(() => { const d = document.getElementById('doc-gpu'); if (d) d.scrollIntoView({ block: 'start' }); }, 80); };
-  $('agStart').onclick = agStart; $('agStop').onclick = agStop; agCheck();
+  $('agStart').onclick = agStart; $('agStop').onclick = agStop; if (!GW_ENABLED) agCheck();
   $('rgTrain').onclick = rgTrain; $('trSnap').onclick = rgSnapshot; $('rgStop').onclick = async () => { try { await rgFetch('/stop', { method: 'POST' }); status('rgInfo', 'Stopping after the current step — the best weights so far will be downloaded…'); } catch (e) { status('rgInfo', e.message); } };
   rgUI();
   HH.rgFetch = rgFetch; HH.rgReady = () => RG.ok;
@@ -3989,7 +4003,234 @@ function bind() {
   new ResizeObserver(drawTrainChart).observe($('trChart')); drawTrainChart(); setBusyUI(false);
   HH.onTab = (t) => { if (t === 'train') { ensureTF().catch(e => status('trStatus', e.message)); if (HH.dataset.length && !S_.samples.length) status('dataStatus', `${HH.dataset.length} images captured in this session — click “Use this session's captures”.`); } };
 }
+// Gateway V2 preview: same-origin API, scoped browser capability, no tunnel.
+const GW_ENABLED = /^harvesthawk-gpu-gateway-dev\.[a-z0-9-]+\.workers\.dev$/i.test(location.hostname);
+const GW_STORE = "harvesthawk.gateway.v2.session";
+const GW = {session:null,state:null,localBusy:false,ownsBusy:false,polling:false,epoch:0,cancel:false};
+const gwHex = data => Array.from(new Uint8Array(data), b=>b.toString(16).padStart(2,"0")).join("");
+const gwToken = () => gwHex(crypto.getRandomValues(new Uint8Array(32)));
+const gwHash = async b => gwHex(await crypto.subtle.digest("SHA-256",b));
+const gwTerminal = j => !!j && ["done","stopped","error","cancelled"].includes(j.state);
+const gwActive = j => !!j && !gwTerminal(j);
+const gwPart = 4*1024*1024;
+function gwReadSession(){
+  for(const storage of [sessionStorage,localStorage]){
+    try{const x=JSON.parse(storage.getItem(GW_STORE)||"null");if(x&&typeof x.id==="string"&&/^[0-9a-f-]{36}$/.test(x.id)&&/^[0-9a-f]{64}$/.test(x.owner)&&x.expires>Date.now())return x;}catch{}
+  }
+  return null;
+}
+function gwSaveSession(x){
+  try{sessionStorage.removeItem(GW_STORE);localStorage.removeItem(GW_STORE);if(x){sessionStorage.setItem(GW_STORE,JSON.stringify(x));if($("gwRemember").checked)localStorage.setItem(GW_STORE,JSON.stringify(x));}}catch{}
+}
+async function gwRequest(path, {method="GET",json,raw,headers={},binary=false,session=GW.session,retries=3}={}){
+  if(!session)throw new Error("Pair a GPU session first");
+  const url="/v2/sessions/"+session.id+path;
+  const h={Authorization:"Bearer "+session.owner,...headers};
+  let body=raw;
+  if(json!==undefined){h["Content-Type"]="application/json";body=JSON.stringify(json);}
+  else if(raw!==undefined)h["Content-Type"]="application/octet-stream";
+  let last;
+  for(let i=0;i<=retries;i++){
+    const ctl=new AbortController(), timer=setTimeout(()=>ctl.abort(),30000);
+    try{
+      const r=await fetch(url,{method,headers:h,body,signal:ctl.signal,cache:"no-store",redirect:"error",credentials:"omit"});
+      if(!r.ok){
+        let msg="HTTP "+r.status;try{msg=(await r.json()).error||msg;}catch{}
+        const e=new Error(msg);e.status=r.status;throw e;
+      }
+      return binary?await r.arrayBuffer():await r.json();
+    }catch(e){
+      last=e;
+      if(e.status&&![408,429,500,502,503,504].includes(e.status))throw e;
+      if(i===retries)throw last;
+    }finally{clearTimeout(timer);}
+    await sleep(Math.min(8000,1000*2**i)+Math.random()*500);
+  }
+  throw last;
+}
+function gwPaint(){
+  const s=GW.state,j=s?.job, paired=!!GW.session, active=gwActive(j);
+  $("gwPairBtn").disabled=GW.localBusy||active;
+  $("gwForget").disabled=!paired||GW.localBusy;
+  $("gwTrain").disabled=!paired||GW.localBusy||!!s?.released||!s||(!s.online&&j?.state!=="uploading")||(active&&j.state!=="uploading")||(!GW.ownsBusy&&S_.busy);
+  $("gwTrain").textContent=j?.state==="uploading"?"Resume dataset upload":"Train on GPU (gateway)";
+  $("gwStop").disabled=!paired||!active;
+  $("gwRelease").disabled=!paired||!s||!!s.released;
+  $("gwLoad").disabled=!paired||GW.localBusy||!j?.model?.complete||!gwTerminal(j);
+  if((active||GW.localBusy)&&(!S_.busy||GW.ownsBusy)){
+    GW.ownsBusy=true;S_.busy=true;setBusyUI(true);$("trStop").disabled=true;
+  }else if(!active&&!GW.localBusy&&GW.ownsBusy){
+    GW.ownsBusy=false;S_.busy=false;setBusyUI(false);
+  }
+  if(!paired){status("gwInfo","No GPU paired. Open the V2 notebook, run the agent and enter its one-time code.");return;}
+  if(!s)return;
+  const gpu=s.agent?.gpu;
+  const age=s.agent?Math.max(0,Math.round((Date.now()-s.agent.last_seen)/1000)):null;
+  status("gwInfo",(s.released?"Agent stop requested":s.online?"GPU online":"GPU offline / awaiting heartbeat")+
+    (gpu?" · "+gpu.name+(gpu.memory_gb?" · "+gpu.memory_gb+" GB":""):"")+
+    (age!==null?" · heartbeat "+age+" s ago":"")+(j?" · job "+j.state:""));
+  if(j){
+    status("gwJob",j.error?j.error:(j.message||j.state));
+    if(j.history?.length&&!(!GW.ownsBusy&&S_.busy)){
+      S_.hist=j.history.map(h=>({loss:h.loss,iou:h.iou,F1:h.F1,PQ:h.PQ}));
+      drawTrainChart();
+      const last=j.history.at(-1), fmt=v=>v==null?"–":(100*v).toFixed(1)+" %";
+      const table=$("valTable");table.replaceChildren();
+      const tr=document.createElement("tr"),vr=document.createElement("tr");
+      const vals=[["Epoch",String(last.epoch||j.history.length)],[j.settings.model==="unet"?"Pixel IoU":"Mask mAP50",fmt(last.iou)],[j.settings.model==="unet"?"Count MAE":"Mask mAP50–95",j.settings.model==="unet"?(last.mae==null?"–":last.mae.toFixed(1)):fmt(last.PQ)]];
+      for(const [k,v] of vals){const th=document.createElement("th"),td=document.createElement("td");th.textContent=k;td.textContent=v;tr.append(th);vr.append(td);}table.append(tr,vr);
+      status("trStatus","Gateway · "+j.state+" · epoch "+(j.history.at(-1).epoch||j.history.length));
+    }else if(GW.ownsBusy&&!j.history?.length){S_.hist=[];drawTrainChart();}
+    if(j.state==="uploading"&&!GW.localBusy)status("gwTransfer","Stored "+j.dataset.parts.length+" / "+Math.ceil(j.dataset.size/gwPart)+" dataset chunks. Select the same ZIP or captures to resume.");
+    if(gwTerminal(j)&&j.model?.complete&&!GW.localBusy)status("gwTransfer","Model persisted in private R2. Load or download it before starting another job.");
+  }else status("gwJob","No job submitted.");
+}
+async function gwRefresh(){
+  const current=GW.session;
+  if(!current)return null;
+  const s=await gwRequest("/status",{session:current,retries:1});
+  if(GW.session?.id!==current.id)return null;
+  GW.state=s;gwPaint();return s;
+}
+async function gwPoll(){
+  if(GW.polling)return;GW.polling=true;
+  try{
+    while(GW_ENABLED&&GW.session){
+      const current=GW.session;
+      try{await gwRefresh();}
+      catch(e){
+        if(GW.session?.id!==current.id)continue;
+        if(e.status===401||e.status===403||e.status===404||e.status===410){
+          GW.session=null;GW.state=null;gwSaveSession(null);gwPaint();status("gwInfo","Session expired or revoked. Pair a new agent.");break;
+        }
+        status("gwInfo","Gateway temporarily unavailable; retrying. A running job may continue independently.");
+      }
+      await sleep(5000);
+    }
+  }finally{GW.polling=false;}
+}
+async function gwPair(){
+  if(GW.localBusy)return;
+  const code=$("gwCode").value.trim();
+  const match=code.match(/^([0-9a-f-]{36})\.([0-9a-f]{64})$/);
+  if(!match){status("gwInfo","Enter the complete one-time pairing code printed by the notebook.");return;}
+  GW.localBusy=true;gwPaint();
+  try{
+    const previous=gwReadSession();
+    const next={id:match[1],owner:previous?.id===match[1]?previous.owner:gwToken(),expires:Date.now()+24*3600000};
+    // Keep only the scoped owner capability so a lost pair acknowledgement can be retried.
+    gwSaveSession(next);
+    await gwRequest("/pair",{method:"POST",json:{pair:match[2],owner:next.owner},session:next});
+    GW.session=next;GW.state=null;$("gwCode").value="";
+    const s=await gwRefresh();
+    if(s){next.expires=s.expires;gwSaveSession(next);}
+    gwPoll();
+  }catch(e){status("gwTransfer","Pairing failed: "+e.message);}
+  finally{GW.localBusy=false;gwPaint();}
+}
+function gwSettings(){
+  const y=isYolo();
+  return {model:T.model,label:S_.cls,size:T.yoloSize,width:+T.width,epochs:+T.epochs,batch:+T.batch,steps:Math.max(+T.maxSteps,300),crop:+T.crop,lr:+T.lr,aug:+T.aug,scale_jit:+T.scaleJit,ear_bias:+T.earBias,val:+T.valFrac,seed:+T.seed,scale:y?(+T.yoloScale||0):T.autoScale?0:+T.scale};
+}
+async function gwDataset(){
+  if(S_.zipFile)return S_.zipFile;
+  if(!HH.dataset.length)throw new Error("Load a dataset ZIP or create simulator captures first.");
+  if(HH.storeReady&&HH.storeReady())await HH.storeReady();
+  if(!window.JSZip)throw new Error("ZIP library not loaded");
+  const zip=new window.JSZip(),names=new Set(),records=HH.dataset.slice();
+  let n=0,total=0;
+  for(const r of records){
+    if(GW.cancel)throw new Error("Upload cancelled");
+    const p=await HH.recParts(r);if(!p)throw new Error("A capture is missing its data. Export a complete dataset ZIP or regenerate it.");
+    let base=String(r.name||"capture").replace(/[^A-Za-z0-9_.-]/g,"_"),name=base;
+    for(let k=2;names.has(name);k++)name=base+"_"+k;
+    names.add(name);
+    const opts={date:new Date(2000,0,1,0,0,0),createFolders:false};zip.file("images/"+name+".png",p.rgb,opts);zip.file("instances/"+name+".png",p.ins,opts);zip.file("meta/"+name+".json",JSON.stringify(r.meta||{}),opts);
+    total+=p.rgb.size+p.ins.size;
+    if(total>512*1024*1024)throw new Error("Capture set exceeds the 512 MiB browser packaging limit. Export the dataset as a ZIP and select it instead.");
+    status("gwTransfer","Packing captures "+(++n)+"/"+records.length);
+  }
+  return await zip.generateAsync({type:"blob",compression:"STORE"});
+}
+async function gwTrain(){
+  if(GW.localBusy||!GW.session||(!GW.ownsBusy&&S_.busy))return;
+  GW.localBusy=true;GW.cancel=false;gwPaint();
+  try{
+    const sess=GW.session, settings=gwSettings();
+    const s=await gwRefresh();if(!s||s.released)throw new Error("Session is unavailable");
+    if(gwActive(s.job)&&s.job.state!=="uploading")throw new Error("A job is already active");
+    if(s.job?.model?.complete&&!confirm("Start a new job? Download the previous model first if you need it."))return;
+    const blob=await gwDataset();
+    if(GW.cancel)throw new Error("Upload cancelled");
+    if(!blob.size||blob.size>2*1024**3)throw new Error("Dataset must be between 1 byte and 2 GiB");
+    let job=s.job?.state==="uploading"?s.job:null;
+    if(job&&job.dataset.size!==blob.size)throw new Error("The selected dataset differs from the interrupted upload. Stop the old job before creating another.");
+    if(!job)job=await gwRequest("/job",{method:"POST",json:{id:crypto.randomUUID(),size:blob.size,settings},session:sess});
+    const chunks=Math.ceil(blob.size/gwPart);
+    for(let i=0;i<chunks;i++){
+      if(GW.cancel)throw new Error("Upload cancelled");
+      const data=await blob.slice(i*gwPart,Math.min(blob.size,(i+1)*gwPart)).arrayBuffer(),hash=await gwHash(data);
+      if(i<job.dataset.parts.length){
+        if(job.dataset.parts[i]!==hash)throw new Error("Dataset content changed at chunk "+i+". Stop this job and start again with the correct file.");
+      }else{
+        await gwRequest("/dataset/"+i,{method:"PUT",raw:data,headers:{"X-HH-Job":job.id,"X-HH-SHA256":hash},session:sess});
+      }
+      status("gwTransfer","Verified dataset "+(i+1)+"/"+chunks+" chunks · "+Math.round(Math.min(blob.size,(i+1)*gwPart)/1048576)+" MiB");
+    }
+    if(GW.cancel)throw new Error("Upload cancelled");
+    await gwRequest("/dataset/commit",{method:"POST",json:{job:job.id},session:sess});
+    await gwRefresh();status("gwTransfer","Dataset committed. GPU agent will claim the training job.");
+  }catch(e){status("gwTransfer","Upload or job submission: "+e.message+" — resume with the same dataset if the job is still uploading.");}
+  finally{GW.localBusy=false;try{await gwRefresh();}catch{}gwPaint();}
+}
+async function gwStop(release=false){
+  if(!GW.session)return;
+  if(release&&!confirm("Stop the agent? Running training will receive a cooperative stop request. Release the Colab runtime separately."))return;
+  GW.cancel=true;
+  try{
+    if(release)await gwRequest("/release",{method:"POST",json:{}});
+    else if(GW.state?.job)await gwRequest("/stop",{method:"POST",json:{job:GW.state.job.id}});
+    await gwRefresh();status("gwTransfer",release?"Agent stop requested. Use Colab Runtime → Disconnect and delete runtime to release compute.":"Stop requested; waiting for the agent to finish or cancel.");
+  }catch(e){status("gwTransfer","Stop failed: "+e.message);}
+}
+async function gwLoadModel(){
+  const job=GW.state?.job,sess=GW.session,model=job?.model;
+  if(!sess||GW.localBusy||!model?.complete||!gwTerminal(job))return;
+  GW.localBusy=true;gwPaint();
+  try{
+    if(model.size>512*1024**2)throw new Error("Model exceeds browser transfer limit");
+    const data=[];
+    for(let i=0;i<model.parts.length;i++){
+      const b=await gwRequest("/model/"+i,{binary:true,headers:{"X-HH-Job":job.id},session:sess});
+      if(b.byteLength!==Math.min(gwPart,model.size-i*gwPart)||await gwHash(b)!==model.parts[i])throw new Error("Model chunk "+i+" failed integrity verification");
+      data.push(b);status("gwTransfer","Verified model "+(i+1)+"/"+model.parts.length+" chunks");
+    }
+    const filename=job.settings.model==="unet"?"harvesthawk_model_torch.zip":"harvesthawk_model_yolo.zip";
+    const file=new File(data,filename,{type:"application/zip"});
+    if(file.size!==model.size)throw new Error("Model size mismatch");
+    try{await loadModel(file);S_.modelId=job.id;status("gwTransfer","Model verified and loaded. Use Test or Download model in step 5.");}
+    catch(e){await HH.saveFile(filename,file);status("gwTransfer","Verified model saved; browser loading failed: "+e.message);}
+  }catch(e){status("gwTransfer","Model retrieval failed: "+e.message);}
+  finally{GW.localBusy=false;gwPaint();}
+}
+function gwBind(){
+  if(!GW_ENABLED)return;
+  $("gwPanel").hidden=false;$("legacyGpu").hidden=true;
+  $("gwPairBtn").onclick=gwPair;$("gwCode").onkeydown=e=>{if(e.key==="Enter")gwPair();};
+  $("gwRemember").onchange=()=>{if(GW.session)gwSaveSession(GW.session);};
+  $("gwTrain").onclick=gwTrain;$("gwStop").onclick=()=>gwStop(false);$("gwRelease").onclick=()=>gwStop(true);
+  $("gwLoad").onclick=gwLoadModel;
+  $("gwForget").onclick=()=>{
+    if(gwActive(GW.state?.job)&&!confirm("Forget this connection? Training may continue on the GPU."))return;
+    GW.session=null;GW.state=null;gwSaveSession(null);gwPaint();status("gwTransfer","");
+  };
+  GW.session=gwReadSession();
+  if(GW.session){try{$("gwRemember").checked=!!localStorage.getItem(GW_STORE);}catch{}gwPoll();}
+  gwPaint();
+}
+
 bind();
+gwBind();
 window.__train = { T, S_, train, runTest, loadSessionData, splitData, ensureTF, call: (m, t) => call(m, t) };
 
 </script>
