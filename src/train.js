@@ -176,6 +176,7 @@ async function train() {
   worker.postMessage({ cmd: 'train', T: TT, fresh });
 }
 async function onTrainDone(m) {
+  S_.gatewayModelKey = null; S_.modelId = null;
   setTimeout(() => modelZipBlob().then(b => keepModel(b, { kind: 'unet', label: 'U-Net trained in this browser' })).catch(() => { }), 0);
   S_.hasModel = true; S_.cfg = { ...m.cfg, inputScale: S_.dataScale || m.cfg.inputScale, trainGsdMM: S_.trainGsd, gsdKind: S_.gsdKind, canopyRatio: S_.canopyRatio, canopyH: S_.canopyH, earPx: S_.earSize, labelClass: S_.cls }; applyModelSettings(); modelUI(); S_.hist = m.hist; drawTrainChart(); renderValTable();
   status('trStatus', m.stopped ? 'Stopped — best weights so far kept.' : `Done. Best validation weights restored (F1 ${(S_.hist.reduce((a, h) => Math.max(a, h.F1 || 0), 0) * 100).toFixed(1)} %).`);
@@ -183,7 +184,7 @@ async function onTrainDone(m) {
   for (const p of m.valPreds) { const s = S_.val.find(v => v.name === p.name); if (s) host.appendChild(card(overlay(s.rgb, s.W, s.H, p.lab, p.n, s.ids), s.name, `${p.n} predicted · ${p.m.nGt} true · F1 ${pct(p.m.F1)}`)); }
   S_.busy = false; setBusyUI(false);
 }
-function setBusyUI(b) { $('trRun').disabled = b || isYolo(); $('trStop').disabled = !b; $('teRun').disabled = !!S_.testing || !testFiles.imgs.length; // while the GPU trains, the browser is free: the model (or the best so far) can be downloaded at any time
+function setBusyUI(b) { $('trRun').disabled = b || isYolo(); $('trStop').disabled = !b; $('teRun').disabled = !!S_.testing || !!(GW_ENABLED && GW.modelPromise) || !testFiles.imgs.length; $('mdLoad').disabled = !!(GW_ENABLED && (GW.modelPromise || GW.ownsBusy)) || !!S_.testing; // while the GPU trains, the browser is free: the model (or the best so far) can be downloaded at any time
   const remote = RG.ok && (RG.polling || isYolo()); $('mdSave').disabled = (b && !remote) || !(S_.hasModel || remote);
   $('mdSave').textContent = isYolo() ? (RG.polling ? 'Download best model so far (.zip)' : 'Download model (.zip)') : 'Download model (.zip)'; $('mdBench').disabled = b || !S_.hasModel || isYolo();
   $('benchOut').textContent = isYolo() ? 'YOLO models download as a .zip with best.pt (Ultralytics) and best.onnx (finished models) plus the settings HarvestHawk uses; the ONNX runs on CPUs with onnxruntime.' : 'The model downloads as TensorFlow.js files with settings and a guide to convert it to ONNX for CPU devices.'; }
@@ -294,6 +295,7 @@ async function rgDownload(path, label, el = 'teStatus') {
 // the best model available right now, wherever it is: the run in progress or kept runs on the GPU (best validation score
 // of the chosen model type), else the model in this browser (also restored after a reload); null -> head model
 async function modelForTest() {
+  const gateway = await gwModelForTest(); if (gateway) return gateway;
   const kind = isYolo() ? 'yolo' : 'unet';
   if (RG.ok) { try {
     const L = await (await rgFetch('/models', { signal: AbortSignal.timeout(20000) }, 1)).json(); const cur = L.current || {};
@@ -313,7 +315,7 @@ async function modelForTest() {
   } catch (e) { status('teStatus', 'GPU not reachable (' + e.message + ') — using the model in this browser…'); S_.yoloRemote = false; } }
   if (!S_.hasModel) await restoreModel();
   if (S_.hasModel) { if ((S_.cfg || {}).kind === 'yolo' && !S_.yoloOnnx && !RG.ok) return null; return S_.busy && !RG.polling ? 'current weights of the training in this browser' : 'model in this browser'; }
-  if (S_.busy && !RG.polling && S_.hist.length) { S_.cfg = { kind: 'tfjs', inputScale: S_.dataScale || T.scale, trainGsdMM: S_.trainGsd, gsdKind: S_.gsdKind, canopyRatio: S_.canopyRatio, canopyH: S_.canopyH, earPx: S_.earSize, thrFg: T.thrFg, thrB: T.thrB, minArea: T.minArea, labelClass: S_.cls, partial: true }; S_.hasModel = true; return 'current weights of the training in this browser'; }
+  if (S_.busy && !RG.polling && !(GW_ENABLED && GW.ownsBusy) && S_.hist.length) { S_.cfg = { kind: 'tfjs', inputScale: S_.dataScale || T.scale, trainGsdMM: S_.trainGsd, gsdKind: S_.gsdKind, canopyRatio: S_.canopyRatio, canopyH: S_.canopyH, earPx: S_.earSize, thrFg: T.thrFg, thrB: T.thrB, minArea: T.minArea, labelClass: S_.cls, partial: true }; S_.hasModel = true; return 'current weights of the training in this browser'; }
   return null;
 }
 // real photos labelled by the head model, added to the browser training data
@@ -332,7 +334,7 @@ async function runTest() {
   S_.testSkipped = [];
   if (!testFiles.imgs.length) { status('teStatus', 'Add test images first.'); return; }
   S_.testing = true; setBusyUI(S_.busy); status('teStatus', 'Getting the best model…');
-  const src = await modelForTest().catch(() => null);
+  let src; try { src = await modelForTest(); } catch (e) { S_.testing = false; setBusyUI(S_.busy); status('teStatus', 'Model not ready: ' + e.message); return; }
   if (src === null) { S_.testing = false; setBusyUI(S_.busy); status('teStatus', 'No trained model yet — train one (step 3) or load one (step 5).'); return; }
   if ((S_.cfg || {}).kind !== 'yolo') { try { await ensureTF(); } catch (e) { S_.testing = false; setBusyUI(S_.busy); status('teStatus', 'Could not start TensorFlow.js (check the connection and reload): ' + e.message); return; } }
   setBusyUI(S_.busy); S_.testSrc = src; const host = $('teGallery'); host.innerHTML = ''; S_.tests = [];
@@ -401,8 +403,9 @@ async function saveModel() {
 async function loadModel(file, o = {}) {
   const zip = await window.JSZip.loadAsync(file); const cf = zip.file('harvesthawk_model.json'); const cfg = cf ? JSON.parse(await cf.async('string')) : { inputScale: T.scale };
   if (cfg.kind === 'yolo') { // YOLO: runs in this browser from its best.onnx (WebGPU/CPU), or on the remote GPU from best.pt
-    S_.yoloBlob = file; S_.cfg = cfg; S_.hasModel = true; S_.yoloRemote = false; S_.yoloLocal = null;
-    const ox = zip.file('best.onnx'); S_.yoloOnnx = ox ? await ox.async('uint8array') : null;
+    const ox = zip.file('best.onnx'); const onnx = ox ? await ox.async('uint8array') : null;
+    S_.yoloBlob = file; S_.cfg = cfg; S_.hasModel = true; S_.yoloRemote = false; S_.yoloLocal = null; S_.yoloOnnx = onnx;
+    S_.gatewayModelKey = o.gatewayModelKey || null; S_.modelId = null;
     const where = S_.yoloOnnx ? 'runs in this browser' + (RG.ok ? ' (and on the GPU when connected)' : '') : RG.ok ? 'runs on the remote GPU' : 'needs the remote GPU (this zip has no best.onnx)';
     if (o.keep !== false) keepModel(file, { kind: 'yolo', label: cfg.model || 'YOLO' });
     if (!o.quiet) status('modelInfo', `Loaded ${cfg.model || 'YOLO'} model (${cfg.images || '?'} training images) · ${where}`); applyModelSettings(); modelUI(); setBusyUI(S_.busy); return;
@@ -411,7 +414,7 @@ async function loadModel(file, o = {}) {
   const w = await zip.file('weights.bin').async('arraybuffer'); let r;
   if (zip.file('weights_manifest.json')) { const man = JSON.parse(await zip.file('weights_manifest.json').async('string')); r = await call({ cmd: 'loadNamed', manifest: man, width: cfg.width, arch: cfg.arch, weightData: w }, [w]); }
   else { const mj = JSON.parse(await zip.file('model.json').async('string')); r = await call({ cmd: 'load', topology: mj.modelTopology, weightSpecs: mj.weightsManifest[0].weights, weightData: w }, [w]); }
-  S_.hasModel = true; S_.cfg = cfg; if (cfg.inputScale) { T.scale = cfg.inputScale; syncInputs(); } applyModelSettings(); modelUI();
+  S_.hasModel = true; S_.cfg = cfg; S_.gatewayModelKey = o.gatewayModelKey || null; S_.modelId = null; if (cfg.inputScale) { T.scale = cfg.inputScale; syncInputs(); } applyModelSettings(); modelUI();
   if (o.keep !== false) keepModel(file, { kind: 'unet', label: 'U-Net' });
   if (!o.quiet) status('modelInfo', `Loaded model · ${r.params.toLocaleString()} parameters`); setBusyUI(S_.busy);
 }
@@ -688,7 +691,7 @@ function bind() {
   $('thrReset').onclick = (e) => { e.preventDefault(); applyModelSettings(); };
   modelUI(); testAutoNote();
   $('teRun').onclick = runTest; $('teSave').onclick = savePredictions; $('mdSave').onclick = saveModel; $('mdBench').onclick = benchmark;
-  $('mdLoad').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) { try { await loadModel(f); } catch (err) { status('modelInfo', 'Could not load model: ' + err.message); } } };
+  $('mdLoad').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f || S_.modelLoading || S_.testing || (GW_ENABLED && (GW.modelPromise || GW.ownsBusy))) return; S_.modelLoading=true; try { await loadModel(f); } catch (err) { status('modelInfo', 'Could not load model: ' + err.message); } finally { S_.modelLoading=false; } };
   $('teGsdFromMatch').onclick = () => { T.testGsd = HH.view.realGsd || HH.view.matchGsd; syncInputs(); testAutoNote(); };
   new ResizeObserver(drawTrainChart).observe($('trChart')); drawTrainChart(); setBusyUI(false);
   HH.onTab = (t) => { if (t === 'train') { ensureTF().catch(e => status('trStatus', e.message)); if (HH.dataset.length && !S_.samples.length) status('dataStatus', `${HH.dataset.length} images captured in this session — click “Use this session's captures”.`); } };

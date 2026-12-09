@@ -1,12 +1,16 @@
 // Gateway V2 preview: same-origin API, scoped browser capability, no tunnel.
 const GW_ENABLED = /^harvesthawk-gpu-gateway-dev\.[a-z0-9-]+\.workers\.dev$/i.test(location.hostname);
 const GW_STORE = "harvesthawk.gateway.v2.session";
-const GW = {session:null,state:null,localBusy:false,ownsBusy:false,polling:false,epoch:0,cancel:false};
+const GW = {session:null,state:null,localBusy:false,ownsBusy:false,polling:false,epoch:0,cancel:false,modelPromise:null,autoAttempt:null,modelError:null};
 const gwHex = data => Array.from(new Uint8Array(data), b=>b.toString(16).padStart(2,"0")).join("");
 const gwToken = () => gwHex(crypto.getRandomValues(new Uint8Array(32)));
 const gwHash = async b => gwHex(await crypto.subtle.digest("SHA-256",b));
 const gwTerminal = j => !!j && ["done","stopped","error","cancelled"].includes(j.state);
 const gwActive = j => !!j && !gwTerminal(j);
+const gwModelReady = j => gwTerminal(j) && !!j?.model?.complete;
+const gwModelKey = (s,j) => s && j ? s.id+"/"+j.id : null;
+const gwLoaded = (s,j) => !!(S_.hasModel && S_.gatewayModelKey && S_.gatewayModelKey===gwModelKey(s,j));
+const gwCanTest = () => S_.hasModel && (S_.cfg?.kind!=="yolo" || !!S_.yoloOnnx);
 const gwPart = 4*1024*1024;
 function gwReadSession(){
   for(const storage of [sessionStorage,localStorage]){
@@ -51,7 +55,8 @@ function gwPaint(){
   $("gwTrain").textContent=j?.state==="uploading"?"Resume dataset upload":"Train on GPU (gateway)";
   $("gwStop").disabled=!paired||!active;
   $("gwRelease").disabled=!paired||!s||!!s.released;
-  $("gwLoad").disabled=!paired||GW.localBusy||!j?.model?.complete||!gwTerminal(j);
+  $("gwLoad").disabled=!paired||GW.localBusy||S_.testing||(!GW.ownsBusy&&S_.busy)||!gwModelReady(j);
+  $("gwLoad").textContent=GW.modelPromise?"Loading saved model…":gwLoaded(GW.session,j)?"Reload saved model":"Load saved model";
   if((active||GW.localBusy)&&(!S_.busy||GW.ownsBusy)){
     GW.ownsBusy=true;S_.busy=true;setBusyUI(true);$("trStop").disabled=true;
   }else if(!active&&!GW.localBusy&&GW.ownsBusy){
@@ -77,7 +82,12 @@ function gwPaint(){
       status("trStatus","Gateway · "+j.state+" · epoch "+(j.history.at(-1).epoch||j.history.length));
     }else if(GW.ownsBusy&&!j.history?.length){S_.hist=[];drawTrainChart();}
     if(j.state==="uploading"&&!GW.localBusy)status("gwTransfer","Stored "+j.dataset.parts.length+" / "+Math.ceil(j.dataset.size/gwPart)+" dataset chunks. Select the same ZIP or captures to resume.");
-    if(gwTerminal(j)&&j.model?.complete&&!GW.localBusy)status("gwTransfer","Model persisted in private R2. Load or download it before starting another job.");
+    if(gwModelReady(j)&&!GW.localBusy){
+      const key=gwModelKey(GW.session,j);
+      if(GW.modelError?.key===key)status("gwTransfer",GW.modelError.message);
+      else if(gwLoaded(GW.session,j))status("gwTransfer",gwCanTest()?"Model verified and loaded — ready for testing.":"Model loaded, but no ONNX export; download the ZIP for external inference.");
+      else status("gwTransfer","Model persisted in private R2; preparing automatic loading…");
+    }
   }else status("gwJob","No job submitted.");
 }
 async function gwRefresh(){
@@ -85,7 +95,7 @@ async function gwRefresh(){
   if(!current)return null;
   const s=await gwRequest("/status",{session:current,retries:1});
   if(GW.session?.id!==current.id)return null;
-  GW.state=s;gwPaint();return s;
+  GW.state=s;gwPaint();gwAutoLoad();return s;
 }
 async function gwPoll(){
   if(GW.polling)return;GW.polling=true;
@@ -188,12 +198,22 @@ async function gwStop(release=false){
     await gwRefresh();status("gwTransfer",release?"Agent stop requested. Use Colab Runtime → Disconnect and delete runtime to release compute.":"Stop requested; waiting for the agent to finish or cancel.");
   }catch(e){status("gwTransfer","Stop failed: "+e.message);}
 }
-async function gwLoadModel(){
-  const job=GW.state?.job,sess=GW.session,model=job?.model;
-  if(!sess||GW.localBusy||!model?.complete||!gwTerminal(job))return;
-  GW.localBusy=true;gwPaint();
-  try{
+function gwAutoLoad(){
+  const job=GW.state?.job,sess=GW.session,key=gwModelKey(sess,job);
+  if(!gwModelReady(job)||!key||GW.localBusy||S_.testing||S_.busy||S_.modelLoading||gwLoaded(sess,job)||GW.autoAttempt===key)return;
+  GW.autoAttempt=key;
+  void gwLoadModel({automatic:true}).catch(()=>{});
+}
+function gwLoadModel({automatic=false,forTest=false}={}){
+  if(GW.modelPromise)return GW.modelPromise;
+  const job=GW.state?.job,sess=GW.session,model=job?.model,key=gwModelKey(sess,job);
+  if(!key||!gwModelReady(job))return Promise.reject(new Error("No completed gateway model is available"));
+  if(GW.localBusy||S_.modelLoading||(!GW.ownsBusy&&S_.busy)||(S_.testing&&!forTest))return Promise.reject(new Error("Another operation is in progress"));
+  GW.autoAttempt=key;GW.modelError=null;GW.localBusy=true;
+  const load=async()=>{
+    status("gwTransfer","Downloading and verifying the trained model…");
     if(model.size>512*1024**2)throw new Error("Model exceeds browser transfer limit");
+    if(model.parts.length!==Math.ceil(model.size/gwPart))throw new Error("Model manifest incomplete");
     const data=[];
     for(let i=0;i<model.parts.length;i++){
       const b=await gwRequest("/model/"+i,{binary:true,headers:{"X-HH-Job":job.id},session:sess});
@@ -203,10 +223,42 @@ async function gwLoadModel(){
     const filename=job.settings.model==="unet"?"harvesthawk_model_torch.zip":"harvesthawk_model_yolo.zip";
     const file=new File(data,filename,{type:"application/zip"});
     if(file.size!==model.size)throw new Error("Model size mismatch");
-    try{await loadModel(file);S_.modelId=job.id;status("gwTransfer","Model verified and loaded. Use Test or Download model in step 5.");}
-    catch(e){await HH.saveFile(filename,file);status("gwTransfer","Verified model saved; browser loading failed: "+e.message);}
-  }catch(e){status("gwTransfer","Model retrieval failed: "+e.message);}
-  finally{GW.localBusy=false;gwPaint();}
+    if(gwModelKey(GW.session,GW.state?.job)!==key)throw new Error("Gateway session or job changed");
+    try{await loadModel(file,{gatewayModelKey:key});}
+    catch(e){
+      if(!automatic&&!forTest){await HH.saveFile(filename,file);throw new Error("Verified model ZIP saved, but browser loading failed: "+e.message);}
+      throw new Error("Browser loading failed: "+e.message);
+    }
+    S_.modelId=job.id;
+    if(!gwCanTest()){
+      const message="Trained YOLO weights loaded, but the ZIP has no ONNX export. Download model for external inference; gateway GPU inference is not implemented yet.";
+      GW.modelError={key,message};status("gwTransfer",message);
+      return false;
+    }
+    status("gwTransfer","Model verified and loaded — ready for testing.");
+    return true;
+  };
+  GW.modelPromise=Promise.resolve().then(load).catch(e=>{
+    GW.modelError={key,message:"Model retrieval/loading failed: "+e.message+" — click Load saved model to retry."};
+    status("gwTransfer",GW.modelError.message);throw e;
+  }).finally(()=>{GW.modelPromise=null;GW.localBusy=false;gwPaint();setBusyUI(S_.busy);});
+  gwPaint();setBusyUI(S_.busy);
+  return GW.modelPromise;
+}
+async function gwModelForTest(){
+  if(!GW_ENABLED||!GW.session)return null;
+  if(GW.modelPromise)await GW.modelPromise;
+  const s=GW.state||await gwRefresh(),j=s?.job;
+  if(!gwModelReady(j)){
+    if(gwActive(j)&&!S_.hasModel)throw new Error("GPU training is still running; wait for its saved model.");
+    return null;
+  }
+  if(!gwLoaded(GW.session,j)){
+    status("teStatus","Loading the completed GPU model from R2…");
+    await gwLoadModel({forTest:true});
+  }
+  if(!gwCanTest())throw new Error("The trained YOLO model has no ONNX export. Download the ZIP; gateway GPU inference is not yet available.");
+  return "trained gateway model (job "+j.id.slice(0,8)+")";
 }
 function gwBind(){
   if(!GW_ENABLED)return;
@@ -214,7 +266,7 @@ function gwBind(){
   $("gwPairBtn").onclick=gwPair;$("gwCode").onkeydown=e=>{if(e.key==="Enter")gwPair();};
   $("gwRemember").onchange=()=>{if(GW.session)gwSaveSession(GW.session);};
   $("gwTrain").onclick=gwTrain;$("gwStop").onclick=()=>gwStop(false);$("gwRelease").onclick=()=>gwStop(true);
-  $("gwLoad").onclick=gwLoadModel;
+  $("gwLoad").onclick=()=>gwLoadModel().catch(()=>{});
   $("gwForget").onclick=()=>{
     if(gwActive(GW.state?.job)&&!confirm("Forget this connection? Training may continue on the GPU."))return;
     GW.session=null;GW.state=null;gwSaveSession(null);gwPaint();status("gwTransfer","");
