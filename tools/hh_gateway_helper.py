@@ -117,6 +117,31 @@ def owner_api(record):
     return Gateway(ORIGIN, record["owner"], record["id"])
 
 
+def exec_command(exe, name):
+    # CLI 0.8.x defaults to a short output-silence deadline. Training may be
+    # legitimately silent; disable only that client deadline. Colab limits,
+    # startup deadline, and the agent's bounded idle exit remain in force.
+    return [exe, "exec", "-s", name, "--timeout", "0"]
+
+
+def exec_diagnostics(stream, result):
+    # Drain continuously. Never store raw output: traceback source lines may
+    # contain the scoped agent credential supplied through stdin.
+    for line in stream:
+        lower = line.lower()
+        if re.search(r"timed?\s*out|timeout|silence deadline", lower):
+            result.add("CLI execution timeout reported")
+        elif re.search(r"connection (?:was )?lost|websocket|connection reset|broken pipe", lower):
+            result.add("CLI connection failure reported")
+        elif "harvesthawk agent ended:" in lower:
+            m = re.search(r"HarvestHawk agent ended:\s*([A-Za-z_][A-Za-z0-9_]{0,80})\s*$", line)
+            if m:
+                result.add("Agent exception: " + m.group(1))
+        elif "harvesthawk agent exited normally" in lower:
+            result.add("Agent reported normal exit")
+    stream.close()
+
+
 def remote_code(session, agent):
     # Only the scoped agent credential is transmitted through CLI stdin.
     # No admin token, browser token, OAuth token or command-line secret.
@@ -131,6 +156,7 @@ try:
     sys.path.insert(0,repo+'/tools')
     from gpu_agent import run_registered
     run_registered(%r,%r,%r)
+    print("HarvestHawk agent exited normally",flush=True)
 except Exception as exc:
     print('HarvestHawk agent ended:',type(exc).__name__,flush=True)
     raise SystemExit(1)
@@ -193,6 +219,8 @@ class Manager:
         end_message = "Managed GPU released"
         ready = False
         failed = False
+        diagnostics = set()
+        reader = None
         try:
             # Unique name and verified absence before allocation. No implicit reuse.
             name = "hh-v2-" + secrets.token_hex(6)
@@ -218,8 +246,11 @@ class Manager:
                 return
             self.note("starting","Installing dependencies and launching GPU agent")
             exe = shutil.which("colab") or str(Path.home()/".local/bin/colab")
-            process = subprocess.Popen([exe,"exec","-s",name],stdin=subprocess.PIPE,
-                                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,text=True)
+            process = subprocess.Popen(exec_command(exe,name),stdin=subprocess.PIPE,
+                                       stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,
+                                       encoding="utf-8",errors="replace")
+            reader = threading.Thread(target=exec_diagnostics,args=(process.stdout,diagnostics),daemon=True)
+            reader.start()
             with self.lock:
                 self.proc = process
             process.stdin.write(remote_code(rec["id"],created["agent"]))
@@ -254,8 +285,11 @@ class Manager:
                 if not ready and time.monotonic() > deadline:
                     raise RuntimeError("Agent did not register within 15 minutes")
                 time.sleep(5)
-            if process.returncode:
-                raise RuntimeError("Colab agent exited with an error")
+            if reader:
+                reader.join(timeout=3)
+            if process.returncode or "Agent reported normal exit" not in diagnostics:
+                detail = "; ".join(sorted(diagnostics)) or "No recognized diagnostic"
+                raise RuntimeError(f"Colab exec ended (exit {process.returncode}): {detail}")
         except Exception as e:
             failed = True
             end_message = str(e)
@@ -267,13 +301,13 @@ class Manager:
             with self.lock:
                 self.proc = None
             if rec:
-                if failed and ready:
-                    # An exec transport failure is not proof the remote training process died.
+                if ready or process is not None:
+                    # Even a successful CLI exit is not proof an active remote job finished.
                     try:
                         state = owner_api(rec).request("GET","/status",attempts=1)
                         j = state.get("job") or {}
-                        if j.get("state") in ("running","queued","uploading"):
-                            self.note("error",end_message + "; active job may still be running. Reconnect or request release.")
+                        if j.get("state") in ("running","queued","uploading") or (failed and state.get("online")):
+                            self.note("error",end_message + "; remote agent or job may still be running. Reconnect or request release.")
                             return
                     except Exception:
                         self.note("error",end_message + "; remote state unknown. Runtime left intact for safe recovery.")

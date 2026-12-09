@@ -1,8 +1,9 @@
 import sys
+import io
 import unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"tools"))
-from hh_gateway_helper import runtime_id, remote_code, Manager
+from hh_gateway_helper import runtime_id, remote_code, Manager, exec_command, exec_diagnostics
 
 class HelperTest(unittest.TestCase):
     def test_exact_named_runtime(self):
@@ -11,6 +12,14 @@ class HelperTest(unittest.TestCase):
         self.assertIsNone(runtime_id("hh-v2-123456abcdee",out))
         with self.assertRaises(ValueError):
             runtime_id("harvesthawk",out)
+    def test_exec_timeout_and_safe_diagnostics(self):
+        self.assertEqual(exec_command("colab","hh-v2-123456abcdef"),["colab","exec","-s","hh-v2-123456abcdef","--timeout","0"])
+        result=set()
+        sensitive="f"*64
+        exec_diagnostics(io.StringIO("TimeoutError: silence "+sensitive+"\nHarvestHawk agent ended: APIError\n"),result)
+        self.assertEqual(result,{"CLI execution timeout reported","Agent exception: APIError"})
+        self.assertNotIn(sensitive,str(result))
+
     def test_agent_bootstrap_syntax(self):
         code=remote_code("12345678-1234-4234-8234-123456789abc","a"*64)
         compile(code,"<bootstrap>","exec")

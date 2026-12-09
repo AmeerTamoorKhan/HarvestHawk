@@ -100,3 +100,10 @@ until the recorded one is released. If the gateway is unavailable and
 release cannot be verified, inspect colab sessions and stop ONLY the
 specific managed runtime if willing to lose unsaved progress.
 The manual notebook remains a fallback. No checkpoint recovery yet.
+
+The helper passes `colab exec --timeout 0` to prevent the CLI's output-silence
+limit from aborting a legitimate training execution. This does not disable
+Colab runtime limits or the agent's bounded idle exit. Diagnostic output is
+classified rather than logged verbatim to protect credentials. If exec exits
+unexpectedly while the remote agent/job may be active, the helper preserves
+that runtime for explicit recovery/release rather than destroying it.
