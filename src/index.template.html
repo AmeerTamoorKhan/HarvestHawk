@@ -136,6 +136,8 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
           <canvas id="mCmp" width="440" height="220" aria-label="Your image (left) and the matched simulation (right)"></canvas>
           <p class="note cmpcap"><span>Your image</span><span>Matched simulation</span></p>
           <table id="mTable"></table>
+          <label class="row" style="padding:0"><span>Training images to generate</span><output></output><input id="mTarget" type="range" min="50" max="5000" step="50"></label>
+          <p class="note" id="mCampNote"></p>
           <button class="btn" id="mCamp" disabled>Fly matched campaign</button>
         </div>
       </div>

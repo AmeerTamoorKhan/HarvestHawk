@@ -26,7 +26,7 @@ const view = {
   camMode: 'orbit', pip: true,
   // drone & camera
   hfov: 60, gimbal: -90, capW: 1920, capH: 1440, tile: 640, alt: 3.5, speed: 2.5, overlapF: 0.7, overlapS: 0.6, area: 'all', fast: false, exAwns: false, exMinPx: 15, maskSS: 2, maskCloseMM: 6, frameW: 0, frameH: 0, winPerShot: 2, q: { blur: 0, noise: 0, jpeg: 0 }, altGroups: [], realCanopyH: null, randHour: false,
-  campFrom: 0, campTo: 0, campEvery: 7
+  campFrom: 0, campTo: 0, campEvery: 7, campTarget: 400
 };
 let W = null; // season weather
 let gIdx = 0; let playing = false;
@@ -838,8 +838,9 @@ function showMission() {
   return m;
 }
 async function runMission(opts = {}) {
-  if (D.busy) return; D.busy = true; D.abort = false; setDroneUI();
+  if (D.busy) return; D.busy = true; if (!D.campaign) D.abort = false; setDroneUI();   // a campaign clears Abort once, at its start
   const m = showMission(); const fast = view.fast || opts.fast; const t0 = dataset.length;
+  if (opts.maxShots && opts.maxShots < m.wps.length) { const k = opts.maxShots, n = m.wps.length, off = Math.random(); m.wps = Array.from({ length: k }, (_, i) => m.wps[Math.min(n - 1, Math.floor((i + off) * n / k))]); }   // evenly spread over the field
   try {
     if (fast) { D.mode = 'mission'; }
     else { if (D.mode === 'landed') { D.mode = 'takeoff'; await flyTo(new THREE.Vector3(D.pos.x, view.alt, D.pos.z), 1.5); } D.mode = 'mission'; setDroneUI(); }
@@ -859,11 +860,13 @@ async function runMission(opts = {}) {
   D.busy = false; setDroneUI(); $('misProg').textContent = `${D.abort ? 'Aborted' : 'Done'} · ${dataset.length - t0} images added (${dataset.length} total)`;
 }
 let missionNo = 1;
-async function runCampaign() {
-  if (D.busy) return; const from = view.campFrom, to = view.campTo, step = Math.max(1, view.campEvery);
-  const g0 = gIdx; D.campaign = true;
-  for (let g = from; g <= to; g += step) { if (D.abort) break; setDay(g); flushAll(); await runMission({ fast: true, label: (D.campLabel ? D.campLabel + ' · ' : '') + dateStr(W[g].date) }); }
-  D.campaign = false; setDay(g0);
+function campDates() { const out = []; for (let g = view.campFrom; g <= view.campTo; g += Math.max(1, view.campEvery)) out.push(g); return out; }
+function imagesPerShot() { const T = view.tile, w = view.capW, h = view.capH; return Math.max(1, view.frameW > 0 ? view.winPerShot : 1) * (T && T < w ? Math.floor(w / T) * Math.floor(h / T) : 1); }
+async function runCampaign(opts = {}) {
+  if (D.busy) return; if (!opts.nested) { D.abort = false; D.campaign = true; }
+  const g0 = gIdx;
+  for (const g of campDates()) { if (D.abort) break; setDay(g); flushAll(); await runMission({ fast: true, maxShots: opts.maxShots, label: (D.campLabel ? D.campLabel + ' · ' : '') + dateStr(W[g].date) }); }
+  if (!opts.nested) D.campaign = false; setDay(g0);
 }
 
 // ================================================================ capture (RGB + masks + COCO)
@@ -1339,7 +1342,7 @@ function bindUI() {
   const dl = (v) => W ? dateStr(W[clamp(v, 0, W.length - 1)].date) : '';
   bindR('cFrom', 'campFrom', null, dl); bindR('cTo', 'campTo', null, dl); bindR('cEvery', 'campEvery', null, v => `every ${v} d`);
   $('btTake').onclick = takeoff; $('btLand').onclick = land; $('btHome').onclick = returnHome;
-  $('btMis').onclick = () => runMission(); $('btCamp').onclick = runCampaign; $('btAbort').onclick = () => { D.abort = true; };
+  $('btMis').onclick = () => runMission(); $('btCamp').onclick = () => runCampaign(); $('btAbort').onclick = () => { D.abort = true; };
   $('btShot').onclick = () => capture({ mission: 0 }); $('dlBtn').onclick = downloadDataset; $('clrBtn').onclick = async () => { dataset.length = 0; truth.clear(); await storeClear(); updateDatasetUI(); drawCharts(); setStatus('Cleared.'); };
   $('panelBtn').onclick = () => document.body.classList.toggle('panel-open');
   $('hudBtn').onclick = () => { const c = document.querySelector('.hud.a').classList.toggle('mini'); $('hudBtn').textContent = c ? 'More' : 'Less'; };
@@ -1727,7 +1730,7 @@ async function runMatch() {
     $('mOut').hidden = false;
     $('mSum').textContent = `${S.CROPS[crop].name}: growth stage BBCH ≈ ${Math.round(bMed)} (${S.bbchText(bMed).toLowerCase()})${realImgs.length > 1 ? `, range ${Math.round(bMin)}–${Math.round(bMax)}` : ''}. Lighting: ${sunny ? 'sunny, hard shadows' : 'overcast, soft light'}. ${groups.length} flight altitude${groups.length > 1 ? 's' : ''}: ${groups.map(g => `${g.alt.toFixed(1)} m${g.altKnown ? '' : ' (assumed)'} · ${g.n} photo${g.n > 1 ? 's' : ''} · ${g.gsd.toFixed(2)} mm/px ground, ${g.canopy.toFixed(2)} at the ears${g.simAlt !== g.alt ? ` · simulated at ${g.simAlt} m` : ''} · ${g.frame[0] ? `${g.frame[0]}×${g.frame[1]} frame, ${g.hfov}° FOV` : `${g.cap[0]}×${g.cap[1]} px, ${g.hfov}° FOV`} · blur ${g.q.blur} px, noise ${g.q.noise}, JPEG ${g.q.jpeg || 'none'}`).join('; ')}.${anyEst ? ' Resolution estimated from the images — if you know the flight altitude or mm/px, enter it above and re-run.' : ''} ${view.headMatch ? ` Head model: ${view.headMatch.real.n} heads measured in ${view.headMatch.tiles} photo tiles; simulated heads ×${view.earScale[0].toFixed(2)} wide, ×${view.earScale[1].toFixed(2)} long, lean ×${view.lean}, seed rate set for ${view.headMatch.real.density.toFixed(0)} visible heads/m², painted with ${view.headMatch.atlas} of your real heads.${view.headMatch.limits.length ? ` Hit the safety limit for ${view.headMatch.limits.join(', ')} — check the head model's masks on your photos (fragments or merged heads) before trusting these.` : ''}` : ''} Each altitude is flown separately with these settings; Train & test scales every photo by the same ear-plane resolution. Campaign ${dateStr(W[view.campFrom].date)} – ${dateStr(W[view.campTo].date)}.`;
     renderThumbs(); status('Matched. Fly the matched campaign to generate training data.');
-    $('mCamp').disabled = false;
+    $('mCamp').disabled = false; campNote();
   } catch (e) { console.error(e); $('mStatus').textContent = 'Matching failed: ' + e.message; }
   D.busy = false; $('mRun').disabled = !realImgs.length; setDroneUI();
 }
@@ -1736,10 +1739,24 @@ function applyGroup(gp, sync = true) {
   view.q = Object.assign({}, gp.q); view.curGroup = gp; view.simGsd = +gp.simGsd.toFixed(3); if (sync) { syncDroneUI(); showMission(); }
 }
 // fly the matched season campaign once per real flight altitude
+// matched campaign: one flight per real altitude and date, photos spread evenly over the trial, scaled so the whole
+// campaign produces about view.campTarget training images (patches/windows included)
+function matchedPlan() {
+  const gs = view.altGroups.length ? view.altGroups : [null]; const dates = campDates().length; const save = gs[0] ? snapshotCam() : null; const per = [];
+  for (const gp of gs) { if (gp) applyGroup(gp, false); per.push({ wps: planMission().wps.length, img: imagesPerShot() }); }
+  if (save) restoreCam(save);
+  const full = per.reduce((a, p) => a + p.wps * p.img * dates, 0); const f = Math.min(1, view.campTarget / Math.max(1, full));
+  const shots = per.map(p => Math.max(1, Math.round(p.wps * f)));
+  return { gs, dates, shots, total: per.reduce((a, p, i) => a + shots[i] * p.img * dates, 0), full };
+}
+function snapshotCam() { return { alt: view.alt, hfov: view.hfov, frameW: view.frameW, frameH: view.frameH, capW: view.capW, capH: view.capH, q: Object.assign({}, view.q), cur: view.curGroup, simGsd: view.simGsd }; }
+function restoreCam(c) { Object.assign(view, { alt: c.alt, hfov: c.hfov, frameW: c.frameW, frameH: c.frameH, capW: c.capW, capH: c.capH, q: c.q, curGroup: c.cur, simGsd: c.simGsd }); }
+function campNote() { const el = $('mCampNote'); if (!el) return; if (!view.altGroups.length) { el.textContent = ''; return; } const p = matchedPlan(); el.textContent = `≈ ${p.total.toLocaleString()} images: ${p.gs.length} flight${p.gs.length > 1 ? 's' : ''} × ${p.dates} date${p.dates > 1 ? 's' : ''} × ${p.shots.join(' / ')} photo${p.shots.length > 1 || p.shots[0] > 1 ? 's' : ''}, spread over the trial${p.full > p.total ? ` (a full overlapping survey would be ${p.full.toLocaleString()})` : ''}.`; }
 async function runMatchedCampaign() {
-  const gs = view.altGroups.length ? view.altGroups : [null];
-  for (let i = 0; i < gs.length; i++) { if (D.abort) break; if (gs[i]) applyGroup(gs[i]); D.campLabel = gs[i] ? `flight ${i + 1}/${gs.length} · ${gs[i].alt.toFixed(1)} m` : ''; await runCampaign(); }
-  D.campLabel = '';
+  if (D.busy) return; D.abort = false; D.campaign = true; const p = matchedPlan(); const t0 = dataset.length;
+  try {
+    for (let i = 0; i < p.gs.length; i++) { if (D.abort) break; if (p.gs[i]) applyGroup(p.gs[i]); D.campLabel = p.gs[i] ? `flight ${i + 1}/${p.gs.length} · ${p.gs[i].alt.toFixed(1)} m` : ''; await runCampaign({ nested: true, maxShots: p.shots[i] }); }
+  } finally { D.campLabel = ''; D.campaign = false; $('misProg').textContent = `${D.abort ? 'Aborted' : 'Done'} · ${dataset.length - t0} images added (${dataset.length} total)`; D.abort = false; setDroneUI(); }
 }
 function syncDroneUI() {
   const set = (id, v) => { const el = $(id); if (!el) return; if (el.type === 'checkbox') el.checked = v; else el.value = v; el.dispatchEvent(new Event(el.type === 'checkbox' || el.tagName === 'SELECT' ? 'change' : 'input')); };
@@ -1749,6 +1766,7 @@ function bindMatch() {
   const sel_ = $('mCrop'); for (const [k, v] of Object.entries(S.CROPS)) { const o = document.createElement('option'); o.value = k; o.textContent = v.name; sel_.appendChild(o); } sel_.value = view.matchCrop; sel_.onchange = () => { view.matchCrop = sel_.value; };
   $('mFiles').onchange = (e) => { loadReal([...e.target.files]); e.target.value = ''; };
   const dz = $('mDrop'); dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('over'); }; dz.ondragleave = () => dz.classList.remove('over'); dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove('over'); loadReal([...e.dataTransfer.files]); };
+  bindR('mTarget', 'campTarget', campNote, v => v.toLocaleString() + ' images');
   bindR('mGsd', 'matchGsd', gsdNote, v => v.toFixed(2) + ' mm/px'); bindR('mGsdMode', 'matchGsdMode', gsdNote); bindR('mAlt', 'matchAlt', gsdNote, v => v + ' m');
   { const cs = $('mCam'); for (const [k, [name]] of Object.entries(CAMS)) { const o = document.createElement('option'); o.value = k; o.textContent = name; cs.appendChild(o); } bindR('mCam', 'matchCam', gsdNote); } gsdNote(); bindR('mSpread', 'matchSpread', null, v => '±' + v + ' d');
   $('mRun').onclick = runMatch; $('mCamp').onclick = () => { view.fast = true; $('dFast').checked = true; runMatchedCampaign(); };
@@ -1771,4 +1789,4 @@ function setTab(t) {
 document.querySelectorAll('[data-tab-btn]').forEach(b => b.onclick = () => setTab(b.dataset.tabBtn));
 window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (['train', 'docs'].includes(h)) setTab(h); });
 { const h = location.hash.slice(1); if (/^gpu=/.test(h)) window.__hhGpu = h; setTab(['train', 'docs'].includes(h) ? h : /^gpu=/.test(h) ? 'train' : 'sim'); }
-window.__fs = { loadHeadModel, HEADM, headsInTile, __renderPlotAt: renderPlotAt, scaleLadder, estimateCanopyGsd, realScaleFeatures, getW: () => W, markAllDirty, plotDay, setTab, loadReal, runMatch, realImgs, captureImpostor, frame, dcamPose, showMission, view, gcfg, plots, D, camera, renderer, scene, setDay, setCamMode, selectPlot, runMission, capture, flushAll, buildField, dataset, takeoff, downloadDataset, renderOnce: () => { scheduler(1e9); updateShadowCam(); renderer.render(scene, camera); }, get gIdx() { return gIdx; }, controls };
+window.__fs = { runMatchedCampaign, matchedPlan, loadHeadModel, HEADM, headsInTile, __renderPlotAt: renderPlotAt, scaleLadder, estimateCanopyGsd, realScaleFeatures, getW: () => W, markAllDirty, plotDay, setTab, loadReal, runMatch, realImgs, captureImpostor, frame, dcamPose, showMission, view, gcfg, plots, D, camera, renderer, scene, setDay, setCamMode, selectPlot, runMission, capture, flushAll, buildField, dataset, takeoff, downloadDataset, renderOnce: () => { scheduler(1e9); updateShadowCam(); renderer.render(scene, camera); }, get gIdx() { return gIdx; }, controls };
