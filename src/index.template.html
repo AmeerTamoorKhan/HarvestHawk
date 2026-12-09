@@ -310,10 +310,9 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
      </div>
      <div class="stepc">
       <h3><i>2</i>Model &amp; training</h3>
-      <label class="row select"><span>Model</span><select id="trModel"><option value="unet">Lite U-Net · CPU/edge, trains in the browser or on the GPU</option><option value="yolo">YOLO26-seg · state of the art, needs the remote GPU</option></select></label>
+      <label class="row select"><span>Model</span><select id="trModel"><option value="unet">Lite U-Net · CPU/edge, trains in the browser or on the GPU</option><option value="yolo">YOLO26-seg · state of the art, needs the remote GPU</option><option value="heads">HarvestHawk head model · YOLO11m-seg pretrained on real wheat heads — use as is, or fine-tune on the GPU</option></select></label>
       <label class="row select" id="trYoloRow"><span>YOLO26-seg size</span><select id="trYoloSize"><option value="n">n · 3 M parameters, fastest</option><option value="s" selected>s · 11 M (recommended)</option><option value="m">m · 25 M, most accurate</option></select></label>
-      <label class="row select" id="trInitRow"><span>Start from</span><select id="trInit"><option value="coco">COCO-pretrained YOLO26 (size above)</option><option value="heads">Your head model on the GPU (its own size)</option></select></label>
-      <p class="note" id="trModelNote"></p>
+            <p class="note" id="trModelNote"></p>
       <label class="row select unet-only" id="trArchRow"><span>Architecture</span><select id="trArch"><option value="conv">Standard conv U-Net (fast to train)</option><option value="sep">Separable U-Net (smallest, slower to train)</option></select></label>
       <label class="unet-only row"><span>Crop size</span><output></output><input id="trCrop" type="range" min="128" max="384" step="32"></label>
       <label class="unet-only row"><span>Model width</span><output></output><input id="trWidth" type="range" min="8" max="32" step="4"></label>

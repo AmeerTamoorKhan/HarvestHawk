@@ -190,5 +190,5 @@ function bindHeads() {
     if (b && b.length > 1e5 && src.startsWith('site:')) { try { await loadHeadModel(b, src.split('|')[1] || 'heads.onnx', false, src.split('|')[0]); } catch (e) { console.warn(e); } }
     await autoHeadModel();
   })();
-  window.HH = Object.assign(window.HH || {}, { heads: { ready: () => !!HEADM.session, info: () => ({ name: HEADM.name, imgsz: HEADM.imgsz, ep: HEADM.ep, src: HEADM.src }), onImage: headsOnImage, pseudo: pseudoLabelled, photos: () => realImgs.filter(r => r.gsd) } });
+  window.HH = Object.assign(window.HH || {}, { heads: { ready: () => !!HEADM.session, failed: () => !!HEADM.missing || /could not/.test(($('mHeadInfo') || {}).textContent || ''), status: () => ($('mHeadInfo') || {}).textContent || '', info: () => ({ name: HEADM.name, imgsz: HEADM.imgsz, ep: HEADM.ep, src: HEADM.src }), onImage: headsOnImage, pseudo: pseudoLabelled, photos: () => realImgs.filter(r => r.gsd) } });
 }

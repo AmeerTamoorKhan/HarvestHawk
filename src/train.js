@@ -162,7 +162,7 @@ function drawDataPreview() {
 // ------------------------------------------------------------ training
 let dataSent = false;
 async function train() {
-  if (S_.busy) return; if (T.model === 'yolo') { status('trStatus', 'YOLO26-seg trains on the remote GPU: use Train on remote GPU below.'); return; } if (!S_.samples.length) { status('trStatus', 'Load training data first (step 1).'); return; }
+  if (S_.busy) return; if (isYolo()) { status('trStatus', T.model === 'heads' ? 'The head model needs no training to be used — go to Test (step 4). To fine-tune it, use Train on remote GPU below.' : 'YOLO26-seg trains on the remote GPU: use Train on remote GPU below.'); return; } if (!S_.samples.length) { status('trStatus', 'Load training data first (step 1).'); return; }
   try { await ensureTF(); } catch (e) { status('trStatus', 'Could not start TensorFlow.js: ' + e.message); return; }
   S_.busy = true; S_.stop = false; setBusyUI(true);
   if (!dataSent) { status('trStatus', 'Sending data to the training worker…'); const strip = (s) => ({ name: s.name, W: s.W, H: s.H, rgb: s.rgb, ids: s.ids, ears: s.ears }); worker.postMessage({ cmd: 'data', train: S_.train.map(strip), val: S_.val.map(strip) }); dataSent = true; }
@@ -181,7 +181,7 @@ async function onTrainDone(m) {
   for (const p of m.valPreds) { const s = S_.val.find(v => v.name === p.name); if (s) host.appendChild(card(overlay(s.rgb, s.W, s.H, p.lab, p.n, s.ids), s.name, `${p.n} predicted · ${p.m.nGt} true · F1 ${pct(p.m.F1)}`)); }
   S_.busy = false; setBusyUI(false);
 }
-function setBusyUI(b) { $('trRun').disabled = b || T.model === 'yolo'; $('trStop').disabled = !b; $('teRun').disabled = !!S_.testing || !testFiles.imgs.length; $('mdSave').disabled = b || !S_.hasModel; $('mdBench').disabled = b || !S_.hasModel; }
+function setBusyUI(b) { $('trRun').disabled = b || isYolo(); $('trStop').disabled = !b; $('teRun').disabled = !!S_.testing || !testFiles.imgs.length; $('mdSave').disabled = b || !S_.hasModel; $('mdBench').disabled = b || !S_.hasModel; }
 function drawTrainChart() {
   const c = $('trChart'); const dpr = Math.min(2, devicePixelRatio || 1); const W = c.clientWidth, H = c.clientHeight; c.width = W * dpr; c.height = H * dpr; const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
   const h = S_.hist; g.font = '11px Inter, system-ui, sans-serif'; g.fillStyle = 'rgba(232,234,223,.6)';
@@ -237,7 +237,7 @@ async function rgSnapshot(quiet) {
   try {
     status('rgInfo', 'Fetching the best model so far…');
     const b = await (await rgFetch('/model?partial=1', { signal: AbortSignal.timeout(120000) })).blob(); const busy = S_.busy; S_.busy = false;
-    await loadModel(new File([b], T.model === 'yolo' ? 'harvesthawk_model_yolo.zip' : 'harvesthawk_model_torch.zip')); S_.busy = busy; setBusyUI(busy);
+    await loadModel(new File([b], isYolo() ? 'harvesthawk_model_yolo.zip' : 'harvesthawk_model_torch.zip')); S_.busy = busy; setBusyUI(busy);
     if (!quiet) status('rgInfo', `Best model so far loaded (epoch ${S_.hist.length}) — test it in step 4; training continues.`);
   } catch (e) { if (!quiet) status('rgInfo', 'No model yet: ' + e.message); }
 }
@@ -273,7 +273,9 @@ async function modelForTest() {
 }
 // test with the head model in this browser: native resolution, overlapping tiles, no rescaling
 async function runTestHeads() {
-  if (!HH.heads || !HH.heads.ready()) { status('teStatus', 'No head model in this browser — it loads automatically when published with the site, or load one in Simulator → Match my real images.'); return; }
+  if (!HH.heads) { status('teStatus', 'The head model is not available in this page.'); return; }
+  for (let t = 0; !HH.heads.ready() && t < 600; t++) { if (HH.heads.failed && HH.heads.failed()) break; status('teStatus', 'Waiting for the head model to finish loading… ' + (HH.heads.status ? HH.heads.status() : '')); await new Promise(r => setTimeout(r, 500)); }
+  if (!HH.heads.ready()) { status('teStatus', 'The head model could not be loaded: ' + (HH.heads.status ? HH.heads.status() : '') + ' Reload the page to retry.'); return; }
   S_.testing = true; setBusyUI(S_.busy); const host = $('teGallery'); host.innerHTML = ''; S_.tests = []; S_.testSrc = 'head model (' + HH.heads.info().name + ')';
   try {
     for (let i = 0; i < testFiles.imgs.length; i++) {
@@ -306,10 +308,12 @@ async function addRealPseudo() {
 async function runTest() {
   S_.testSkipped = [];
   if (!testFiles.imgs.length) { status('teStatus', 'Add test images first.'); return; }
-  if (T.testWith === 'heads') return runTestHeads();
+  if (T.testWith === 'heads' || (T.model === 'heads' && !S_.hasModel)) return runTestHeads();
   S_.testing = true; setBusyUI(S_.busy); status('teStatus', 'Getting the best model…');
   const src = await modelForTest().catch(() => null);
-  if (src === null) { S_.testing = false; setBusyUI(S_.busy); status('teStatus', 'No model yet — train one (in this browser or on the remote GPU) or load a model in step 5.'); return; }
+  if (src === null) { S_.testing = false; setBusyUI(S_.busy);   // nothing trained yet: the head model is always there
+    if (HH.heads) { status('teStatus', 'No trained model yet — testing with HarvestHawk’s head model instead.'); T.testWith = 'heads'; syncInputs(); return runTestHeads(); }
+    status('teStatus', 'No model yet — train one (in this browser or on the remote GPU) or load a model in step 5.'); return; }
   await ensureTF(); setBusyUI(S_.busy); S_.testSrc = src; const host = $('teGallery'); host.innerHTML = ''; S_.tests = [];
   const cfg = S_.cfg || {};
   try {
@@ -378,7 +382,7 @@ async function benchmark() {
 // ------------------------------------------------------------ UI wiring
 function syncInputs() { S_.syncing = true; try { syncInputs_(); } finally { S_.syncing = false; } }
 function syncInputs_() { for (const [id, key] of BIND) { const el = $(id); if (!el) continue; if (el.type === 'checkbox') el.checked = T[key]; else el.value = T[key]; el.dispatchEvent(new Event('input')); } }
-const BIND = [['trValFrac', 'valFrac'], ['trScale', 'scale'], ['trCrop', 'crop'], ['trWidth', 'width'], ['trEpochs', 'epochs'], ['trBatch', 'batch'], ['trLr', 'lr'], ['trAug', 'aug'], ['trEarBias', 'earBias'], ['trThrFg', 'thrFg'], ['trThrB', 'thrB'], ['trMinA', 'minArea'], ['teGsd', 'testGsd'], ['trBackend', 'backend'], ['trArch', 'arch'], ['trScaleJit', 'scaleJit'], ['trMaxSteps', 'maxSteps'], ['trAutoScale', 'autoScale'], ['teGsdMode', 'gsdMode'], ['teCam', 'cam'], ['teAlt', 'alt'], ['trModel', 'model'], ['trYoloSize', 'yoloSize'], ['trInit', 'yoloInit'], ['teWith', 'testWith']];
+const BIND = [['trValFrac', 'valFrac'], ['trScale', 'scale'], ['trCrop', 'crop'], ['trWidth', 'width'], ['trEpochs', 'epochs'], ['trBatch', 'batch'], ['trLr', 'lr'], ['trAug', 'aug'], ['trEarBias', 'earBias'], ['trThrFg', 'thrFg'], ['trThrB', 'thrB'], ['trMinA', 'minArea'], ['teGsd', 'testGsd'], ['trBackend', 'backend'], ['trArch', 'arch'], ['trScaleJit', 'scaleJit'], ['trMaxSteps', 'maxSteps'], ['trAutoScale', 'autoScale'], ['teGsdMode', 'gsdMode'], ['teCam', 'cam'], ['teAlt', 'alt'], ['trModel', 'model'], ['trYoloSize', 'yoloSize'], ['teWith', 'testWith']];
 const FMT = { valFrac: v => Math.round(v * 100) + ' %', scale: v => '×' + (+v).toFixed(2), crop: v => v + ' px', width: v => v + ' base filters', epochs: v => v, batch: v => v, lr: v => (+v).toExponential(1), aug: v => Math.round(v * 100) + ' %', earBias: v => Math.round(v * 100) + ' %', thrFg: v => (+v).toFixed(2), thrB: v => (+v).toFixed(2), minArea: v => v + ' px', testGsd: v => (+v).toFixed(2) + ' mm/px', backend: v => v, arch: v => v, scaleJit: v => '±' + Math.round(v * 100) + ' %', maxSteps: v => v + ' steps', autoScale: v => v, gsdMode: v => v, cam: v => v, alt: v => (+v).toFixed(1) + ' m', model: v => v, yoloSize: v => v, yoloInit: v => v, testWith: v => v };
 // ---------------- remote GPU (tools/colab_gpu.ipynb · tools/gpu_server.py)
 const RG = { url: '', key: '', ok: false, polling: false, logLen: 0 };
@@ -456,8 +460,7 @@ async function rgConnect() {
 }
 async function rgHeadsInfo() {
   try { const h = await (await rgFetch('/heads/info', {}, 1)).json();
-    if (h.available && T.yoloInit !== 'heads' && !S_.initChosen) { T.yoloInit = 'heads'; syncInputs(); }
-    status('rgHeads', h.available ? 'Head model on the GPU: ready (from this site) — YOLO training starts from it.' : 'Head model on the GPU: not published with this site yet — YOLO starts from COCO weights.');
+    status('rgHeads', h.available ? 'Head model on the GPU: ready — choose “HarvestHawk head model” as the model to fine-tune it.' : 'Head model on the GPU: still downloading from the site (or not published).');
   } catch (e) { status('rgHeads', ''); }
 }
 async function rgUploadZip(blob) {
@@ -505,9 +508,9 @@ async function rgTrain() {
     // check the server is still there before uploading (Colab runtimes stop when idle; tunnels get new addresses)
     status('rgInfo', 'Checking the GPU server…'); const pj = await (await rgFetch('/ping', {}, 2)).json();
     if (pj.state === 'running') { status('rgInfo', 'A training job is already running on the GPU — following it.'); S_.busy = false; rgPoll(); return; }
-    if (T.model === 'yolo' && T.yoloInit === 'heads') { const h = await (await rgFetch('/heads/info', {}, 2)).json().catch(() => ({})); if (!h.available) throw new Error('“Start from: your head model” is selected, but the GPU has no head model — set it under “Your head model on the GPU” first'); }
+    if (T.model === 'heads') { const h = await (await rgFetch('/heads/info', {}, 2)).json().catch(() => ({})); if (!h.available) throw new Error('the GPU has not got the head model yet — it downloads it from this site when it starts; restart the GPU (Release, then Start) if this persists'); }
     if (zipF) await rgUploadZip(zipF); else { await rgUploadSession(); source = 'files'; }
-    const settings = { source, model: T.model, size: T.yoloSize, init: T.model === 'yolo' && T.yoloInit === 'heads' ? 'heads' : '', width: T.width, epochs: T.epochs, steps: Math.max(T.maxSteps, 300), batch: T.model === 'yolo' ? Math.max(T.batch, 8) : Math.max(T.batch, 16), crop: T.crop, lr: T.lr, aug: T.aug, scale_jit: T.scaleJit, ear_bias: T.earBias, val: T.valFrac, label: S_.cls, seed: T.seed, scale: T.model === 'yolo' ? (T.yoloScale || 0) : T.autoScale ? 0 : T.scale };
+    const settings = { source, model: isYolo() ? 'yolo' : T.model, size: T.yoloSize, init: T.model === 'heads' ? 'heads' : '', width: T.width, epochs: T.epochs, steps: Math.max(T.maxSteps, 300), batch: isYolo() ? Math.max(T.batch, 8) : Math.max(T.batch, 16), crop: T.crop, lr: T.lr, aug: T.aug, scale_jit: T.scaleJit, ear_bias: T.earBias, val: T.valFrac, label: S_.cls, seed: T.seed, scale: isYolo() ? (T.yoloScale || 0) : T.autoScale ? 0 : T.scale };
     try { await rgFetch('/train', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings }) }, 2); }
     catch (e) { if (!/already training/.test(e.message)) throw e; } // a retried start whose first reply was lost
     S_.hist = []; drawTrainChart(); RG.logLen = 0; RG.prevEpoch = 0; $('trPrev').innerHTML = ''; status('rgInfo', 'Training on the remote GPU…'); rgPoll();
@@ -521,7 +524,7 @@ async function rgPoll() {
       const j = await (await rgFetch('/status?since=' + RG.logLen, { signal: AbortSignal.timeout(20000) })).json(); errs = 0;
       RG.logLen = j.logLen; const last = j.log.at(-1); if (last) status('trStatus', 'Remote GPU · ' + last.slice(9));
       const nh = j.hist.filter(h => h.epoch <= h.epochs); const grew = nh.length !== S_.hist.length; S_.hist = nh.map(h => ({ loss: h.loss, iou: h.iou, F1: h.F1, PQ: h.PQ })); drawTrainChart(); if (grew || !RG.prevEpoch) rgPreview();
-      if (j.state === 'done') { status('rgInfo', 'Finished — downloading the model…'); const b = await (await rgFetch('/model')).blob(); RG.polling = false; S_.busy = false; await loadModel(new File([b], T.model === 'yolo' ? 'harvesthawk_model_yolo.zip' : 'harvesthawk_model_torch.zip')); status('rgInfo', `Done in ${(j.elapsed / 60).toFixed(1)} min · model loaded — test it in step 4, save it in step 5.`); break; }
+      if (j.state === 'done') { status('rgInfo', 'Finished — downloading the model…'); const b = await (await rgFetch('/model')).blob(); RG.polling = false; S_.busy = false; await loadModel(new File([b], isYolo() ? 'harvesthawk_model_yolo.zip' : 'harvesthawk_model_torch.zip')); status('rgInfo', `Done in ${(j.elapsed / 60).toFixed(1)} min · model loaded — test it in step 4, save it in step 5.`); break; }
       if (j.state === 'error' || j.state === 'idle') { status('rgInfo', j.state === 'error' ? 'Remote training failed: ' + j.error : 'The server has no running job.'); break; }
     } catch (e) {
       // training keeps running on Colab; the tunnel may have been replaced — ask the helper for the current address and keep trying for 15 min
@@ -535,9 +538,12 @@ async function rgPoll() {
   RG.polling = false; S_.busy = false; setBusyUI(false); rgUI();
 }
 // ---------------- model choice, automatic test settings
+// 'heads' = HarvestHawk's pretrained head model (YOLO11m-seg on real wheat heads): used as is in this browser, or
+// fine-tuned on the remote GPU (YOLO training with the head model as start weights)
+function isYolo() { return T.model === 'yolo' || T.model === 'heads'; }
 function modelUI() {
-  const y = T.model === 'yolo'; $('trYoloRow').hidden = !y; $('trInitRow').hidden = !y; document.querySelectorAll('.unet-only').forEach(el => el.hidden = y); $('trRun').disabled = y || S_.busy;
-  $('trModelNote').textContent = y ? 'YOLO-seg (Ultralytics; starts from COCO-pretrained YOLO26 or from your own head model — Start from — and is fine-tuned here) trains and tests on the remote GPU. Images are scaled so the median ear is about 16 px. Licence: AGPL-3.0.' : 'Small U-Net (≈0.1 M parameters) for CPUs and edge devices; trains here or on the remote GPU and tests in this browser.';
+  const y = isYolo(); $('trYoloRow').hidden = T.model !== 'yolo'; document.querySelectorAll('.unet-only').forEach(el => el.hidden = y); $('trRun').disabled = y || S_.busy;
+  $('trModelNote').textContent = T.model === 'heads' ? 'HarvestHawk’s head model, already trained on real wheat heads: ready to use as is (Test, step 4 — it runs in this browser, no training needed), or fine-tune it on your simulated data with Train on remote GPU. Licence: AGPL-3.0.' : y ? 'YOLO26-seg (Ultralytics, COCO-pretrained, fine-tuned here) trains and tests on the remote GPU. Images are scaled so the median ear is about 16 px. Licence: AGPL-3.0.' : 'Small U-Net (≈0.1 M parameters) for CPUs and edge devices; trains here or on the remote GPU and tests in this browser.';
   const ky = (S_.cfg || {}).kind === 'yolo';
   $('thrFgLbl').textContent = ky ? 'Confidence threshold' : 'Ear threshold'; $('thrBRow').hidden = ky;
   $('lgB').textContent = y ? 'Mask mAP50' : 'Pixel IoU'; $('lgY').textContent = y ? 'Mask mAP50-95' : 'Panoptic quality'; $('lgG').hidden = y;
@@ -599,9 +605,8 @@ function bind() {
   $('rgTrain').onclick = rgTrain; $('trSnap').onclick = rgSnapshot; $('rgStop').onclick = async () => { try { await rgFetch('/stop', { method: 'POST' }); status('rgInfo', 'Stopping after the current step — the best weights so far will be downloaded…'); } catch (e) { status('rgInfo', e.message); } };
   rgUI();
   HH.rgFetch = rgFetch; HH.rgReady = () => RG.ok;
-  $('trInit').addEventListener('change', () => { S_.initChosen = true; });
   $('dataReal').onclick = addRealPseudo; setInterval(() => { const ok = !!(HH.heads && HH.heads.ready()); $('dataReal').disabled = !ok || S_.busy; }, 1500);
-  $('trModel').addEventListener('change', () => { if (T.model === 'yolo' && T.epochs < 40) { T.epochs = 60; syncInputs(); } modelUI(); });
+  $('trModel').addEventListener('change', () => { if (isYolo() && T.epochs < 40) { T.epochs = 60; syncInputs(); } modelUI(); });
   for (const id of ['teGsdMode', 'teCam']) $(id).addEventListener('change', testAutoNote);
   for (const id of ['teAlt', 'teGsd']) $(id).addEventListener('input', testAutoNote);
   $('thrReset').onclick = (e) => { e.preventDefault(); applyModelSettings(); };
