@@ -323,6 +323,19 @@ class Runner:
                 self.thread.join(timeout=30)
 
 
+def run_registered(origin, session_id, agent_token, root="/tmp/hh_gateway_v2", idle_seconds=600):
+    """Run an already paired, scoped agent supplied through the official CLI."""
+    if not 30 <= idle_seconds <= 1800:
+        raise ValueError("Invalid idle deadline")
+    uuid.UUID(session_id)
+    gpu = gpu_info(False)
+    api = Gateway(origin, agent_token, session_id)
+    runner = Runner(api, gpu, Path(root) / session_id)
+    runner.heartbeat()
+    print("HarvestHawk GPU registered:", gpu["name"], flush=True)
+    runner.loop(idle_seconds=idle_seconds)
+
+
 def run(origin=DEFAULT_GATEWAY, admin_token=None, root="/tmp/hh_gateway_v2", allow_cpu=False, idle_seconds=600):
     if not 30 <= idle_seconds <= 1800:
         raise ValueError("Idle deadline must be between 30 and 1800 seconds")

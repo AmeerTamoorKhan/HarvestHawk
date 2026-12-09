@@ -331,16 +331,26 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       <p class="note" id="modelInfo"></p>
       <div class="rgbox" id="gwPanel" hidden>
        <h4>Remote GPU · Gateway V2 (preview)</h4>
+       <label class="row select"><span>Colab GPU</span><select id="ghGpu"><option>L4</option><option>T4</option><option>A100</option><option>H100</option></select></label>
+       <div class="btns"><button class="btn" id="ghStart" disabled>Start Colab GPU</button><button class="btn ghost" id="ghRelease" disabled>Release GPU</button></div>
+       <p class="note" role="status" id="ghInfo">Local helper not authorized. Complete one-time setup on your Mac.</p>
+       <div class="btns"><button class="btn ghost" id="ghConnect" disabled>Reconnect managed GPU</button></div>
+       <details class="note"><summary>One-time local helper setup</summary>
+        <p>Install the V2 helper on your Mac, then authorize this browser once with the local helper access code. Never enter the gateway admin secret here.</p>
+        <label class="row select"><span>Local helper access code</span><input id="ghCode" type="password" autocomplete="off" spellcheck="false"></label>
+        <div class="btns"><button class="btn" id="ghAuth">Authorize helper</button><button class="btn ghost" id="ghForget">Forget helper authorization</button></div>
+       </details>
+       <details class="note"><summary>Manual notebook fallback</summary>
        <p class="note">No temporary tunnels. Select an allowed GPU runtime and run the <a href="https://colab.research.google.com/github/AmeerTamoorKhan/HarvestHawk/blob/gpu-connectivity-v2/tools/colab_gateway.ipynb" target="_blank" rel="noopener">V2 Colab notebook</a>. Enter the one-time pairing code printed by the agent. The provisioning secret stays in the notebook or terminal, never in the browser.</p>
        <label class="row select"><span>One-time pairing code</span><input id="gwCode" type="password" autocomplete="off" spellcheck="false" placeholder="Session ID and pairing code"></label>
        <label class="row chk"><input type="checkbox" id="gwRemember"><span>Remember this scoped session on this device for up to 24 h</span></label>
-       <div class="btns"><button class="btn" id="gwPairBtn">Pair GPU</button><button class="btn ghost" id="gwForget">Forget connection</button></div>
+       <div class="btns"><button class="btn" id="gwPairBtn">Pair GPU</button><button class="btn ghost" id="gwForget">Forget connection</button></div></details>
        <p class="note" role="status" id="gwInfo">Not paired.</p>
        <p class="note" id="gwJob">No job submitted.</p>
        <div class="btns"><button class="btn" id="gwTrain" disabled>Train on GPU (gateway)</button><button class="btn ghost" id="gwStop" disabled>Stop training</button></div>
        <div class="btns"><button class="btn ghost" id="gwLoad" disabled>Load saved model</button><button class="btn ghost" id="gwRelease" disabled>Stop agent</button></div>
        <p class="note" role="status" id="gwTransfer"></p>
-       <p class="note">Preview limits: 2 GiB dataset ZIP, 512 MiB model, three jobs per session, 24-hour private storage. Export a ZIP for large capture sets. The GPU runtime must be released in Colab separately. Runtime replacement and training checkpoint resume are not yet supported.</p>
+       <p class="note">Preview limits: 2 GiB dataset ZIP, 512 MiB model, three jobs per session, 24-hour private storage. Export a ZIP for large capture sets. Managed CLI runtimes can be released with Release GPU; manually paired notebook runtimes must be released in Colab. Runtime replacement and training checkpoint resume are not yet supported.</p>
       </div>
       <style>#gwPanel[hidden],#legacyGpu[hidden]{display:none!important}</style>
       <div class="rgbox" id="legacyGpu">

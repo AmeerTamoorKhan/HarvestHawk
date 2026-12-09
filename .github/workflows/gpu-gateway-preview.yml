@@ -26,7 +26,7 @@ jobs:
           node --test gpu-gateway/tests/session.test.mjs
       - name: Validate Python and agent transfers
         run: |
-          python3 -m py_compile tools/gpu_agent.py gpu-gateway/probe.py build.py
+          python3 -m py_compile tools/gpu_agent.py tools/hh_gateway_helper.py gpu-gateway/probe.py build.py
           python3 -m unittest discover -s gpu-gateway/tests -p 'test_*.py'
       - name: Verify the generated preview HTML
         run: |

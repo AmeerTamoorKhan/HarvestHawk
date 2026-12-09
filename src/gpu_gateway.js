@@ -56,6 +56,7 @@ function gwPaint(){
   $("gwStop").disabled=!paired||!active;
   $("gwRelease").disabled=!paired||!s||!!s.released;
   $("gwLoad").disabled=!paired||GW.localBusy||S_.testing||(!GW.ownsBusy&&S_.busy)||!gwModelReady(j);
+  if(GW_ENABLED)ghPaint();
   $("gwLoad").textContent=GW.modelPromise?"Loading saved model…":gwLoaded(GW.session,j)?"Reload saved model":"Load saved model";
   if((active||GW.localBusy)&&(!S_.busy||GW.ownsBusy)){
     GW.ownsBusy=true;S_.busy=true;setBusyUI(true);$("trStop").disabled=true;
@@ -260,12 +261,85 @@ async function gwModelForTest(){
   if(!gwCanTest())throw new Error("The trained YOLO model has no ONNX export. Download the ZIP; gateway GPU inference is not yet available.");
   return "trained gateway model (job "+j.id.slice(0,8)+")";
 }
+
+const GH = {key:null,state:null,polling:false,busy:false,adopt:false};
+const GH_KEY="harvesthawk.gateway.v2.localhelper";
+async function ghRequest(path,method="GET",body){
+  const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),7000);
+  try{
+    const headers={};
+    if(GH.key)headers.Authorization="Bearer "+GH.key;
+    if(body!==undefined)headers["Content-Type"]="application/json";
+    const r=await fetch("http://127.0.0.1:8768"+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),cache:"no-store",credentials:"omit",redirect:"error",signal:ctl.signal});
+    const v=await r.json();if(!r.ok){const e=new Error(v.error||"HTTP "+r.status);e.status=r.status;throw e;}return v;
+  }finally{clearTimeout(timer);}
+}
+function ghPaint(){
+  const s=GH.state, active=gwActive(GW.state?.job), owned=s?.session?.id===GW.session?.id;
+  $("ghStart").disabled=!GH.key||!s||GH.busy||GW.localBusy||active||!["off","released"].includes(s.state);
+  $("ghRelease").disabled=!GH.key||!s||GH.busy||!["starting","ready","recovered","releasing","release_pending","error"].includes(s.state)||(!s.runtime&&s.state!=="starting");
+  $("ghConnect").disabled=!GH.key||!s?.session||GH.busy||GW.localBusy||(!owned&&active)||s.session.expires<=Date.now();
+  if(s)status("ghInfo",s.message+(s.runtime?" · "+s.runtime:""));
+}
+async function ghAdopt(s){
+  if(!s?.session||s.session.expires<=Date.now()||GW.localBusy||S_.testing||S_.modelLoading||(!GW.ownsBusy&&S_.busy))return false;
+  if(GW.session?.id===s.session.id)return true;
+  if(gwActive(GW.state?.job))return false;
+  GW.session=s.session;GW.state=null;GW.autoAttempt=null;GW.modelError=null;
+  $("gwRemember").checked=true;gwSaveSession(GW.session);
+  await gwRefresh();gwPoll();return true;
+}
+async function ghPoll(){
+  if(GH.polling)return;GH.polling=true;
+  try{
+    while(GH.key&&GW_ENABLED){
+      try{
+        const s=await ghRequest("/state");GH.state=s;
+        if(GH.adopt&&s.session&&s.state==="ready"){if(await ghAdopt(s))GH.adopt=false;}
+        if(["released","error"].includes(s.state))GH.adopt=false;
+        ghPaint();
+      }catch(e){GH.state=null;ghPaint();status("ghInfo",e.status===401?"Local helper code rejected. Enter it again.":"Local helper unavailable. Start it on your Mac and allow local-network access if prompted.");}
+      await sleep(3500);
+    }
+  }finally{GH.polling=false;}
+}
+async function ghAuthorize(){
+  const value=$("ghCode").value.trim();
+  if(!/^[a-f0-9]{64}$/.test(value)){status("ghInfo","Enter the local helper access code from setup, not the gateway provisioning secret.");return;}
+  GH.key=value;
+  try{GH.state=await ghRequest("/state");localStorage.setItem(GH_KEY,value);$("ghCode").value="";ghPaint();ghPoll();}
+  catch(e){GH.key=null;GH.state=null;ghPaint();status("ghInfo","Could not authorize local helper: "+e.message);}
+}
+async function ghStart(){
+  if(GH.busy||GW.localBusy||gwActive(GW.state?.job))return;
+  if(GW.state?.job?.model?.complete&&!confirm("Start a new GPU session? Download the previous model first if you need it."))return;
+  GH.busy=true;GH.adopt=true;ghPaint();
+  try{GH.state=await ghRequest("/start","POST",{gpu:$("ghGpu").value});ghPaint();ghPoll();}
+  catch(e){GH.adopt=false;status("ghInfo","Start failed: "+e.message);}
+  finally{GH.busy=false;ghPaint();}
+}
+async function ghRelease(){
+  if(GH.busy||!confirm("Release the managed Colab GPU? Any active job receives a cooperative stop request first."))return;
+  GH.busy=true;ghPaint();
+  try{GH.state=await ghRequest("/release","POST",{});ghPaint();}
+  catch(e){status("ghInfo","Release request failed: "+e.message);}
+  finally{GH.busy=false;ghPaint();}
+}
+function ghBind(){
+  $("ghAuth").onclick=ghAuthorize;
+  $("ghStart").onclick=ghStart;$("ghRelease").onclick=ghRelease;
+  $("ghConnect").onclick=async()=>{if(GW.session?.id!==GH.state?.session?.id&&GW.state?.job?.model?.complete&&!confirm("Switch GPU session? Download the previous model first if you need it."))return;try{await ghAdopt(GH.state);ghPaint();}catch(e){status("ghInfo","Reconnect failed: "+e.message);}};
+  $("ghForget").onclick=()=>{GH.key=null;GH.state=null;GH.adopt=false;try{localStorage.removeItem(GH_KEY);}catch{}ghPaint();status("ghInfo","Local helper authorization forgotten.");};
+  try{GH.key=localStorage.getItem(GH_KEY);}catch{}
+  ghPaint();if(GH.key)ghPoll();
+}
+
 function gwBind(){
   if(!GW_ENABLED)return;
-  $("gwPanel").hidden=false;$("legacyGpu").hidden=true;
+  $("gwPanel").hidden=false;$("legacyGpu").hidden=true;ghBind();
   $("gwPairBtn").onclick=gwPair;$("gwCode").onkeydown=e=>{if(e.key==="Enter")gwPair();};
   $("gwRemember").onchange=()=>{if(GW.session)gwSaveSession(GW.session);};
-  $("gwTrain").onclick=gwTrain;$("gwStop").onclick=()=>gwStop(false);$("gwRelease").onclick=()=>gwStop(true);
+  $("gwTrain").onclick=gwTrain;$("gwStop").onclick=()=>gwStop(false);$("gwRelease").onclick=()=>GH.state?.session?.id===GW.session?.id&&GH.state?.runtime?ghRelease():gwStop(true);
   $("gwLoad").onclick=()=>gwLoadModel().catch(()=>{});
   $("gwForget").onclick=()=>{
     if(gwActive(GW.state?.job)&&!confirm("Forget this connection? Training may continue on the GPU."))return;

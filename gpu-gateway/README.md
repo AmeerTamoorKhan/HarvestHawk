@@ -71,3 +71,32 @@ The existing GPU_PROBE_TOKEN is unchanged.
   lifecycle rule for the gateway-v2/ prefix as a safety net if desired.
 - Test network interruption, upload retry, browser refresh, stop and
   cross-session isolation on the deployed preview before production.
+
+## Notebook-free provisioning (Mac preview)
+
+Requires official Colab CLI and permitted GPU usage, plus Python keyring.
+The V2 helper uses port 8768, exact preview Origin/Host checks and a separate
+browser authorization code. Google credentials stay in the CLI's own storage.
+Only the scoped agent token is transmitted to the runtime via CLI stdin.
+
+    python3 -m pip install keyring
+    python3 tools/hh_gateway_helper.py setup
+    python3 tools/hh_gateway_helper.py serve
+
+Enter your existing GPU_SESSION_ADMIN_TOKEN in the hidden setup prompt.
+The helper copies a separate local browser access code to the clipboard.
+In the preview expand One-time local helper setup, paste that code, and
+Authorize helper. Allow local network access in the browser if prompted.
+Click Start Colab GPU. The helper allocates a unique hh-v2-* runtime and
+pairs automatically. No notebook required. Click Release GPU to request a
+cooperative stop; the helper verifies CLI termination. Idle agents exit
+after ten minutes without work; the helper releases their runtime.
+For testing keep the helper Terminal open. Once verified, stop it while
+idle and run python3 tools/hh_gateway_helper.py install for login startup.
+If Keychain/CLI access requires interaction use the foreground helper.
+The helper never stops pre-existing sessions. On helper restart use
+Reconnect managed GPU or Release GPU; it does not allocate another runtime
+until the recorded one is released. If the gateway is unavailable and
+release cannot be verified, inspect colab sessions and stop ONLY the
+specific managed runtime if willing to lose unsaved progress.
+The manual notebook remains a fallback. No checkpoint recovery yet.

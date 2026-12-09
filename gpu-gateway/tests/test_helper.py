@@ -1,0 +1,21 @@
+import sys
+import unittest
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"tools"))
+from hh_gateway_helper import runtime_id, remote_code, Manager
+
+class HelperTest(unittest.TestCase):
+    def test_exact_named_runtime(self):
+        out="[harvesthawk] gpu-l4-old | Hardware: L4\n[?] gpu-t4-other | Hardware: T4\n[hh-v2-123456abcdef] gpu-l4-new | Hardware: L4"
+        self.assertEqual(runtime_id("hh-v2-123456abcdef",out),"gpu-l4-new")
+        self.assertIsNone(runtime_id("hh-v2-123456abcdee",out))
+        with self.assertRaises(ValueError):
+            runtime_id("harvesthawk",out)
+    def test_agent_bootstrap_syntax(self):
+        code=remote_code("12345678-1234-4234-8234-123456789abc","a"*64)
+        compile(code,"<bootstrap>","exec")
+        self.assertIn("run_registered",code)
+        self.assertNotIn("GPU_SESSION_ADMIN_TOKEN",code)
+        self.assertNotIn("cloudflared",code)
+if __name__=="__main__":
+    unittest.main()
