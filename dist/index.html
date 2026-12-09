@@ -362,7 +362,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       <div class="steps">
        <div style="display:grid;gap:8px">
         <label class="row select"><span>Ground resolution of these images</span><select id="teGsdMode"><option value="auto">Automatic — photo metadata, else the value matched in Simulator, else the training flight plan</option><option value="camera">From camera &amp; flight altitude</option><option value="value">Enter value</option></select></label>
-        <div id="teCamBox" style="display:grid;gap:8px"><label class="row select"><span>Camera</span><select id="teCam"></select></label><label class="row"><span>Flight altitude above the crop</span><output></output><input id="teAlt" type="range" min="2" max="60" step="0.5"></label></div>
+        <div id="teCamBox" style="display:grid;gap:8px"><label class="row select"><span>Camera</span><select id="teCam"></select></label><label class="row"><span>Flight altitude above the crop</span><output></output><input id="teAlt" type="range" min="1" max="10" step="0.1"></label></div>
         <div id="teValBox" style="display:grid;gap:8px"><label class="row"><span>Ground resolution</span><output></output><input id="teGsd" type="range" min="0.2" max="8" step="0.05"></label><button class="btn ghost" id="teGsdFromMatch">Use matched value from Simulator</button></div>
         <p class="note" id="teAuto"></p>
        </div>
@@ -1949,11 +1949,13 @@ function renderIdPass(cam, Ws, Hs, headsOnly) {
     } else { o.material = MASK_FLAT; if (headsOnly) { vis.push([o, o.visible]); o.visible = false; } } });
   hidden.forEach(o => o.visible = false);
   const bg = scene.background, fog = scene.fog; scene.background = new THREE.Color(0, 0, 0); scene.fog = null; const sh = renderer.shadowMap.enabled; renderer.shadowMap.enabled = false;
-  maskRT.setSize(Ws, Hs); renderer.setRenderTarget(maskRT); renderer.setClearColor(0x000000, 1); for (let pass = 0; pass < 2; pass++) { renderer.clear(); renderer.render(scene, cam); } renderer.setRenderTarget(null);
-  const px = new Uint8Array(Ws * Hs * 4); renderer.readRenderTargetPixels(maskRT, 0, 0, Ws, Hs, px);
-  renderer.shadowMap.enabled = sh; scene.background = bg; scene.fog = fog;
-  for (const [o, m] of saved) o.material = m; for (const [o, g] of geoBackup) o.geometry = g; for (const [o, v] of vis) o.visible = v;
-  for (const [ic, arr] of colBackup) { ic.array.set(arr); ic.needsUpdate = true; } hidden.forEach((o, i) => o.visible = hv[i]);
+  const px = new Uint8Array(Ws * Hs * 4);
+  try { maskRT.setSize(Ws, Hs); renderer.setRenderTarget(maskRT); renderer.setClearColor(0x000000, 1); for (let pass = 0; pass < 2; pass++) { renderer.clear(); renderer.render(scene, cam); } renderer.setRenderTarget(null);
+    renderer.readRenderTargetPixels(maskRT, 0, 0, Ws, Hs, px); }
+  finally { // always put the scene back, even if a render or read failed
+    renderer.setRenderTarget(null); renderer.shadowMap.enabled = sh; scene.background = bg; scene.fog = fog;
+    for (const [o, m] of saved) o.material = m; for (const [o, g] of geoBackup) o.geometry = g; for (const [o, v] of vis) o.visible = v;
+    for (const [ic, arr] of colBackup) { ic.array.set(arr); ic.needsUpdate = true; } hidden.forEach((o, i) => o.visible = hv[i]); }
   const out = new Uint32Array(Ws * Hs); for (let y = 0; y < Hs; y++) { const sy = Hs - 1 - y; for (let x = 0; x < Ws; x++) { const i = (sy * Ws + x) * 4; out[y * Ws + x] = px[i] | (px[i + 1] << 8) | (px[i + 2] << 16); } }
   return out;
 }
@@ -2923,7 +2925,9 @@ async function runMatch() {
     // 8. report + side-by-side comparison at the user's ground resolution
     const cmp = $('mCmp'); const side = 220; cmp.width = side * 2; cmp.height = side; const cg = cmp.getContext('2d'); 
     const gp0 = groups.find(g => g.names.includes(r0.name)) || groups[0];
-    const simC = renderPlotAt(ref, best.g, gp0.canopy * CAL_ALT / Math.max(0.5, CAL_ALT - hBest), 0); { const g2 = simC.getContext('2d', { willReadFrequently: true }); const id = g2.getImageData(0, 0, 256, 256); await degrade(id.data, 256, 256, gp0.q); g2.putImageData(id, 0, 0); }
+    // comparison render: the plot object as it is now (by name), rebuilt for this exact stage; re-rendered once if it shows no plants
+    const refNow = plots.find(p => p.name === ref.name) || ref; const gCmp = gp0.canopy * CAL_ALT / Math.max(0.5, CAL_ALT - hBest);
+    let simC = null; for (let tr = 0; tr < 2; tr++) { refNow.dirty = true; simC = renderPlotAt(refNow, best.g, gCmp, 0); if (imgFeatures(simC).cover > 0.02 || (plotDay(refNow, best.g) || { bbch: 0 }).bbch < 12) break; await wait(60); } { const g2 = simC.getContext('2d', { willReadFrequently: true }); const id = g2.getImageData(0, 0, 256, 256); await degrade(id.data, 256, 256, gp0.q); g2.putImageData(id, 0, 0); }
     markAllDirty(); const sq = Math.min(r0.w, r0.h, 256); cg.drawImage(r0.img, (r0.w - sq) / 2, (r0.h - sq) / 2, sq, sq, 0, 0, side, side); cg.drawImage(simC, 0, 0, sq, sq, side, 0, side, side);
     const simF = imgFeatures(simC);
     const pct = (x) => Math.round(x * 100) + '%'; const rows = [['Ear-like bright spots', pct(med('ear')), pct(simF.ear)], ['Green cover', pct(med('cover')), pct(simF.cover)], ['Yellow / ripe', pct(med('yellow')), pct(simF.yellow)], ['Pale (ears, awns)', pct(med('pale')), pct(simF.pale)], ['Bare soil', pct(med('soil')), pct(simF.soil)], ['Deep shadow', pct(med('dark')), pct(simF.dark)]];
@@ -3270,7 +3274,7 @@ function aggregate(list) {
 
 const T = { // training / test settings (all documented in the Docs tab)
   source: 'session', valFrac: 0.15, scale: 0.5, crop: 256, width: 16, epochs: 20, batch: 8, lr: 0.002, aug: 0.6, earBias: 0.7,
-  thrFg: 0.5, thrB: 0.5, minArea: 6, backend: 'auto', model: 'unet', yoloInit: 'coco', testWith: 'trained', yoloSize: 's', gsdMode: 'auto', arch: 'conv', scaleJit: 0.5, maxSteps: 150, autoScale: true, testGsd: 1.5, testMode: 'sweep', cam: 'mavic3', alt: 10, seed: 1
+  thrFg: 0.5, thrB: 0.5, minArea: 6, backend: 'auto', model: 'unet', yoloInit: 'coco', testWith: 'trained', yoloSize: 's', gsdMode: 'auto', arch: 'conv', scaleJit: 0.5, maxSteps: 150, autoScale: true, testGsd: 1.5, testMode: 'sweep', cam: 'mavic3', alt: 4, seed: 1
 };
 const S_ = { samples: [], train: [], val: [], model: null, cfg: null, hist: [], stop: false, busy: false, tests: [], trainGsd: null, cls: 'wheat' };
 
@@ -3520,10 +3524,26 @@ async function predictAt(bmp, scale, gtFile) {
 // score a scale without ground truth: confident ear pixels, and predicted ears close to the size the model was trained on
 // Run test always uses the best model available right now: the newest best-so-far weights of a remote run in
 // progress, a finished remote model not yet downloaded, the model loaded here, or the weights of a run in this browser.
+// YOLO models stay on the GPU (only their settings come to the browser — no 50–150 MB download before testing);
+// U-Net models from the GPU are small and downloaded with progress
+async function rgUseYolo(partial) {
+  const cfg = await (await rgFetch('/model/use' + (partial ? '?partial=1' : ''), { signal: AbortSignal.timeout(180000) }, 1)).json();
+  S_.cfg = cfg; S_.hasModel = true; S_.yoloBlob = null; S_.yoloRemote = true; applyModelSettings(); modelUI();
+  status('modelInfo', `${cfg.model || 'YOLO'} model ${partial ? '(best so far) ' : ''}ready on the remote GPU — Save downloads it.`); return cfg;
+}
+async function rgDownload(path, label) {
+  const r = await rgFetch(path); const total = +r.headers.get('Content-Length') || 0; const rd = r.body.getReader(); const parts = []; let got = 0, last = Date.now();
+  for (;;) { const t = setTimeout(() => rd.cancel('stalled'), 60000); const { done, value } = await rd.read(); clearTimeout(t); if (done) break; parts.push(value); got += value.length; if (Date.now() - last > 400) { last = Date.now(); status('teStatus', `${label} ${Math.round(got / 1e6)}${total ? ' / ' + Math.round(total / 1e6) : ''} MB…`); } }
+  return new Blob(parts);
+}
 async function modelForTest() {
-  if (RG.ok && RG.polling) { await rgSnapshot(true); if (S_.hasModel) return 'best model so far (remote, epoch ' + S_.hist.length + ')'; }
+  if (RG.ok && RG.polling) {
+    if (isYolo()) { try { status('teStatus', 'Using the best model so far on the GPU…'); await rgUseYolo(true); return 'best model so far (on the GPU, epoch ' + S_.hist.length + ')'; } catch (e) { status('teStatus', 'Best-so-far model not available: ' + e.message); } }
+    else { await rgSnapshot(true); if (S_.hasModel) return 'best model so far (remote, epoch ' + S_.hist.length + ')'; }
+  }
   if (S_.hasModel) return '';
-  if (RG.ok) { try { const st = await (await rgFetch('/status?since=0', { signal: AbortSignal.timeout(20000) })).json(); if (st.state === 'done') { const b = await (await rgFetch('/model')).blob(); await loadModel(new File([b], 'harvesthawk_model.zip')); if (S_.hasModel) return 'finished remote model'; } } catch { } }
+  if (RG.ok) { try { const st = await (await rgFetch('/status?since=0', { signal: AbortSignal.timeout(20000) })).json();
+    if (st.state === 'done') { if (st.kind === 'yolo' || isYolo()) { await rgUseYolo(false); return 'finished model (on the GPU)'; } const b = await rgDownload('/model', 'Downloading the finished model'); await loadModel(new File([b], 'harvesthawk_model.zip')); if (S_.hasModel) return 'finished remote model'; } } catch (e) { status('teStatus', 'Could not get the GPU model: ' + e.message); } }
   if (S_.busy && !RG.polling && S_.hist.length) { S_.cfg = { kind: 'tfjs', inputScale: S_.dataScale || T.scale, trainGsdMM: S_.trainGsd, gsdKind: S_.gsdKind, canopyRatio: S_.canopyRatio, canopyH: S_.canopyH, earPx: S_.earSize, thrFg: T.thrFg, thrB: T.thrB, minArea: T.minArea, labelClass: S_.cls, partial: true }; S_.hasModel = true; return 'current weights of the training in this browser (epoch ' + S_.hist.length + ')'; }
   return null;
 }
@@ -3609,7 +3629,7 @@ async function savePredictions() {
 
 // ------------------------------------------------------------ export / import / benchmark
 async function saveModel() {
-  if (!S_.hasModel) return; if ((S_.cfg || {}).kind === 'yolo') { if (S_.yoloBlob) await HH.saveFile('harvesthawk_model_yolo.zip', S_.yoloBlob); return; } const r = await call({ cmd: 'save' }); const zip = new window.JSZip();
+  if (!S_.hasModel) return; if ((S_.cfg || {}).kind === 'yolo') { if (!S_.yoloBlob && S_.yoloRemote && RG.ok) { try { S_.yoloBlob = await rgDownload(S_.cfg.partial ? '/model?partial=1' : '/model', 'Downloading the model'); } catch (e) { status('modelInfo', 'Download failed: ' + e.message); return; } } if (S_.yoloBlob) await HH.saveFile('harvesthawk_model_yolo.zip', S_.yoloBlob); return; } const r = await call({ cmd: 'save' }); const zip = new window.JSZip();
   zip.file('model.json', JSON.stringify({ format: 'layers-model', generatedBy: 'HarvestHawk', convertedBy: null, modelTopology: r.topology, weightsManifest: [{ paths: ['weights.bin'], weights: r.weightSpecs }] }));
   zip.file('weights.bin', r.weightData); zip.file('harvesthawk_model.json', JSON.stringify(S_.cfg || {}, null, 1));
   zip.file('README_inference.md', `# HarvestHawk ear-segmentation model\n\nTensorFlow.js layers model (\`model.json\` + \`weights.bin\`). Input: RGB in [0,1], any size divisible by 8, resized by \`inputScale\` × (your_gsd_mm / trainGsdMM; if gsdKind is \"canopy\", your_gsd_mm is at the ears: ground GSD × (altitude − canopy height) / altitude) — see harvesthawk_model.json. Output: 2 channels (ear foreground, ear boundary), sigmoid.\n\nDecoding: core = (fg > thrFg) & (boundary < thrB); connected components (4-neighbour) on core; grow each component over fg for up to 6 px; leftover fg blobs become instances; drop instances smaller than minArea px.\n\n## Python / CPU deployment\n\n\`\`\`bash\npip install tensorflowjs tf2onnx onnxruntime\ntensorflowjs_converter --input_format=tfjs_layers_model --output_format=keras model.json ear_unet.h5\npython -m tf2onnx.convert --keras ear_unet.h5 --output ear_unet.onnx --opset 17\n\`\`\`\n\nThen run \`ear_unet.onnx\` with onnxruntime (CPUExecutionProvider), input NHWC float32.\n`);

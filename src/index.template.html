@@ -362,7 +362,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       <div class="steps">
        <div style="display:grid;gap:8px">
         <label class="row select"><span>Ground resolution of these images</span><select id="teGsdMode"><option value="auto">Automatic — photo metadata, else the value matched in Simulator, else the training flight plan</option><option value="camera">From camera &amp; flight altitude</option><option value="value">Enter value</option></select></label>
-        <div id="teCamBox" style="display:grid;gap:8px"><label class="row select"><span>Camera</span><select id="teCam"></select></label><label class="row"><span>Flight altitude above the crop</span><output></output><input id="teAlt" type="range" min="2" max="60" step="0.5"></label></div>
+        <div id="teCamBox" style="display:grid;gap:8px"><label class="row select"><span>Camera</span><select id="teCam"></select></label><label class="row"><span>Flight altitude above the crop</span><output></output><input id="teAlt" type="range" min="1" max="10" step="0.1"></label></div>
         <div id="teValBox" style="display:grid;gap:8px"><label class="row"><span>Ground resolution</span><output></output><input id="teGsd" type="range" min="0.2" max="8" step="0.05"></label><button class="btn ghost" id="teGsdFromMatch">Use matched value from Simulator</button></div>
         <p class="note" id="teAuto"></p>
        </div>

@@ -187,7 +187,7 @@ class H(BaseHTTPRequestHandler):
         if u.path == '/status':
             q = parse_qs(u.query); since = int(q.get('since', ['0'])[0])
             with LOCK:
-                s = dict(state=STATE['state'], hist=STATE['hist'], error=STATE['error'], log=STATE['log'][since:], logLen=len(STATE['log']),
+                s = dict(state=STATE['state'], kind=STATE['kind'], hist=STATE['hist'], error=STATE['error'], log=STATE['log'][since:], logLen=len(STATE['log']),
                          elapsed=(STATE['finished'] or time.time()) - STATE['started'] if STATE['started'] else 0)
             return self.reply(200, s)
         if u.path == '/preview':
@@ -210,6 +210,24 @@ class H(BaseHTTPRequestHandler):
                 return self.reply(200, body=data, ctype='application/zip')
             except Exception as e:
                 return self.reply(500, dict(error=f'snapshot failed: {e}'))
+        q = parse_qs(u.query)
+        if u.path == '/model/use':  # YOLO: put the best (?partial=1) or finished model into the GPU predictor; return only its settings
+            try:
+                if 'partial' in q and STATE['state'] == 'running' and STATE['kind'] == 'yolo':
+                    out = os.path.join(WORK, 'out'); best = os.path.join(out, 'run', 'weights', 'best.pt'); cf = os.path.join(out, 'cfg.json')
+                    if not os.path.exists(best): return self.reply(409, dict(error='no epoch finished yet'))
+                    zp = os.path.join(WORK, 'partial_yolo.zip')
+                    with zipfile.ZipFile(zp, 'w') as z:
+                        z.write(best, 'best.pt'); c = json.load(open(cf)); c.update(partial=True, created=time.strftime('%Y-%m-%dT%H:%M:%S')); z.writestr('harvesthawk_model.json', json.dumps(c))
+                    with LOCK_GPU: cfg = load_predictor(zp)
+                    return self.reply(200, cfg)
+                if STATE['state'] == 'done' and STATE['model'] and STATE['kind'] == 'yolo':
+                    if not (PRED['cfg'] and PRED.get('src') == STATE['model']):
+                        with LOCK_GPU: load_predictor(STATE['model']); PRED['src'] = STATE['model']
+                    return self.reply(200, PRED['cfg'])
+                return self.reply(409, dict(error='no YOLO model on the GPU yet'))
+            except Exception as e:
+                traceback.print_exc(); return self.reply(500, dict(error=str(e)))
         if u.path == '/model':
             if STATE['state'] != 'done' or not STATE['model']: return self.reply(409, dict(error='no finished model yet'))
             with open(STATE['model'], 'rb') as f: data = f.read()

@@ -941,11 +941,13 @@ function renderIdPass(cam, Ws, Hs, headsOnly) {
     } else { o.material = MASK_FLAT; if (headsOnly) { vis.push([o, o.visible]); o.visible = false; } } });
   hidden.forEach(o => o.visible = false);
   const bg = scene.background, fog = scene.fog; scene.background = new THREE.Color(0, 0, 0); scene.fog = null; const sh = renderer.shadowMap.enabled; renderer.shadowMap.enabled = false;
-  maskRT.setSize(Ws, Hs); renderer.setRenderTarget(maskRT); renderer.setClearColor(0x000000, 1); for (let pass = 0; pass < 2; pass++) { renderer.clear(); renderer.render(scene, cam); } renderer.setRenderTarget(null);
-  const px = new Uint8Array(Ws * Hs * 4); renderer.readRenderTargetPixels(maskRT, 0, 0, Ws, Hs, px);
-  renderer.shadowMap.enabled = sh; scene.background = bg; scene.fog = fog;
-  for (const [o, m] of saved) o.material = m; for (const [o, g] of geoBackup) o.geometry = g; for (const [o, v] of vis) o.visible = v;
-  for (const [ic, arr] of colBackup) { ic.array.set(arr); ic.needsUpdate = true; } hidden.forEach((o, i) => o.visible = hv[i]);
+  const px = new Uint8Array(Ws * Hs * 4);
+  try { maskRT.setSize(Ws, Hs); renderer.setRenderTarget(maskRT); renderer.setClearColor(0x000000, 1); for (let pass = 0; pass < 2; pass++) { renderer.clear(); renderer.render(scene, cam); } renderer.setRenderTarget(null);
+    renderer.readRenderTargetPixels(maskRT, 0, 0, Ws, Hs, px); }
+  finally { // always put the scene back, even if a render or read failed
+    renderer.setRenderTarget(null); renderer.shadowMap.enabled = sh; scene.background = bg; scene.fog = fog;
+    for (const [o, m] of saved) o.material = m; for (const [o, g] of geoBackup) o.geometry = g; for (const [o, v] of vis) o.visible = v;
+    for (const [ic, arr] of colBackup) { ic.array.set(arr); ic.needsUpdate = true; } hidden.forEach((o, i) => o.visible = hv[i]); }
   const out = new Uint32Array(Ws * Hs); for (let y = 0; y < Hs; y++) { const sy = Hs - 1 - y; for (let x = 0; x < Ws; x++) { const i = (sy * Ws + x) * 4; out[y * Ws + x] = px[i] | (px[i + 1] << 8) | (px[i + 2] << 16); } }
   return out;
 }
@@ -1721,7 +1723,9 @@ async function runMatch() {
     // 8. report + side-by-side comparison at the user's ground resolution
     const cmp = $('mCmp'); const side = 220; cmp.width = side * 2; cmp.height = side; const cg = cmp.getContext('2d'); 
     const gp0 = groups.find(g => g.names.includes(r0.name)) || groups[0];
-    const simC = renderPlotAt(ref, best.g, gp0.canopy * CAL_ALT / Math.max(0.5, CAL_ALT - hBest), 0); { const g2 = simC.getContext('2d', { willReadFrequently: true }); const id = g2.getImageData(0, 0, 256, 256); await degrade(id.data, 256, 256, gp0.q); g2.putImageData(id, 0, 0); }
+    // comparison render: the plot object as it is now (by name), rebuilt for this exact stage; re-rendered once if it shows no plants
+    const refNow = plots.find(p => p.name === ref.name) || ref; const gCmp = gp0.canopy * CAL_ALT / Math.max(0.5, CAL_ALT - hBest);
+    let simC = null; for (let tr = 0; tr < 2; tr++) { refNow.dirty = true; simC = renderPlotAt(refNow, best.g, gCmp, 0); if (imgFeatures(simC).cover > 0.02 || (plotDay(refNow, best.g) || { bbch: 0 }).bbch < 12) break; await wait(60); } { const g2 = simC.getContext('2d', { willReadFrequently: true }); const id = g2.getImageData(0, 0, 256, 256); await degrade(id.data, 256, 256, gp0.q); g2.putImageData(id, 0, 0); }
     markAllDirty(); const sq = Math.min(r0.w, r0.h, 256); cg.drawImage(r0.img, (r0.w - sq) / 2, (r0.h - sq) / 2, sq, sq, 0, 0, side, side); cg.drawImage(simC, 0, 0, sq, sq, side, 0, side, side);
     const simF = imgFeatures(simC);
     const pct = (x) => Math.round(x * 100) + '%'; const rows = [['Ear-like bright spots', pct(med('ear')), pct(simF.ear)], ['Green cover', pct(med('cover')), pct(simF.cover)], ['Yellow / ripe', pct(med('yellow')), pct(simF.yellow)], ['Pale (ears, awns)', pct(med('pale')), pct(simF.pale)], ['Bare soil', pct(med('soil')), pct(simF.soil)], ['Deep shadow', pct(med('dark')), pct(simF.dark)]];
