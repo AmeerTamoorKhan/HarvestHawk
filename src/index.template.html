@@ -369,7 +369,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
        <div class="btns"><button class="btn" id="gwTrain" disabled>Train on GPU (gateway)</button><button class="btn ghost" id="gwStop" disabled>Stop training</button></div>
        <div class="btns"><button class="btn ghost" id="gwLoad" disabled>Load saved model</button><button class="btn ghost" id="gwRelease" disabled>Stop agent</button></div>
        <p class="note" role="status" id="gwTransfer"></p>
-       <p class="note">Preview limits: 2 GiB dataset ZIP, 512 MiB model, three jobs per session, 24-hour private storage. Export a ZIP for large capture sets. Managed CLI runtimes can be released with Release GPU; manually paired notebook runtimes must be released in Colab. Runtime replacement and training checkpoint resume are not yet supported.</p>
+       <p class="note">Preview limits: 8 GiB streamed dataset, 512 MiB model, three jobs per session, 24-hour private storage. Captures upload incrementally; no full in-memory ZIP required. Available Colab RAM/disk may limit training. Managed CLI runtimes can be released with Release GPU; manually paired notebook runtimes must be released in Colab. Runtime replacement and training checkpoint resume are not yet supported.</p>
       </div>
       <style>#gwPanel[hidden],#legacyGpu[hidden]{display:none!important}</style>
       <div class="rgbox" id="legacyGpu">

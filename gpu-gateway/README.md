@@ -53,13 +53,15 @@ The existing GPU_PROBE_TOKEN is unchanged.
   defaults to sessionStorage; opt-in remembers its session in localStorage on
   a trusted device. Production will need stronger user authentication,
   access controls and CSP/supply-chain review.
-- Single active job, up to three jobs per session, 2 GiB dataset, 512 MiB model.
+- Single active job, up to three jobs per session, 8 GiB dataset, 512 MiB model.
   The most recent job is visible; old artifacts expire with the session.
-  Captures packaged in-browser are limited to 512 MiB. ZIPs from disk can
-  be larger. A partially uploaded ZIP can resume when reselected; all stored
-  chunks are verified against the selected content. Capture packaging is
-  deterministic for the same records/order/time zone. Browser-memory limits
-  and large datasets need stress testing.
+  Captures are emitted as deterministic ZIP64 streams in 4 MiB chunks without
+  constructing a complete in-memory ZIP. ZIPs from disk are sliced directly.
+  A partially uploaded dataset can resume with identical content/order; older
+  interrupted capture ZIP jobs must be cancelled before using the new format.
+  Colab disk space is checked before download; expanded ZIP size is limited
+  to 12 GiB. U-Net still decodes images into RAM, so successful upload does not
+  guarantee a large training job fits. Large datasets need live stress testing.
 - Gateway connection retries use deadlines and jitter. Running training
   proceeds independently of browser connection, while the agent is alive.
   A Colab runtime that is destroyed cannot yet resume the optimizer or job.
@@ -137,7 +139,7 @@ individual code privately. List or disable accounts via the same script. Disabli
 blocks new allocations, not existing V2 artifact access; release active GPUs first.
 No Google sign-in to HarvestHawk yet; invite bearer credentials are the account
 authentication. No daily GPU-start limit. Limits: 20 invitations,
-3 jobs per session, 2 GiB dataset, 512 MiB model, 24-hour session artifact TTL.
+3 jobs per session, 8 GiB dataset, 512 MiB model, 24-hour session artifact TTL.
 These limits are not a hard billing cap. R2 usage is paid by the site owner.
 
 Researcher: install the official Colab CLI, authenticate your own Google account

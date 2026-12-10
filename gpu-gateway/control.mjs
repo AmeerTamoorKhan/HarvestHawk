@@ -45,7 +45,7 @@ function publicState(a){
   let state=online?snap.state:"offline",message=online?snap.message:a.deviceHash?"GPU helper offline; start the helper on your computer.":"No GPU helper connected. Generate a device code to set it up.";
   if(online&&c&&ACTIVE_CMD.has(c.status)){state=c.type==="start"?"starting":"releasing";message=(c.type==="start"?"Start GPU":"Release GPU")+" command "+c.status;}
   const session=a.session&&a.session.id===snap.sessionId&&a.session.expires>Date.now()?{id:a.session.id,owner:a.session.owner,expires:a.session.expires}:null;
-  return {account:a.id,label:a.label,disabled:!!a.disabled,deviceRegistered:!!a.deviceHash,helperOnline:online,lastSeen:a.lastSeen||null,state,message,runtime:snap.runtime,gpu:snap.gpu,session,command:c?{id:c.id,type:c.type,status:c.status}:null,limits:{maxDatasetGiB:2,maxJobs:3}};
+  return {account:a.id,label:a.label,disabled:!!a.disabled,deviceRegistered:!!a.deviceHash,helperOnline:online,lastSeen:a.lastSeen||null,state,message,runtime:snap.runtime,gpu:snap.gpu,session,command:c?{id:c.id,type:c.type,status:c.status}:null,limits:{maxDatasetGiB:8,maxJobs:3}};
 }
 
 export class GPUControl extends DurableObject {

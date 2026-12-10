@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 const CHUNK = 4 * 1024 * 1024;
-const MAX_DATASET = 2 * 1024 * 1024 * 1024;
+const MAX_DATASET = 8 * 1024 * 1024 * 1024;
 const MAX_MODEL = 512 * 1024 * 1024;
 const TTL = 24 * 60 * 60 * 1000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -90,7 +90,7 @@ export class GPUSession extends DurableObject {
         return json(v);
       }
       if(path==="/job"&&method==="POST"&&owner){
-        const b=await body(req);if(!UUID.test(b?.id||"")||!sizeOK(b.size,MAX_DATASET))fail(400,"Invalid job ID or dataset size (maximum 2 GiB)");
+        const b=await body(req);if(!UUID.test(b?.id||"")||!sizeOK(b.size,MAX_DATASET))fail(400,"Invalid job ID or dataset size (maximum 8 GiB)");
         const settings=validSettings(b.settings);
         return json(await this.change(t=>{
           if(t.released)fail(409,"Session released");

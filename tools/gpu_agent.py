@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import os
+import shutil
 from pathlib import Path
 import random
 import ssl
@@ -118,8 +119,8 @@ def verify_dataset(path):
                 raise ValueError("Unsafe or duplicate ZIP member")
             names.add(name)
             total += f.file_size
-            if f.file_size > 128 * 1024**2 or total > 4 * 1024**3 or len(names) > 50000:
-                raise ValueError("Dataset exceeds preview archive limits")
+            if f.file_size > 128 * 1024**2 or total > 12 * 1024**3 or len(names) > 50000:
+                raise ValueError("Dataset exceeds archive limits (128 MiB per member, 12 GiB expanded, 50,000 members)")
         pairs = [n for n in names if n.startswith("images/") and n.endswith(".png") and "instances/" + n[len("images/"):] in names]
         if not pairs:
             raise ValueError("No images/ and instances/ PNG pairs found")
@@ -186,7 +187,15 @@ class Runner:
         a = j["dataset"]
         if not a["complete"] or len(a["parts"]) != math.ceil(a["size"] / CHUNK):
             raise ValueError("Incomplete dataset manifest")
+        if not 0 < a["size"] <= 8 * 1024**3:
+            raise ValueError("Dataset exceeds 8 GiB transfer limit")
         temp = path.with_suffix(".part")
+        # A previous partial download is replaced, not appended.
+        if temp.exists():
+            temp.unlink()
+        free = shutil.disk_usage(path.parent).free
+        if free < a["size"] + 2 * 1024**3:
+            raise ValueError("Insufficient Colab disk space: need dataset size plus at least 2 GiB of scratch space; model preprocessing may require more")
         with temp.open("wb") as f:
             for i, expected in enumerate(a["parts"]):
                 if self.stop_event.is_set():

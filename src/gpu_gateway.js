@@ -139,25 +139,91 @@ function gwSettings(){
   const y=isYolo();
   return {model:T.model,label:S_.cls,size:T.yoloSize,width:+T.width,epochs:+T.epochs,batch:+T.batch,steps:Math.max(+T.maxSteps,300),crop:+T.crop,lr:+T.lr,aug:+T.aug,scale_jit:+T.scaleJit,ear_bias:+T.earBias,val:+T.valFrac,seed:+T.seed,scale:y?(+T.yoloScale||0):T.autoScale?0:+T.scale};
 }
+// Stored ZIP entries with data descriptors and ZIP64 central offsets.
+// Only one transfer chunk and one source slice are materialized at a time.
+// The plan contains metadata and Blob/File references, not image byte arrays.
+const gwMaxDataset=8*1024**3, gwMaxMember=128*1024**2, gwMaxEntries=50000;
+const gwCRC=Uint32Array.from({length:256},(_,i)=>{let c=i;for(let j=0;j<8;j++)c=c&1?0xedb88320^(c>>>1):c>>>1;return c>>>0;});
+function gwZipHeader(n,write){
+  const b=new Uint8Array(n),v=new DataView(b.buffer);
+  write((i,x)=>v.setUint16(i,x,true),(i,x)=>v.setUint32(i,x,true),(i,x)=>v.setBigUint64(i,BigInt(x),true));
+  return b;
+}
+function gwZipPlan(entries,limit=gwMaxDataset){
+  if(!entries.length||entries.length>gwMaxEntries)throw new Error("Dataset must contain 1–50000 ZIP entries");
+  let offset=0,centralSize=0;
+  const encoder=new TextEncoder(),names=new Set();
+  const files=entries.map(({name,blob})=>{
+    const filename=encoder.encode(name);
+    if(!filename.length||filename.length>65535||names.has(name)||!Number.isSafeInteger(blob.size)||blob.size<0||blob.size>gwMaxMember)throw new Error("Invalid or oversized dataset member: "+name);
+    names.add(name);
+    const f={filename,blob,offset,largeOffset:offset>=0xffffffff};
+    offset+=30+filename.length+blob.size+16;
+    centralSize+=46+filename.length+(f.largeOffset?12:0);
+    if(offset+centralSize+98>limit)throw new Error("Dataset exceeds the 8 GiB gateway limit. Split captures into smaller datasets.");
+    return f;
+  });
+  return {files,centralOffset:offset,centralSize,size:offset+centralSize+98};
+}
+async function* gwZipPieces(plan,cancel=()=>false){
+  const central=[];
+  for(const f of plan.files){
+    if(cancel())throw new Error("Upload cancelled");
+    const n=f.filename.length,size=f.blob.size;
+    yield gwZipHeader(30,(u16,u32)=>{u32(0,0x04034b50);u16(4,20);u16(6,8);u16(12,0x2821);u16(26,n);});
+    yield f.filename;
+    let crc=0xffffffff;
+    for(let i=0;i<size;i+=gwPart){
+      if(cancel())throw new Error("Upload cancelled");
+      const data=new Uint8Array(await f.blob.slice(i,Math.min(size,i+gwPart)).arrayBuffer());
+      if(data.length!==Math.min(gwPart,size-i))throw new Error("Capture changed or is no longer readable");
+      for(let j=0;j<data.length;j++)crc=gwCRC[(crc^data[j])&255]^(crc>>>8);
+      yield data;
+    }
+    crc=(crc^0xffffffff)>>>0;
+    yield gwZipHeader(16,(_,u32)=>{u32(0,0x08074b50);u32(4,crc);u32(8,size);u32(12,size);});
+    central.push(gwZipHeader(46,(u16,u32)=>{u32(0,0x02014b50);u16(4,45);u16(6,f.largeOffset?45:20);u16(8,8);u16(14,0x2821);u32(16,crc);u32(20,size);u32(24,size);u16(28,n);u16(30,f.largeOffset?12:0);u32(42,f.largeOffset?0xffffffff:f.offset);}),f.filename);
+    if(f.largeOffset)central.push(gwZipHeader(12,(u16,_,u64)=>{u16(0,1);u16(2,8);u64(4,f.offset);}));
+  }
+  for(const b of central){if(cancel())throw new Error("Upload cancelled");yield b;}
+  yield gwZipHeader(56,(u16,u32,u64)=>{u32(0,0x06064b50);u64(4,44);u16(12,45);u16(14,45);u64(24,plan.files.length);u64(32,plan.files.length);u64(40,plan.centralSize);u64(48,plan.centralOffset);});
+  yield gwZipHeader(20,(_,u32,u64)=>{u32(0,0x07064b50);u64(8,plan.centralOffset+plan.centralSize);u32(16,1);});
+  yield gwZipHeader(22,(u16,u32)=>{u32(0,0x06054b50);u16(8,0xffff);u16(10,0xffff);u32(12,0xffffffff);u32(16,0xffffffff);});
+}
+async function* gwChunks(pieces,chunkSize=gwPart){
+  let out=new Uint8Array(chunkSize),used=0;
+  for await(const b of pieces){
+    for(let p=0;p<b.length;){
+      const n=Math.min(chunkSize-used,b.length-p);out.set(b.subarray(p,p+n),used);used+=n;p+=n;
+      if(used===chunkSize){yield out.buffer;out=new Uint8Array(chunkSize);used=0;}
+    }
+  }
+  if(used)yield out.buffer.slice(0,used);
+}
+async function* gwFileChunks(blob){
+  for(let i=0;i<blob.size;i+=gwPart)yield await blob.slice(i,Math.min(blob.size,i+gwPart)).arrayBuffer();
+}
 async function gwDataset(){
-  if(S_.zipFile)return S_.zipFile;
-  if(!HH.dataset.length)throw new Error("Load a dataset ZIP or create simulator captures first.");
+  if(S_.zipFile){const blob=S_.zipFile;return {size:blob.size,chunks:()=>gwFileChunks(blob)};}
   if(HH.storeReady&&HH.storeReady())await HH.storeReady();
-  if(!window.JSZip)throw new Error("ZIP library not loaded");
-  const zip=new window.JSZip(),names=new Set(),records=HH.dataset.slice();
+  if(!HH.dataset.length)throw new Error("Load a dataset ZIP or create simulator captures first.");
+  const names=new Set(),records=HH.dataset.slice(),entries=[];
+  if(records.length*3>gwMaxEntries)throw new Error("Too many captures for one dataset; split the capture set.");
   let n=0,total=0;
   for(const r of records){
     if(GW.cancel)throw new Error("Upload cancelled");
-    const p=await HH.recParts(r);if(!p)throw new Error("A capture is missing its data. Export a complete dataset ZIP or regenerate it.");
+    const p=await HH.recParts(r);if(!p)throw new Error("A capture is missing its data. Restore a complete dataset or regenerate it.");
     let base=String(r.name||"capture").replace(/[^A-Za-z0-9_.-]/g,"_"),name=base;
     for(let k=2;names.has(name);k++)name=base+"_"+k;
     names.add(name);
-    const opts={date:new Date(2000,0,1,0,0,0),createFolders:false};zip.file("images/"+name+".png",p.rgb,opts);zip.file("instances/"+name+".png",p.ins,opts);zip.file("meta/"+name+".json",JSON.stringify(r.meta||{}),opts);
-    total+=p.rgb.size+p.ins.size;
-    if(total>512*1024*1024)throw new Error("Capture set exceeds the 512 MiB browser packaging limit. Export the dataset as a ZIP and select it instead.");
-    status("gwTransfer","Packing captures "+(++n)+"/"+records.length);
+    const meta=new Blob([JSON.stringify(r.meta||{})]);
+    entries.push({name:"images/"+name+".png",blob:p.rgb},{name:"instances/"+name+".png",blob:p.ins},{name:"meta/"+name+".json",blob:meta});
+    total+=p.rgb.size+p.ins.size+meta.size;
+    if(total>gwMaxDataset)throw new Error("Dataset exceeds the 8 GiB gateway limit. Split the captures.");
+    if(++n%16===0||n===records.length)status("gwTransfer","Preparing capture manifest "+n+"/"+records.length);
   }
-  return await zip.generateAsync({type:"blob",compression:"STORE"});
+  const plan=gwZipPlan(entries);
+  return {size:plan.size,chunks:()=>gwChunks(gwZipPieces(plan,()=>GW.cancel))};
 }
 async function gwTrain(){
   if(GW.localBusy||!GW.session||(!GW.ownsBusy&&S_.busy))return;
@@ -170,21 +236,25 @@ async function gwTrain(){
     if(GW.cancel||GW.session?.id!==sess.id) return;
     const blob=await gwDataset();
     if(GW.cancel)throw new Error("Upload cancelled");
-    if(!blob.size||blob.size>2*1024**3)throw new Error("Dataset must be between 1 byte and 2 GiB");
+    if(!blob.size||blob.size>gwMaxDataset)throw new Error("Dataset must be between 1 byte and 8 GiB");
     let job=s.job?.state==="uploading"?s.job:null;
     if(job&&job.dataset.size!==blob.size)throw new Error("The selected dataset differs from the interrupted upload. Stop the old job before creating another.");
     if(!job)job=await gwRequest("/job",{method:"POST",json:{id:crypto.randomUUID(),size:blob.size,settings},session:sess});
     const chunks=Math.ceil(blob.size/gwPart);
-    for(let i=0;i<chunks;i++){
+    let i=0;
+    for await(const data of blob.chunks()){
       if(GW.cancel)throw new Error("Upload cancelled");
-      const data=await blob.slice(i*gwPart,Math.min(blob.size,(i+1)*gwPart)).arrayBuffer(),hash=await gwHash(data);
+      if(i>=chunks||data.byteLength!==Math.min(gwPart,blob.size-i*gwPart))throw new Error("Dataset stream size changed");
+      const hash=await gwHash(data);
       if(i<job.dataset.parts.length){
         if(job.dataset.parts[i]!==hash)throw new Error("Dataset content changed at chunk "+i+". Stop this job and start again with the correct file.");
       }else{
         await gwRequest("/dataset/"+i,{method:"PUT",raw:data,headers:{"X-HH-Job":job.id,"X-HH-SHA256":hash},session:sess});
       }
       status("gwTransfer","Verified dataset "+(i+1)+"/"+chunks+" chunks · "+Math.round(Math.min(blob.size,(i+1)*gwPart)/1048576)+" MiB");
+      i++;
     }
+    if(i!==chunks)throw new Error("Incomplete dataset stream");
     if(GW.cancel)throw new Error("Upload cancelled");
     await gwRequest("/dataset/commit",{method:"POST",json:{job:job.id},session:sess});
     await gwRefresh();status("gwTransfer","Dataset committed. GPU agent will claim the training job.");

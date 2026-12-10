@@ -103,7 +103,7 @@ test("old exhausted accounts immediately regain access without re-enrollment",as
   const {storage,req,data,invite}=fixture(),a=await invite("owner","1".repeat(64)),b=await invite("other","2".repeat(64));
   let rec=await storage.get("account:"+a.id);rec.starts=Array.from({length:20},()=>Date.now()-10000);rec.startLimit=2;await storage.put("account:"+a.id,rec);
   const old=await data("/state","GET",a.accessCode);
-  assert.equal(old.quota,undefined);assert.equal(old.limits.maxDatasetGiB,2);
+  assert.equal(old.quota,undefined);assert.equal(old.limits.maxDatasetGiB,8);
   await data("/poll","POST",a.device,{snapshot:OFF});
   await data("/command","POST",a.accessCode,{id:randomUUID(),type:"start",gpu:"T4"},202);
   rec=await storage.get("account:"+a.id);assert.equal(rec.starts,undefined);assert.equal(rec.startLimit,undefined);
