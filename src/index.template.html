@@ -61,6 +61,20 @@ section.doc code{background:var(--panel2);padding:1px 5px;border-radius:4px;font
 @media (max-width:860px){.steps{grid-template-columns:1fr}.docgrid{grid-template-columns:1fr}#docNav{position:static;display:flex;flex-wrap:wrap;max-height:none}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
+<style>
+/* HarvestHawk application dialogs */
+#hhConfirmDialog{box-sizing:border-box;width:min(440px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;margin:auto;padding:0;border:1px solid var(--line);border-radius:16px;background:var(--panel);color:var(--ink);box-shadow:0 20px 70px #0009}
+#hhConfirmDialog::backdrop{background:rgba(10,9,7,.72);backdrop-filter:blur(3px)}
+#hhConfirmDialog form{margin:0;padding:24px;display:grid;gap:14px}
+#hhConfirmDialog .hh-dialog-kicker{display:flex;align-items:center;gap:8px;color:var(--straw);font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+#hhConfirmDialog .hh-dialog-kicker svg{width:18px;height:18px;flex:none}
+#hhConfirmDialog h2{margin:0;font-size:21px;line-height:1.3;letter-spacing:-.02em}
+#hhConfirmDialog p{margin:0;color:var(--mute);font-size:14px;line-height:1.6;overflow-wrap:anywhere}
+#hhConfirmDialog .hh-dialog-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:9px;margin-top:8px}
+#hhConfirmDialog .hh-dialog-actions .btn{min-width:100px}
+#hhConfirmDialog .hh-destructive{background:var(--warn);color:#1b1610}
+@media(max-width:420px){#hhConfirmDialog form{padding:18px}#hhConfirmDialog .hh-dialog-actions .btn{flex:1;min-width:0}}
+</style>
 </head>
 <body data-tab="sim">
 <style>
@@ -436,6 +450,17 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
 <script type="text/plain" id="hhWorkerSrc">
 /*WORKER*/
 </script>
+<dialog id="hhConfirmDialog" aria-labelledby="hhConfirmTitle" aria-describedby="hhConfirmMessage">
+  <form method="dialog">
+    <div class="hh-dialog-kicker"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3 2.8 19a1.3 1.3 0 0 0 1.1 2h16.2a1.3 1.3 0 0 0 1.1-2L12 3Z"/><path d="M12 9v5m0 3v.5"/></svg>HarvestHawk</div>
+    <h2 id="hhConfirmTitle">Confirm action</h2>
+    <p id="hhConfirmMessage"></p>
+    <div class="hh-dialog-actions">
+      <button class="btn ghost" id="hhConfirmCancel" type="submit" value="cancel" autofocus>Cancel</button>
+      <button class="btn" id="hhConfirmAccept" type="submit" value="accept">Continue</button>
+    </div>
+  </form>
+</dialog>
 <script type="module">
 /*TRAIN*/
 </script>

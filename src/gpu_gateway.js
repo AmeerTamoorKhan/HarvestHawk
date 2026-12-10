@@ -165,7 +165,8 @@ async function gwTrain(){
     const sess=GW.session, settings=gwSettings();
     const s=await gwRefresh();if(!s||s.released)throw new Error("Session is unavailable");
     if(gwActive(s.job)&&s.job.state!=="uploading")throw new Error("A job is already active");
-    if(s.job?.model?.complete&&!confirm("Start a new job? Download the previous model first if you need it."))return;
+    if(s.job?.model?.complete&&!(await hhConfirm({title:"Start a new training job?",message:"Download the previous model first if you need it. Starting a new job replaces the model shown for this session.",action:"Start training"})))return;
+    if(GW.cancel||GW.session?.id!==sess.id) return;
     const blob=await gwDataset();
     if(GW.cancel)throw new Error("Upload cancelled");
     if(!blob.size||blob.size>2*1024**3)throw new Error("Dataset must be between 1 byte and 2 GiB");
@@ -191,7 +192,9 @@ async function gwTrain(){
 }
 async function gwStop(release=false){
   if(!GW.session)return;
-  if(release&&!confirm("Stop the agent? Running training will receive a cooperative stop request. Release the Colab runtime separately."))return;
+  const sessionId=GW.session.id;
+  if(release&&!(await hhConfirm({title:"Stop GPU agent?",message:"Running training will receive a cooperative stop request. Release the Colab runtime separately.",action:"Stop agent",danger:true})))return;
+  if(GW.session?.id!==sessionId)return;
   GW.cancel=true;
   try{
     if(release)await gwRequest("/release",{method:"POST",json:{}});
@@ -312,14 +315,19 @@ async function ghAuthorize(){
 }
 async function ghStart(){
   if(GH.busy||GW.localBusy||gwActive(GW.state?.job))return;
-  if(GW.state?.job?.model?.complete&&!confirm("Start a new GPU session? Download the previous model first if you need it."))return;
+  const priorSession=GW.session?.id, priorJob=GW.state?.job?.id, gpu=$("ghGpu").value;
+  if(GW.state?.job?.model?.complete&&!(await hhConfirm({title:"Start a new GPU session?",message:"Download the previous model first if you need it. A new GPU session will replace the active connection.",action:"Start "+gpu+" GPU"})))return;
+  if(!GH.key||!GH.state||!["off","released"].includes(GH.state.state)||GH.busy||GW.localBusy||gwActive(GW.state?.job)||GW.session?.id!==priorSession||GW.state?.job?.id!==priorJob)return;
   GH.busy=true;GH.adopt=true;ghPaint();
-  try{GH.state=await ghRequest("/start","POST",{gpu:$("ghGpu").value});ghPaint();ghPoll();}
+  try{GH.state=await ghRequest("/start","POST",{gpu});ghPaint();ghPoll();}
   catch(e){GH.adopt=false;status("ghInfo","Start failed: "+e.message);}
   finally{GH.busy=false;ghPaint();}
 }
 async function ghRelease(){
-  if(GH.busy||!confirm("Release the managed Colab GPU? Any active job receives a cooperative stop request first."))return;
+  if(GH.busy||!GH.key||!GH.state)return;
+  const runtime=GH.state.runtime, sessionId=GH.state.session?.id;
+  if(!(await hhConfirm({title:"Release Colab GPU?",message:"Any active training job receives a cooperative stop request before the managed runtime is released.",action:"Release GPU",danger:true})))return;
+  if(GH.busy||!GH.key||!GH.state||GH.state.runtime!==runtime||GH.state.session?.id!==sessionId||!["starting","ready","recovered","releasing","release_pending","error"].includes(GH.state.state))return;
   GH.busy=true;ghPaint();
   try{GH.state=await ghRequest("/release","POST",{});ghPaint();}
   catch(e){status("ghInfo","Release request failed: "+e.message);}
@@ -328,7 +336,13 @@ async function ghRelease(){
 function ghBind(){
   $("ghAuth").onclick=ghAuthorize;
   $("ghStart").onclick=ghStart;$("ghRelease").onclick=ghRelease;
-  $("ghConnect").onclick=async()=>{if(GW.session?.id!==GH.state?.session?.id&&GW.state?.job?.model?.complete&&!confirm("Switch GPU session? Download the previous model first if you need it."))return;try{await ghAdopt(GH.state);ghPaint();}catch(e){status("ghInfo","Reconnect failed: "+e.message);}};
+  $("ghConnect").onclick=async()=>{
+    const target=GH.state?.session?.id, prior=GW.session?.id, job=GW.state?.job?.id;
+    if(!target)return;
+    if(prior!==target&&GW.state?.job?.model?.complete&&!(await hhConfirm({title:"Switch GPU session?",message:"Download the previous model first if you need it. HarvestHawk will reconnect to the managed GPU.",action:"Switch session"})))return;
+    if(GH.state?.session?.id!==target||GW.session?.id!==prior||GW.state?.job?.id!==job||GH.busy)return;
+    try{await ghAdopt(GH.state);ghPaint();}catch(e){status("ghInfo","Reconnect failed: "+e.message);}
+  };
   $("ghForget").onclick=()=>{GH.key=null;GH.state=null;GH.adopt=false;try{localStorage.removeItem(GH_KEY);}catch{}ghPaint();status("ghInfo","Local helper authorization forgotten.");};
   try{GH.key=localStorage.getItem(GH_KEY);}catch{}
   ghPaint();if(GH.key)ghPoll();
@@ -341,8 +355,10 @@ function gwBind(){
   $("gwRemember").onchange=()=>{if(GW.session)gwSaveSession(GW.session);};
   $("gwTrain").onclick=gwTrain;$("gwStop").onclick=()=>gwStop(false);$("gwRelease").onclick=()=>GH.state?.session?.id===GW.session?.id&&GH.state?.runtime?ghRelease():gwStop(true);
   $("gwLoad").onclick=()=>gwLoadModel().catch(()=>{});
-  $("gwForget").onclick=()=>{
-    if(gwActive(GW.state?.job)&&!confirm("Forget this connection? Training may continue on the GPU."))return;
+  $("gwForget").onclick=async()=>{
+    const sessionId=GW.session?.id, job=GW.state?.job?.id;
+    if(gwActive(GW.state?.job)&&!(await hhConfirm({title:"Forget GPU connection?",message:"Training may continue on the GPU. Forgetting this connection does not release the runtime.",action:"Forget connection",danger:true})))return;
+    if(GW.localBusy||GW.session?.id!==sessionId||GW.state?.job?.id!==job)return;
     GW.session=null;GW.state=null;gwSaveSession(null);gwPaint();status("gwTransfer","");
   };
   GW.session=gwReadSession();

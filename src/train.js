@@ -484,8 +484,38 @@ async function agPoll() {
   }
   AG.polling = false; agUI();
 }
+// Application-owned confirmation dialog. No blocking browser prompts.
+let hhConfirmPending = false;
+function hhConfirm({title,message,action="Continue",danger=false}){
+  if(hhConfirmPending)return Promise.resolve(false);
+  const dialog=document.getElementById("hhConfirmDialog");
+  const heading=document.getElementById("hhConfirmTitle");
+  const detail=document.getElementById("hhConfirmMessage");
+  const accept=document.getElementById("hhConfirmAccept");
+  const cancel=document.getElementById("hhConfirmCancel");
+  if(!dialog||typeof dialog.showModal!=="function")return Promise.resolve(false);
+  hhConfirmPending=true;
+  const previous=document.activeElement;
+  heading.textContent=title;detail.textContent=message;
+  accept.textContent=action;accept.classList.toggle("hh-destructive",danger);
+  dialog.returnValue="cancel";
+  return new Promise(resolve=>{
+    const finish=()=>{
+      dialog.removeEventListener("close",finish);
+      hhConfirmPending=false;
+      if(previous?.isConnected&&!previous.disabled)previous.focus({preventScroll:true});
+      resolve(dialog.returnValue==="accept");
+    };
+    dialog.addEventListener("close",finish);
+    try{dialog.showModal();cancel.focus({preventScroll:true});}
+    catch(e){dialog.returnValue="cancel";finish();console.error("Could not open HarvestHawk confirmation dialog",e);}
+  });
+}
+
 async function agStop() {
-  if (RG.polling && !confirm('Training is running on the GPU. Release it anyway? The model will be lost.')) return;
+  const runtime=RG.url;
+  if (RG.polling && !(await hhConfirm({title:"Release GPU?",message:"Training is running on the GPU. Releasing it now may lose the unsaved model.",action:"Release GPU",danger:true}))) return;
+  if(RG.url!==runtime||$('agStop').disabled)return;
   status('rgInfo', 'Releasing the GPU…'); $('agStop').disabled = true; AG.polling = false;
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 60000);
   try { const r = await fetch(AGENT + '/down', { method: 'POST', signal: ctl.signal }); const j = await r.json().catch(() => ({}));

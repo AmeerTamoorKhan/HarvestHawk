@@ -61,6 +61,20 @@ section.doc code{background:var(--panel2);padding:1px 5px;border-radius:4px;font
 @media (max-width:860px){.steps{grid-template-columns:1fr}.docgrid{grid-template-columns:1fr}#docNav{position:static;display:flex;flex-wrap:wrap;max-height:none}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
+<style>
+/* HarvestHawk application dialogs */
+#hhConfirmDialog{box-sizing:border-box;width:min(440px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;margin:auto;padding:0;border:1px solid var(--line);border-radius:16px;background:var(--panel);color:var(--ink);box-shadow:0 20px 70px #0009}
+#hhConfirmDialog::backdrop{background:rgba(10,9,7,.72);backdrop-filter:blur(3px)}
+#hhConfirmDialog form{margin:0;padding:24px;display:grid;gap:14px}
+#hhConfirmDialog .hh-dialog-kicker{display:flex;align-items:center;gap:8px;color:var(--straw);font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+#hhConfirmDialog .hh-dialog-kicker svg{width:18px;height:18px;flex:none}
+#hhConfirmDialog h2{margin:0;font-size:21px;line-height:1.3;letter-spacing:-.02em}
+#hhConfirmDialog p{margin:0;color:var(--mute);font-size:14px;line-height:1.6;overflow-wrap:anywhere}
+#hhConfirmDialog .hh-dialog-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:9px;margin-top:8px}
+#hhConfirmDialog .hh-dialog-actions .btn{min-width:100px}
+#hhConfirmDialog .hh-destructive{background:var(--warn);color:#1b1610}
+@media(max-width:420px){#hhConfirmDialog form{padding:18px}#hhConfirmDialog .hh-dialog-actions .btn{flex:1;min-width:0}}
+</style>
 </head>
 <body data-tab="sim">
 <style>
@@ -3360,6 +3374,17 @@ self.onmessage = async (e) => {
 };
 
 </script>
+<dialog id="hhConfirmDialog" aria-labelledby="hhConfirmTitle" aria-describedby="hhConfirmMessage">
+  <form method="dialog">
+    <div class="hh-dialog-kicker"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3 2.8 19a1.3 1.3 0 0 0 1.1 2h16.2a1.3 1.3 0 0 0 1.1-2L12 3Z"/><path d="M12 9v5m0 3v.5"/></svg>HarvestHawk</div>
+    <h2 id="hhConfirmTitle">Confirm action</h2>
+    <p id="hhConfirmMessage"></p>
+    <div class="hh-dialog-actions">
+      <button class="btn ghost" id="hhConfirmCancel" type="submit" value="cancel" autofocus>Cancel</button>
+      <button class="btn" id="hhConfirmAccept" type="submit" value="accept">Continue</button>
+    </div>
+  </form>
+</dialog>
 <script type="module">
 // HarvestHawk — in-browser training and testing of a CPU-friendly ear instance-segmentation model.
 // Model: lightweight U-Net (depthwise-separable) predicting 2 maps: ear foreground and ear boundary.
@@ -3896,8 +3921,38 @@ async function agPoll() {
   }
   AG.polling = false; agUI();
 }
+// Application-owned confirmation dialog. No blocking browser prompts.
+let hhConfirmPending = false;
+function hhConfirm({title,message,action="Continue",danger=false}){
+  if(hhConfirmPending)return Promise.resolve(false);
+  const dialog=document.getElementById("hhConfirmDialog");
+  const heading=document.getElementById("hhConfirmTitle");
+  const detail=document.getElementById("hhConfirmMessage");
+  const accept=document.getElementById("hhConfirmAccept");
+  const cancel=document.getElementById("hhConfirmCancel");
+  if(!dialog||typeof dialog.showModal!=="function")return Promise.resolve(false);
+  hhConfirmPending=true;
+  const previous=document.activeElement;
+  heading.textContent=title;detail.textContent=message;
+  accept.textContent=action;accept.classList.toggle("hh-destructive",danger);
+  dialog.returnValue="cancel";
+  return new Promise(resolve=>{
+    const finish=()=>{
+      dialog.removeEventListener("close",finish);
+      hhConfirmPending=false;
+      if(previous?.isConnected&&!previous.disabled)previous.focus({preventScroll:true});
+      resolve(dialog.returnValue==="accept");
+    };
+    dialog.addEventListener("close",finish);
+    try{dialog.showModal();cancel.focus({preventScroll:true});}
+    catch(e){dialog.returnValue="cancel";finish();console.error("Could not open HarvestHawk confirmation dialog",e);}
+  });
+}
+
 async function agStop() {
-  if (RG.polling && !confirm('Training is running on the GPU. Release it anyway? The model will be lost.')) return;
+  const runtime=RG.url;
+  if (RG.polling && !(await hhConfirm({title:"Release GPU?",message:"Training is running on the GPU. Releasing it now may lose the unsaved model.",action:"Release GPU",danger:true}))) return;
+  if(RG.url!==runtime||$('agStop').disabled)return;
   status('rgInfo', 'Releasing the GPU…'); $('agStop').disabled = true; AG.polling = false;
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 60000);
   try { const r = await fetch(AGENT + '/down', { method: 'POST', signal: ctl.signal }); const j = await r.json().catch(() => ({}));
@@ -4275,7 +4330,8 @@ async function gwTrain(){
     const sess=GW.session, settings=gwSettings();
     const s=await gwRefresh();if(!s||s.released)throw new Error("Session is unavailable");
     if(gwActive(s.job)&&s.job.state!=="uploading")throw new Error("A job is already active");
-    if(s.job?.model?.complete&&!confirm("Start a new job? Download the previous model first if you need it."))return;
+    if(s.job?.model?.complete&&!(await hhConfirm({title:"Start a new training job?",message:"Download the previous model first if you need it. Starting a new job replaces the model shown for this session.",action:"Start training"})))return;
+    if(GW.cancel||GW.session?.id!==sess.id) return;
     const blob=await gwDataset();
     if(GW.cancel)throw new Error("Upload cancelled");
     if(!blob.size||blob.size>2*1024**3)throw new Error("Dataset must be between 1 byte and 2 GiB");
@@ -4301,7 +4357,9 @@ async function gwTrain(){
 }
 async function gwStop(release=false){
   if(!GW.session)return;
-  if(release&&!confirm("Stop the agent? Running training will receive a cooperative stop request. Release the Colab runtime separately."))return;
+  const sessionId=GW.session.id;
+  if(release&&!(await hhConfirm({title:"Stop GPU agent?",message:"Running training will receive a cooperative stop request. Release the Colab runtime separately.",action:"Stop agent",danger:true})))return;
+  if(GW.session?.id!==sessionId)return;
   GW.cancel=true;
   try{
     if(release)await gwRequest("/release",{method:"POST",json:{}});
@@ -4422,14 +4480,19 @@ async function ghAuthorize(){
 }
 async function ghStart(){
   if(GH.busy||GW.localBusy||gwActive(GW.state?.job))return;
-  if(GW.state?.job?.model?.complete&&!confirm("Start a new GPU session? Download the previous model first if you need it."))return;
+  const priorSession=GW.session?.id, priorJob=GW.state?.job?.id, gpu=$("ghGpu").value;
+  if(GW.state?.job?.model?.complete&&!(await hhConfirm({title:"Start a new GPU session?",message:"Download the previous model first if you need it. A new GPU session will replace the active connection.",action:"Start "+gpu+" GPU"})))return;
+  if(!GH.key||!GH.state||!["off","released"].includes(GH.state.state)||GH.busy||GW.localBusy||gwActive(GW.state?.job)||GW.session?.id!==priorSession||GW.state?.job?.id!==priorJob)return;
   GH.busy=true;GH.adopt=true;ghPaint();
-  try{GH.state=await ghRequest("/start","POST",{gpu:$("ghGpu").value});ghPaint();ghPoll();}
+  try{GH.state=await ghRequest("/start","POST",{gpu});ghPaint();ghPoll();}
   catch(e){GH.adopt=false;status("ghInfo","Start failed: "+e.message);}
   finally{GH.busy=false;ghPaint();}
 }
 async function ghRelease(){
-  if(GH.busy||!confirm("Release the managed Colab GPU? Any active job receives a cooperative stop request first."))return;
+  if(GH.busy||!GH.key||!GH.state)return;
+  const runtime=GH.state.runtime, sessionId=GH.state.session?.id;
+  if(!(await hhConfirm({title:"Release Colab GPU?",message:"Any active training job receives a cooperative stop request before the managed runtime is released.",action:"Release GPU",danger:true})))return;
+  if(GH.busy||!GH.key||!GH.state||GH.state.runtime!==runtime||GH.state.session?.id!==sessionId||!["starting","ready","recovered","releasing","release_pending","error"].includes(GH.state.state))return;
   GH.busy=true;ghPaint();
   try{GH.state=await ghRequest("/release","POST",{});ghPaint();}
   catch(e){status("ghInfo","Release request failed: "+e.message);}
@@ -4438,7 +4501,13 @@ async function ghRelease(){
 function ghBind(){
   $("ghAuth").onclick=ghAuthorize;
   $("ghStart").onclick=ghStart;$("ghRelease").onclick=ghRelease;
-  $("ghConnect").onclick=async()=>{if(GW.session?.id!==GH.state?.session?.id&&GW.state?.job?.model?.complete&&!confirm("Switch GPU session? Download the previous model first if you need it."))return;try{await ghAdopt(GH.state);ghPaint();}catch(e){status("ghInfo","Reconnect failed: "+e.message);}};
+  $("ghConnect").onclick=async()=>{
+    const target=GH.state?.session?.id, prior=GW.session?.id, job=GW.state?.job?.id;
+    if(!target)return;
+    if(prior!==target&&GW.state?.job?.model?.complete&&!(await hhConfirm({title:"Switch GPU session?",message:"Download the previous model first if you need it. HarvestHawk will reconnect to the managed GPU.",action:"Switch session"})))return;
+    if(GH.state?.session?.id!==target||GW.session?.id!==prior||GW.state?.job?.id!==job||GH.busy)return;
+    try{await ghAdopt(GH.state);ghPaint();}catch(e){status("ghInfo","Reconnect failed: "+e.message);}
+  };
   $("ghForget").onclick=()=>{GH.key=null;GH.state=null;GH.adopt=false;try{localStorage.removeItem(GH_KEY);}catch{}ghPaint();status("ghInfo","Local helper authorization forgotten.");};
   try{GH.key=localStorage.getItem(GH_KEY);}catch{}
   ghPaint();if(GH.key)ghPoll();
@@ -4451,8 +4520,10 @@ function gwBind(){
   $("gwRemember").onchange=()=>{if(GW.session)gwSaveSession(GW.session);};
   $("gwTrain").onclick=gwTrain;$("gwStop").onclick=()=>gwStop(false);$("gwRelease").onclick=()=>GH.state?.session?.id===GW.session?.id&&GH.state?.runtime?ghRelease():gwStop(true);
   $("gwLoad").onclick=()=>gwLoadModel().catch(()=>{});
-  $("gwForget").onclick=()=>{
-    if(gwActive(GW.state?.job)&&!confirm("Forget this connection? Training may continue on the GPU."))return;
+  $("gwForget").onclick=async()=>{
+    const sessionId=GW.session?.id, job=GW.state?.job?.id;
+    if(gwActive(GW.state?.job)&&!(await hhConfirm({title:"Forget GPU connection?",message:"Training may continue on the GPU. Forgetting this connection does not release the runtime.",action:"Forget connection",danger:true})))return;
+    if(GW.localBusy||GW.session?.id!==sessionId||GW.state?.job?.id!==job)return;
     GW.session=null;GW.state=null;gwSaveSession(null);gwPaint();status("gwTransfer","");
   };
   GW.session=gwReadSession();
