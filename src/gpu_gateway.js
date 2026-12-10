@@ -287,17 +287,13 @@ async function ghRequest(path,method="GET",body){
 }
 function ghPaint(){
   const s=GH.state, active=gwActive(GW.state?.job), owned=s?.session?.id===GW.session?.id;
-  $("ghStart").disabled=!GH.key||!s||GH.busy||GW.localBusy||active||s.disabled||!["off","released"].includes(s.state)||(GH.mode==="cloud"&&(!s.helperOnline||s.quota?.startsUsed>=s.quota?.startsLimit));
+  $("ghStart").disabled=!GH.key||!s||GH.busy||GW.localBusy||active||s.disabled||!["off","released"].includes(s.state)||(GH.mode==="cloud"&&!s.helperOnline);
   $("ghRelease").disabled=!GH.key||!s||GH.busy||!["starting","ready","recovered","releasing","release_pending","error"].includes(s.state)||(!s.runtime&&s.state!=="starting");
   $("ghConnect").disabled=!GH.key||!s?.session||GH.busy||GW.localBusy||(!owned&&active)||s.session.expires<=Date.now();
   $("ghDevice").hidden=GH.mode!=="cloud";$("ghDevice").disabled=!GH.key||!s||s.disabled||s.deviceRegistered||GH.busy;
   $("ghMode").disabled=GH.busy||GW.localBusy||active;
   $("ghAuth").disabled=GH.busy||!!GH.key;
-  if(s){
-    const exhausted=s.quota&&s.quota.startsUsed>=s.quota.startsLimit;
-    const when=s.quota?.nextStartAt?new Date(s.quota.nextStartAt).toLocaleString():null;
-    status("ghInfo",s.message+(s.runtime?" · "+s.runtime:"")+(s.quota?" · "+s.quota.startsUsed+"/"+s.quota.startsLimit+" attempts / 24 h":"")+(exhausted?" · HarvestHawk limit reached. "+(when?"Next slot: "+when+". ":"")+"Contact the administrator for a higher allowance.":""));
-  }
+  if(s)status("ghInfo",s.message+(s.runtime&&s.state!=="released"?" · "+s.runtime:""));
 }
 async function ghAdopt(s){
   if(!s?.session||s.session.expires<=Date.now()||GW.localBusy||S_.testing||S_.modelLoading||(!GW.ownsBusy&&S_.busy))return false;

@@ -136,7 +136,7 @@ access code; enter the administrator secret only in the terminal prompt. Share t
 individual code privately. List or disable accounts via the same script. Disabling
 blocks new allocations, not existing V2 artifact access; release active GPUs first.
 No Google sign-in to HarvestHawk yet; invite bearer credentials are the account
-authentication. Limit: 20 invitations, 2 starts per account per rolling 24h,
+authentication. No daily GPU-start limit. Limits: 20 invitations,
 3 jobs per session, 2 GiB dataset, 512 MiB model, 24-hour session artifact TTL.
 These limits are not a hard billing cap. R2 usage is paid by the site owner.
 

@@ -63,7 +63,7 @@ test("roles, enrollment, session isolation and duplicate GPU commands",async()=>
   assert.equal((await req("/poll","POST",b.device,{snapshot:ready})).status,409);
   await data("/poll","POST",a.device,{snapshot:ready});
   const s=await data("/state","GET",a.accessCode);
-  assert.equal(s.session.owner,first.owner);assert.equal(s.quota.startsUsed,1);
+  assert.equal(s.session.owner,first.owner);assert.equal(s.quota,undefined);
   assert.equal("agent" in s.session,false);
   assert.equal((await data("/state","GET",b.accessCode)).session,null);
   const list=await data("/admin/accounts","GET",ADMIN);
@@ -72,7 +72,7 @@ test("roles, enrollment, session isolation and duplicate GPU commands",async()=>
   await data("/poll","POST",a.device,{snapshot:{...ready,state:"released"}});
   assert.equal((await req("/command","POST",a.accessCode,{...cmd,id:randomUUID()})).status,403);
 });
-test("expired commands and rolling allocation quota",async()=>{
+test("expired commands are rejected but sequential starts have no daily cap",async()=>{
   const {storage,req,data,invite}=fixture(),a=await invite("quota","e".repeat(64));
   await data("/poll","POST",a.device,{snapshot:OFF});
   const expired={id:randomUUID(),type:"start",gpu:"T4"};
@@ -82,7 +82,7 @@ test("expired commands and rolling allocation quota",async()=>{
   assert.equal((await req("/provision","POST",a.device,{command:expired.id})).status,409);
   assert.equal((await data("/poll","POST",a.device,{snapshot:OFF})).command,null);
   let snapshot=OFF;
-  for(let i=0;i<2;i++){
+  for(let i=0;i<25;i++){
     const c={id:randomUUID(),type:"start",gpu:"L4"};
     await data("/command","POST",a.accessCode,c,202);
     await data("/poll","POST",a.device,{snapshot});
@@ -91,7 +91,7 @@ test("expired commands and rolling allocation quota",async()=>{
     snapshot={...OFF,state:"released",sessionId:p.id};
     await data("/poll","POST",a.device,{snapshot});
   }
-  assert.equal((await req("/command","POST",a.accessCode,{id:randomUUID(),type:"start",gpu:"L4"})).status,429);
+  await data("/command","POST",a.accessCode,{id:randomUUID(),type:"start",gpu:"L4"},202);
 });
 test("V3 disabled by default",async()=>{
   const {env,req}=fixture();delete env.GPU_V3_ADMIN_TOKEN;
@@ -99,16 +99,14 @@ test("V3 disabled by default",async()=>{
   assert.equal((await req("/state")).status,503);
 });
 
-test("administrator can adjust one account's allowance without resetting usage or other accounts",async()=>{
+test("old exhausted accounts immediately regain access without re-enrollment",async()=>{
   const {storage,req,data,invite}=fixture(),a=await invite("owner","1".repeat(64)),b=await invite("other","2".repeat(64));
-  let rec=await storage.get("account:"+a.id);rec.starts=[Date.now()-10000,Date.now()-5000];await storage.put("account:"+a.id,rec);
+  let rec=await storage.get("account:"+a.id);rec.starts=Array.from({length:20},()=>Date.now()-10000);rec.startLimit=2;await storage.put("account:"+a.id,rec);
   const old=await data("/state","GET",a.accessCode);
-  assert.equal(old.quota.startsLimit,2);assert.ok(old.quota.nextStartAt>Date.now());
-  assert.equal((await req("/admin/quota","POST",a.accessCode,{id:a.id,limit:10})).status,401);
-  assert.equal((await req("/admin/quota","POST",ADMIN,{id:a.id,limit:21})).status,400);
-  const changed=await data("/admin/quota","POST",ADMIN,{id:a.id,limit:10});
-  assert.equal(changed.quota.startsLimit,10);assert.equal(changed.quota.startsUsed,2);assert.equal(changed.quota.nextStartAt,null);
-  assert.equal((await data("/state","GET",b.accessCode)).quota.startsLimit,2);
+  assert.equal(old.quota,undefined);assert.equal(old.limits.maxDatasetGiB,2);
   await data("/poll","POST",a.device,{snapshot:OFF});
   await data("/command","POST",a.accessCode,{id:randomUUID(),type:"start",gpu:"T4"},202);
+  rec=await storage.get("account:"+a.id);assert.equal(rec.starts,undefined);assert.equal(rec.startLimit,undefined);
+  assert.equal((await data("/state","GET",b.accessCode)).command,null);
+  assert.equal((await req("/command","POST",a.accessCode,{id:randomUUID(),type:"start",gpu:"T4"})).status,409);
 });
