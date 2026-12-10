@@ -460,7 +460,7 @@ async function agFetch(path, opt = {}) {
   try { const r = await fetch(AGENT + path, { ...opt, signal: ctl.signal }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.status); return j; }
   finally { clearTimeout(t); }
 }
-const AG_HELP = 'One-time setup on this computer: <code>uv tool install google-colab-cli</code>, <code>colab sessions</code> (sign in), then in the HarvestHawk folder <code>python3 tools/hh_gpu.py install --site ' + location.origin + '</code>. Use Chrome and allow “local network access” if asked. <a href="#doc-gpu" onclick="event.preventDefault();document.getElementById(\'rgGuide\').click()">Setup guide</a>';
+const AG_HELP = 'One-time setup on this computer: <code>uv tool install google-colab-cli</code>, <code>colab sessions</code> (sign in), then in the HarvestHawk folder <code>python3 tools/hh_gpu.py install --site ' + location.origin + '</code>. Use Chrome and allow “local network access” if asked. <a href="#doc-gpu-legacy" onclick="event.preventDefault();document.getElementById(\'rgGuide\').click()">Setup guide</a>';
 async function agCheck() {
   try { const h = await agFetch('/hello'); AG.ok = true; AG.relay = !!h.relay; $('agInfo').textContent = h.colab ? 'GPU helper ready on this computer.' : 'GPU helper running, but the Colab CLI is missing: uv tool install google-colab-cli'; const st = await agFetch('/state'); agShow(st); if (st.state === 'starting') agPoll(); }
   catch (e) { AG.ok = false; $('agInfo').innerHTML = /claude\.ai|claudeusercontent/.test(location.host) ? 'The claude.ai preview cannot reach this computer — open your deployed HarvestHawk site to use the GPU.' : (/not allowed/.test(e.message) ? e.message + '. ' : 'GPU helper not found. ') + AG_HELP; }
@@ -709,7 +709,7 @@ function bind() {
     if (hk) { RG.key = hk[1]; setTimeout(() => { $('rgUrl').value = RG.url; $('rgKey').value = RG.key; rgConnect(); try { history.replaceState(null, '', location.pathname + '#train'); } catch { } }, 300); }   // link from the notebook / hh_gpu.py: connect by itself
     else status('rgInfo', 'GPU address received — enter its access key under Connect manually.'); }
   $('rgUrl').value = RG.url; $('rgConnect').onclick = rgConnect; $('rgKey').onkeydown = (e) => { if (e.key === 'Enter') (AG.ok ? agStart() : rgConnect()); };
-  $('rgGuide').onclick = (e) => { e.preventDefault(); HH.setTab('docs'); setTimeout(() => { const d = document.getElementById('doc-gpu'); if (d) d.scrollIntoView({ block: 'start' }); }, 80); };
+  $('rgGuide').onclick = (e) => { e.preventDefault(); HH.setTab('docs','doc-gpu-legacy'); };
   $('agStart').onclick = agStart; $('agStop').onclick = agStop; if (!GW_ENABLED) agCheck();
   $('rgTrain').onclick = rgTrain; $('trSnap').onclick = rgSnapshot; $('rgStop').onclick = async () => { try { await rgFetch('/stop', { method: 'POST' }); status('rgInfo', 'Stopping after the current step — the best weights so far will be downloaded…'); } catch (e) { status('rgInfo', e.message); } };
   rgUI();

@@ -1894,13 +1894,27 @@ if (innerWidth < 600) { document.querySelector('.hud.a').classList.add('mini'); 
 selectPlot(7, false); setDay(gIdx); renderEvents(); setCamMode('orbit'); setDroneUI(); showMission(); updateDatasetUI(); resize(); loop();
 STORE.ready = (async () => { await storeInit(); updateDatasetUI(); const n = await storeRestore(); if (n) { updateDatasetUI(); try { drawCharts(); } catch { } setStatus(`Restored ${n} captures from your last session (kept on this computer). Clear starts fresh.`); } })().catch(e => console.error(e));
 window.HH = Object.assign(window.HH || {}, { storeReady: () => STORE.ready, recParts, dropLost, dataset, saveFile, LABELS, view, S, setTab, CAMS, CAM_MODELS, imageMeta, REAL_GSD });
-function setTab(t) {
+function setTab(t, docId=null) {
+  const section=t==='docs'&&typeof docId==='string'&&/^doc-[a-z0-9-]+$/.test(docId)?document.getElementById(docId):null;
   document.body.dataset.tab = t; document.querySelectorAll('[data-tab-btn]').forEach(b => b.setAttribute('aria-selected', b.dataset.tabBtn === t));
   if (t === 'sim') { resize(); clock.getDelta(); } if (window.HH.onTab) window.HH.onTab(t);
-  try { history.replaceState(null, '', t === 'sim' ? location.pathname + location.search : '#' + t); } catch { }
+  const targetHash=section?'#'+docId:'#'+t;
+  try { history.replaceState(null, '', t === 'sim' ? location.pathname + location.search : targetHash); } catch { }
+  if(section){
+    const search=document.getElementById('docSearch');
+    if(search?.value){search.value='';search.dispatchEvent(new Event('input'));}
+    requestAnimationFrame(()=>{if(document.body.dataset.tab==='docs'&&location.hash===targetHash)section.scrollIntoView({block:'start'});});
+  }
+}
+function routeTabHash(initial=false){
+  const h=location.hash.slice(1);
+  if(/^doc-[a-z0-9-]+$/.test(h)&&document.getElementById(h)){setTab('docs',h);return;}
+  if(['train','docs'].includes(h)){setTab(h);return;}
+  if(initial&&/^gpu=/.test(h)){window.__hhGpu=h;setTab('train');return;}
+  if(initial||!h||h==='sim')setTab('sim');
 }
 document.querySelectorAll('[data-tab-btn]').forEach(b => b.onclick = () => setTab(b.dataset.tabBtn));
-window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (['train', 'docs'].includes(h)) setTab(h); });
-{ const h = location.hash.slice(1); if (/^gpu=/.test(h)) window.__hhGpu = h; setTab(['train', 'docs'].includes(h) ? h : /^gpu=/.test(h) ? 'train' : 'sim'); }
+window.addEventListener('hashchange',()=>routeTabHash());
+routeTabHash(true);
 window.__sceneReady = true; try { readyUI(); } catch { }
 window.__fs = { runMatchedCampaign, matchedPlan, loadHeadModel, HEADM, headsInTile, __renderPlotAt: renderPlotAt, scaleLadder, estimateCanopyGsd, realScaleFeatures, getW: () => W, markAllDirty, plotDay, setTab, loadReal, runMatch, realImgs, captureImpostor, frame, dcamPose, showMission, view, gcfg, plots, D, camera, renderer, scene, setDay, setCamMode, selectPlot, runMission, capture, flushAll, buildField, dataset, takeoff, downloadDataset, renderOnce: () => { scheduler(1e9); updateShadowCam(); renderer.render(scene, camera); }, get gIdx() { return gIdx; }, controls };

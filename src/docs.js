@@ -127,9 +127,65 @@
       ['Train / Stop', '—', 'Stop keeps the best weights found so far; they are loaded and ready for testing (remote YOLO stops at the end of the current epoch).'],
       ['Validation examples', 'after every epoch', 'Under the chart: the two validation images with the most ears, each as the image, the predicted ears (one colour each, yellow outlines), the ground truth (green) and a heat map of ear probability (U-Net) or detection confidence (YOLO). Shows at a glance whether the model finds ears, merges neighbours or fires on leaves.'],
       ['Use the best model so far for testing', 'during remote training', 'Downloads the best weights so far from the GPU (YOLO: loads them on the GPU for testing) without stopping training, so you can test real images in step 4 while it keeps improving. The final model replaces it when training finishes.'],
-      ['Remote GPU (Google Colab)', 'Start / Release · nothing to type', 'Trains on a Colab GPU instead of this computer. <b>From the site (recommended):</b> once, on this computer, install Google’s Colab CLI (<code>uv tool install google-colab-cli</code>), sign in with <code>colab sessions</code>, and run <code>python3 tools/hh_gpu.py install --site &lt;your HarvestHawk address&gt;</code> in the HarvestHawk folder. This adds a small helper that runs in the background (macOS login item, only reachable from this computer and only from that site). Then: pick the GPU, <b>Start Colab GPU</b> (about 1–2 min), <b>Train on remote GPU</b>, and <b>Release GPU</b> when done so no compute units are wasted. Remove the helper with <code>hh_gpu.py uninstall</code>. Use Chrome and allow local-network access if asked. <b>From a terminal:</b> install Google’s Colab CLI (<code>uv tool install google-colab-cli</code>, Linux/macOS), sign in once with <code>colab sessions</code>, then run <code>python3 tools/hh_gpu.py up --site &lt;your HarvestHawk address&gt;</code> (<code>--gpu L4|A100|H100</code> with the matching Colab plan). It provisions the GPU, installs the server, opens the tunnel and opens HarvestHawk already connected; keep it running while training and press Ctrl-C (or <code>hh_gpu.py down</code>) to release the GPU. <b>Or from the browser:</b> open <code>tools/colab_gpu.ipynb</code> in Colab (the link in the panel) with the Google account that has the GPU quota, choose Runtime → Change runtime type → GPU and Run all. The last cell prints a link; open it and HarvestHawk connects by itself. <b>Train on remote GPU</b> uploads the loaded dataset .zip in 48 MB parts, or this session’s captures file by file (6 in parallel; files the GPU already has are skipped, so retraining on the same captures uploads nothing and an interrupted upload resumes), converts it on all of the GPU machine’s CPU cores, trains with the settings above (at least 300 steps per epoch and batch 16 on the GPU), shows progress in the chart and loads the finished model automatically. Stop keeps the best weights. There is no password to type: every runtime gets a fresh random access key (the tunnel address is public, so the server still checks it). The helper hands it to this site over localhost; the notebook puts it in the link it prints. Wrong keys are delayed and locked out after 10 tries. Release always works, even after the helper restarted. The head model published with the site is downloaded by the GPU server automatically and used as YOLO start weights. The address changes each time the notebook restarts. Use the deployed site, because the claude.ai preview blocks connections to other servers.'],
+      ['Remote GPU (Google Colab)', 'Gateway V3 · invite beta', 'Train using your own Google account and Colab compute allowance. Register the outbound helper once, then start and release GPUs directly from the website. Datasets and models are transferred in verified chunks through private Cloudflare storage. The finished model loads automatically when possible. See the <a href="#doc-gpu">Colab connection guide</a> for setup, limits and troubleshooting.'],
       ['Chart', '—', 'Orange: training loss (scaled). Blue: validation pixel IoU. Green: validation instance F1. Gold: panoptic quality.']] },
-    { id: 'gpu', title: 'Train & test · Set up your own Colab GPU', text: `
+    { id: 'gpu', title: 'Train & test · Connect your own Colab GPU (Gateway V3)', text: `
+<p><a href="#train">← Return to Train &amp; test</a></p>
+<p>Use your own Google account and Colab compute allowance to train HarvestHawk models. The recommended Cloud control mode connects your computer and Colab to Cloudflare using outbound HTTPS. No temporary tunnels, browser localhost permissions or repeated notebook setup are needed. GPU access is currently invite-only.</p>
+<h3>1 · Before you begin</h3>
+<ul>
+<li>Request an individual researcher access code from the HarvestHawk administrator. Do not request or share administrator tokens.</li>
+<li>Have Git, Python 3 (3.10 or later), an OS credential store supported by Python keyring, and a Google account with access to a Colab GPU under a plan that permits the workflow.</li>
+<li>macOS is the tested platform. Linux and Windows foreground operation is experimental and depends on a working Colab CLI and keyring; macOS alone currently supports automatic login startup.</li>
+</ul>
+<h3>2 · Install and authenticate the Colab CLI (once)</h3>
+<p>Install <a href="https://docs.astral.sh/uv/" target="_blank" rel="noopener">uv</a> if necessary, then run these commands in Terminal (see the <a href="https://github.com/googlecolab/google-colab-cli" target="_blank" rel="noopener">official Colab CLI instructions</a> for installation alternatives and platform requirements):</p>
+<pre><code>uv tool install google-colab-cli
+colab version
+colab sessions</code></pre>
+<p>Complete Google's sign-in process if prompted, using your own account. The last command should list your sessions without allocating a new GPU. Google authentication stays in the CLI; never paste a Google password into HarvestHawk.</p>
+<h3>3 · Download the HarvestHawk helper (once)</h3>
+<pre><code>git clone --branch gpu-connectivity-v2 https://github.com/AmeerTamoorKhan/HarvestHawk.git
+cd HarvestHawk
+python3 -m pip install keyring</code></pre>
+<p>If the repository is already downloaded, open that folder and update the <code>gpu-connectivity-v2</code> branch instead. On Windows, use the appropriate Python launcher (e.g. <code>py -3</code>) if <code>python3</code> is unavailable. You may need to configure a secure keyring backend on Linux. Do not run V2 and V3 provisioning helpers concurrently; release any previous managed GPU first.</p>
+<h3>4 · Register your computer (once)</h3>
+<ol class="flow">
+<li>Open <a href="#train">Train &amp; test</a> and expand <b>GPU account &amp; device setup</b> in Remote GPU.</li>
+<li>Select <b>Cloud control (recommended)</b>. Paste the complete researcher access code (UUID, dot, and secret), then click <b>Sign in / authorize</b>.</li>
+<li>Click <b>Generate one-time device code</b> and copy that separate code. It expires in 15 minutes.</li>
+<li>In the HarvestHawk folder in Terminal run <code>python3 tools/hh_cloud_helper.py setup</code>. Paste the one-time device code at the hidden prompt.</li>
+<li>Run <code>python3 tools/hh_cloud_helper.py serve</code>. Keep this process running on your computer. The website should report that the GPU helper is online.</li>
+</ol>
+<p>The researcher access code authenticates the website; the device code enrolls your computer; the helper stores its own credential in your operating system's keyring. Never share these credentials. Use only a trusted browser. One device is supported per invitation.</p>
+<h3>5 · Start training (every session)</h3>
+<ol class="flow">
+<li>Open <a href="#train">Train &amp; test</a>, load your captures or dataset ZIP and configure your model.</li>
+<li>Choose an available GPU (T4, L4, A100 or H100, depending on your Google account), then click <b>Start Colab GPU</b>.</li>
+<li>Wait for the GPU online status and a recent heartbeat. Provisioning and pairing happen automatically. Do not repeatedly click Start or allocate another runtime while provisioning.</li>
+<li>Click <b>Train on GPU (gateway)</b>. Follow the training progress, then test the completed model and save its ZIP before replacing the job or letting the session expire.</li>
+<li>Click <b>Release GPU</b> and verify termination when finished. Closing the browser alone does not release the runtime.</li>
+</ol>
+<h3>6 · Optional macOS automatic startup</h3>
+<p>After confirming the helper works, release the GPU, stop the foreground helper with Ctrl+C, and run:</p>
+<pre><code>python3 tools/hh_cloud_helper.py install</code></pre>
+<p>The login service starts the helper automatically on your Mac. If Keychain or CLI sign-in needs interaction, use the foreground helper. Keep your computer online for provisioning and verified release.</p>
+<h3>7 · Troubleshooting</h3>
+<ul>
+<li><b>Invalid researcher access code:</b> use the complete individual access code, not the device code or administrator token.</li>
+<li><b>Device code expired:</b> generate a new one if the device has not enrolled. If a device is already registered, contact the administrator before replacing it.</li>
+<li><b>GPU helper offline:</b> start <code>python3 tools/hh_cloud_helper.py serve</code> if not already running, and check internet access and <code>colab sessions</code>. macOS login-service log: <code>~/Library/Logs/harvesthawk-gateway-v3.log</code>. Do not start a second helper if one is already running.</li>
+<li><b>Requesting GPU / installing dependencies:</b> provisioning can take time and depends on Google availability. Wait for the online heartbeat. If provisioning fails, read the status message; confirm release before retrying.</li>
+<li><b>Recovered runtime, agent offline:</b> release the managed runtime before starting another. Reconnect managed GPU restores a known session; it does not restart a dead Colab agent.</li>
+<li><b>Dataset packaging limit:</b> captures packaged in-browser are limited to 512 MiB. Export the dataset ZIP and select it from disk if it is within the 2 GiB gateway limit. To resume an interrupted upload, select the same unchanged dataset.</li>
+<li><b>Training interruption:</b> a browser interruption does not necessarily stop training if the Colab agent remains alive. Runtime replacement and checkpoint resume are not yet supported.</li>
+</ul>
+<h3>8 · Usage and storage limits</h3>
+<p>Current invite beta: two GPU starts per rolling 24 hours, three jobs per session, 2 GiB dataset ZIP, 512 MiB model, and 24-hour session artifact retention. These are HarvestHawk limits; Google separately controls GPU availability, session duration and compute units. The researcher uses their own Colab allocation; the site operator pays for Cloudflare storage and gateway usage. Download models and datasets you want to keep.</p>
+<p>Legacy local helper and manual notebook modes are retained for administrator-managed recovery, not normal researcher onboarding. Do not ask for or share administrator credentials. <a href="#train">Return to Train &amp; test →</a></p>
+` },
+    { id: 'gpu-legacy', title: 'Legacy GPU setup (archived)', text: `
+<p><b>Archived instructions for the original tunnel-based interface only.</b> Do not use these commands for Gateway V3 on harvest-hawk.atkhan.info. <a href="#doc-gpu">Use the current guide instead.</a></p>
 <p>Anyone with a Google account can train HarvestHawk models on their own Colab GPU. Training runs on Google's machine and uses that account's Colab plan and compute units. Your data, settings, progress chart and the finished model stay in this page. You choose your own password. It protects your GPU server and is never stored in this site or its code.</p>
 <h3>Option A · Start the GPU from this page (macOS or Linux, recommended)</h3>
 <p><b>One-time setup</b>, in Terminal:</p>
@@ -240,7 +296,10 @@
     const host = document.getElementById('docBody'), nav = document.getElementById('docNav');
     host.innerHTML = SECTIONS.map(s => `<section class="doc" id="doc-${s.id}"><h2>${esc(s.title)}</h2>${s.text || ''}${s.rows ? `<table class="opts"><thead><tr><th>Option</th><th>Range / default</th><th>What it does</th></tr></thead><tbody>${s.rows.map(r => `<tr><td><b>${esc(r[0])}</b></td><td>${esc(r[1])}</td><td>${r[2]}</td></tr>`).join('')}</tbody></table>` : ''}${s.gen === 'crops' ? cropTables() : ''}</section>`).join('');
     nav.innerHTML = SECTIONS.map(s => `<a href="#doc-${s.id}">${esc(s.title.replace(/^.*· /, ''))}</a>`).join('');
-    nav.querySelectorAll('a').forEach(a => a.onclick = (e) => { e.preventDefault(); document.querySelector(a.getAttribute('href')).scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+    // Hash navigation is routed by app.js; repeated clicks also clear any filter.
+    nav.querySelectorAll('a').forEach(a => a.onclick = (e) => {
+      if(location.hash===a.getAttribute('href') && window.HH?.setTab){e.preventDefault();window.HH.setTab('docs',a.getAttribute('href').slice(1));}
+    });
     const q = document.getElementById('docSearch');
     q.oninput = () => { const t = q.value.trim().toLowerCase(); document.querySelectorAll('section.doc').forEach(sec => { const title = !t || sec.querySelector('h2').textContent.toLowerCase().includes(t); let any = title; sec.querySelectorAll('table.opts tbody tr').forEach(tr => { const hit = title || tr.textContent.toLowerCase().includes(t); tr.hidden = !hit; if (hit) any = true; }); if (!any && sec.textContent.toLowerCase().includes(t)) any = true; sec.hidden = !any; }); };
   }

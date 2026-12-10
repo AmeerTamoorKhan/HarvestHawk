@@ -57,6 +57,7 @@ section.doc{padding:6px 0 18px;border-bottom:1px solid var(--line);scroll-margin
 section.doc table{width:100%;border-collapse:collapse;font-size:13px}section.doc th,section.doc td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}section.doc th{color:var(--mute);font-weight:500}
 table.opts td:nth-child(1){width:22%}table.opts td:nth-child(2){width:22%;color:var(--straw)}
 section.doc code{background:var(--panel2);padding:1px 5px;border-radius:4px;font-size:12px}
+section.doc pre{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:12px;overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}section.doc pre code{padding:0}
 .flow li{margin:6px 0}.scroll{overflow-x:auto}
 @media (max-width:860px){.steps{grid-template-columns:1fr}.docgrid{grid-template-columns:1fr}#docNav{position:static;display:flex;flex-wrap:wrap;max-height:none}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
@@ -344,7 +345,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       <div class="btns unet-only"><button class="btn" id="trRun">Train in this browser</button><button class="btn ghost" id="trStop" disabled>Stop</button></div>
       <p class="note" id="modelInfo"></p>
       <div class="rgbox" id="gwPanel" hidden>
-       <h4>Remote GPU · Gateway V3 (invite beta)</h4>
+       <h4>Remote GPU · Gateway V3 (invite beta) <a href="#doc-gpu" id="gwGuide" class="rgguide">Colab setup guide →</a></h4>
        <label class="row select"><span>Colab GPU</span><select id="ghGpu"><option>L4</option><option>T4</option><option>A100</option><option>H100</option></select></label>
        <div class="btns"><button class="btn" id="ghStart" disabled>Start Colab GPU</button><button class="btn ghost" id="ghRelease" disabled>Release GPU</button></div>
        <p class="note" role="status" id="ghInfo">Sign in to your GPU helper.</p>
@@ -356,7 +357,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
         <div class="btns"><button class="btn" id="ghAuth">Sign in / authorize</button><button class="btn ghost" id="ghForget">Sign out</button></div>
         <button class="btn ghost" id="ghDevice" disabled>Generate one-time device code</button>
         <input id="ghDeviceCode" type="text" readonly hidden aria-label="One-time device code" autocomplete="off" spellcheck="false">
-        <p>For cloud control, install Python keyring and run <code>python3 tools/hh_cloud_helper.py setup</code> using the device code, then <code>python3 tools/hh_cloud_helper.py serve</code>. See the <a href="https://github.com/AmeerTamoorKhan/HarvestHawk/blob/gpu-connectivity-v2/gpu-gateway/README.md" target="_blank" rel="noopener">setup instructions</a>.</p>
+        <p>For cloud control, install Python keyring and run <code>python3 tools/hh_cloud_helper.py setup</code> using the device code, then <code>python3 tools/hh_cloud_helper.py serve</code>. See the <a href="#doc-gpu">Colab setup guide</a> for complete step-by-step instructions.</p>
        </details>
        <details class="note"><summary>Manual notebook fallback</summary>
        <p class="note">No temporary tunnels. Select an allowed GPU runtime and run the <a href="https://colab.research.google.com/github/AmeerTamoorKhan/HarvestHawk/blob/gpu-connectivity-v2/tools/colab_gateway.ipynb" target="_blank" rel="noopener">V2 Colab notebook</a>. Enter the one-time pairing code printed by the agent. The provisioning secret stays in the notebook or terminal, never in the browser.</p>
@@ -372,7 +373,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       </div>
       <style>#gwPanel[hidden],#legacyGpu[hidden]{display:none!important}</style>
       <div class="rgbox" id="legacyGpu">
-       <h4><span id="rgLock" aria-hidden="true">🔒</span> Remote GPU (Google Colab) <a href="#doc-gpu" id="rgGuide" class="rgguide">Setup guide for your own Colab →</a></h4>
+       <h4><span id="rgLock" aria-hidden="true">🔒</span> Remote GPU (Google Colab) <a href="#doc-gpu-legacy" id="rgGuide" class="rgguide">Setup guide for your own Colab →</a></h4>
        <p class="note" id="agInfo">Checking for the HarvestHawk GPU helper on this computer…</p>
        <label class="row select"><span>Colab GPU</span><select id="agGpu"><option value="L4" selected>L4</option><option value="T4">T4</option><option value="A100">A100</option><option value="H100">H100</option></select></label>
        <div class="btns"><button class="btn" id="agStart" disabled>Start Colab GPU</button><button class="btn ghost" id="agStop" disabled>Release GPU</button></div>
