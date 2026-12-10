@@ -12,6 +12,10 @@
       {
         "name": "SESSIONS",
         "class_name": "GPUSession"
+      },
+      {
+        "name": "CONTROL",
+        "class_name": "GPUControl"
       }
     ]
   },
@@ -26,6 +30,12 @@
       "tag": "v2",
       "new_sqlite_classes": [
         "GPUSession"
+      ]
+    },
+    {
+      "tag": "v3",
+      "new_sqlite_classes": [
+        "GPUControl"
       ]
     }
   ],
@@ -42,7 +52,8 @@
     "run_worker_first": [
       "/health",
       "/v1/*",
-      "/v2/*"
+      "/v2/*",
+      "/v3/*"
     ]
   }
 }

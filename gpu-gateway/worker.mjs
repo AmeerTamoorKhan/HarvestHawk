@@ -1,5 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { dispatchV2 } from "./session.mjs";
+import { dispatchV3 } from "./control.mjs";
+export { GPUControl } from "./control.mjs";
 export { GPUSession } from "./session.mjs";
 
 // Phase 1 only: isolated, authenticated connectivity and R2 probes.
@@ -67,6 +69,7 @@ export class ConnectivityProbe extends DurableObject {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname.startsWith("/v3/")) return dispatchV3(request, env);
     if (url.pathname.startsWith("/v2/")) return dispatchV2(request, env);
     if (url.pathname !== "/health" && !url.pathname.startsWith("/v1/")) {
       if (env.ASSETS) return env.ASSETS.fetch(request);

@@ -214,6 +214,13 @@ class Manager:
             time.sleep(2)
         raise RuntimeError("Colab did not confirm runtime termination")
 
+    def provision(self):
+        admin = Gateway(ORIGIN, secret("admin"))
+        created = admin.request("POST","/v2/sessions",{},attempts=1)
+        owner = secrets.token_hex(32)
+        Gateway(ORIGIN,owner,created["id"]).request("POST","/pair",{"pair":created["pair"],"owner":owner})
+        return {**created,"owner":owner}
+
     def worker(self, gpu):
         rec = None
         process = None
@@ -227,11 +234,8 @@ class Manager:
             name = "hh-v2-" + secrets.token_hex(6)
             if runtime_id(name, cli("sessions")):
                 raise RuntimeError("Managed name collision")
-            admin = Gateway(ORIGIN, secret("admin"))
-            created = admin.request("POST","/v2/sessions",{},attempts=1)
-            owner = secrets.token_hex(32)
-            rec = {"name":name,"id":created["id"],"owner":owner,"expires":created["expires"],"gpu":gpu,"runtime_id":None}
-            owner_api(rec).request("POST","/pair",{"pair":created["pair"],"owner":owner})
+            created = self.provision()
+            rec = {"name":name,"id":created["id"],"owner":created["owner"],"expires":created["expires"],"gpu":gpu,"runtime_id":None}
             write_record(rec)
             with self.lock:
                 self.record = rec

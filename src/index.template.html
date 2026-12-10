@@ -344,15 +344,19 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       <div class="btns unet-only"><button class="btn" id="trRun">Train in this browser</button><button class="btn ghost" id="trStop" disabled>Stop</button></div>
       <p class="note" id="modelInfo"></p>
       <div class="rgbox" id="gwPanel" hidden>
-       <h4>Remote GPU · Gateway V2 (preview)</h4>
+       <h4>Remote GPU · Gateway V3 (invite beta)</h4>
        <label class="row select"><span>Colab GPU</span><select id="ghGpu"><option>L4</option><option>T4</option><option>A100</option><option>H100</option></select></label>
        <div class="btns"><button class="btn" id="ghStart" disabled>Start Colab GPU</button><button class="btn ghost" id="ghRelease" disabled>Release GPU</button></div>
-       <p class="note" role="status" id="ghInfo">Local helper not authorized. Complete one-time setup on your Mac.</p>
+       <p class="note" role="status" id="ghInfo">Sign in to your GPU helper.</p>
        <div class="btns"><button class="btn ghost" id="ghConnect" disabled>Reconnect managed GPU</button></div>
-       <details class="note"><summary>One-time local helper setup</summary>
-        <p>Install the V2 helper on your Mac, then authorize this browser once with the local helper access code. Never enter the gateway admin secret here.</p>
-        <label class="row select"><span>Local helper access code</span><input id="ghCode" type="password" autocomplete="off" spellcheck="false"></label>
-        <div class="btns"><button class="btn" id="ghAuth">Authorize helper</button><button class="btn ghost" id="ghForget">Forget helper authorization</button></div>
+       <details class="note"><summary>GPU account &amp; device setup</summary>
+        <label class="row select"><span>Connection mode</span><select id="ghMode"><option value="cloud">Cloud control (recommended)</option><option value="local">Legacy local helper</option></select></label>
+        <p>Use your own Google account and Colab CLI. Cloud control requires an individual researcher invitation. No administrator token or Google password belongs here. Use only a trusted browser.</p>
+        <label class="row select"><span id="ghCodeLabel">Researcher access code</span><input id="ghCode" type="password" autocomplete="off" spellcheck="false"></label>
+        <div class="btns"><button class="btn" id="ghAuth">Sign in / authorize</button><button class="btn ghost" id="ghForget">Sign out</button></div>
+        <button class="btn ghost" id="ghDevice" disabled>Generate one-time device code</button>
+        <input id="ghDeviceCode" type="text" readonly hidden aria-label="One-time device code" autocomplete="off" spellcheck="false">
+        <p>For cloud control, install Python keyring and run <code>python3 tools/hh_cloud_helper.py setup</code> using the device code, then <code>python3 tools/hh_cloud_helper.py serve</code>. See the <a href="https://github.com/AmeerTamoorKhan/HarvestHawk/blob/gpu-connectivity-v2/gpu-gateway/README.md" target="_blank" rel="noopener">setup instructions</a>.</p>
        </details>
        <details class="note"><summary>Manual notebook fallback</summary>
        <p class="note">No temporary tunnels. Select an allowed GPU runtime and run the <a href="https://colab.research.google.com/github/AmeerTamoorKhan/HarvestHawk/blob/gpu-connectivity-v2/tools/colab_gateway.ipynb" target="_blank" rel="noopener">V2 Colab notebook</a>. Enter the one-time pairing code printed by the agent. The provisioning secret stays in the notebook or terminal, never in the browser.</p>

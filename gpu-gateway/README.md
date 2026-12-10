@@ -121,3 +121,37 @@ session if needed. Export browser-only datasets and models before switching.
 The domain move itself is a Cloudflare dashboard operation; this commit does
 not change DNS or routes. Do not enable the new frontend on the old static
 Worker, which does not implement /v2 APIs.
+
+## V3 invite-only cloud control beta
+No browser-to-localhost traffic in Cloud control mode. The helper uses outbound
+HTTPS to a Durable Object, while training uses the existing V2 data plane. It
+does not bypass Google limits. One enrolled device per invitation; Windows/Linux
+foreground helper is provisional and requires a working official CLI and secure
+OS keyring. macOS automatic login supported after live testing.
+
+Administrator: deploy the branch, then configure a NEW dedicated secret named
+GPU_V3_ADMIN_TOKEN (keep GPU_SESSION_ADMIN_TOKEN and GPU_PROBE_TOKEN unchanged).
+Use python3 tools/hh_gpu_admin.py invite "Researcher label" to create an individual
+access code; enter the administrator secret only in the terminal prompt. Share the
+individual code privately. List or disable accounts via the same script. Disabling
+blocks new allocations, not existing V2 artifact access; release active GPUs first.
+No Google sign-in to HarvestHawk yet; invite bearer credentials are the account
+authentication. Limit: 20 invitations, 2 starts per account per rolling 24h,
+3 jobs per session, 2 GiB dataset, 512 MiB model, 24-hour session artifact TTL.
+These limits are not a hard billing cap. R2 usage is paid by the site owner.
+
+Researcher: install the official Colab CLI, authenticate your own Google account
+and verify colab sessions. Clone this branch; install keyring with Python. In
+HarvestHawk select Cloud control, sign in with your individual access code and
+generate a short-lived device code. Run python3 tools/hh_cloud_helper.py setup
+and enter only that device code. Then run python3 tools/hh_cloud_helper.py serve.
+The helper stores its device token in the system keyring. Start/Release GPU from
+the site. Do not run legacy and V3 provisioning helpers simultaneously. Release
+any old runtime before migrating; V3 uses a separate local session record.
+After successful foreground validation, macOS users can install the login agent:
+python3 tools/hh_cloud_helper.py install (stop the foreground helper while idle first).
+Browser credentials remain scoped to the origin and trusted browser. A Mac/PC
+must be online for new allocations and verified release. If a command response
+is lost, it expires rather than allocating twice. Existing training can continue
+during a browser/helper control outage while its Colab runtime survives. No
+checkpoint resume, device replacement UI or public self-service registration yet.

@@ -19,14 +19,15 @@ jobs:
           persist-credentials: false
       - name: Validate JavaScript and gateway behavior
         run: |
+          node --check gpu-gateway/control.mjs
           node --check gpu-gateway/session.mjs
           node --check gpu-gateway/worker.mjs
           node --check src/gpu_gateway.js
           node --check src/train.js
-          node --test gpu-gateway/tests/session.test.mjs gpu-gateway/tests/charts.test.mjs gpu-gateway/tests/windsock.test.mjs gpu-gateway/tests/dialogs.test.mjs
+          node --test gpu-gateway/tests/session.test.mjs gpu-gateway/tests/charts.test.mjs gpu-gateway/tests/windsock.test.mjs gpu-gateway/tests/dialogs.test.mjs gpu-gateway/tests/control.test.mjs
       - name: Validate Python and agent transfers
         run: |
-          python3 -m py_compile tools/gpu_agent.py tools/hh_gateway_helper.py gpu-gateway/probe.py build.py
+          python3 -m py_compile tools/gpu_agent.py tools/hh_gateway_helper.py tools/hh_cloud_helper.py tools/hh_gpu_admin.py gpu-gateway/probe.py build.py
           python3 -m unittest discover -s gpu-gateway/tests -p 'test_*.py'
       - name: Verify the generated preview HTML
         run: |

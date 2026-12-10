@@ -344,15 +344,19 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       <div class="btns unet-only"><button class="btn" id="trRun">Train in this browser</button><button class="btn ghost" id="trStop" disabled>Stop</button></div>
       <p class="note" id="modelInfo"></p>
       <div class="rgbox" id="gwPanel" hidden>
-       <h4>Remote GPU · Gateway V2 (preview)</h4>
+       <h4>Remote GPU · Gateway V3 (invite beta)</h4>
        <label class="row select"><span>Colab GPU</span><select id="ghGpu"><option>L4</option><option>T4</option><option>A100</option><option>H100</option></select></label>
        <div class="btns"><button class="btn" id="ghStart" disabled>Start Colab GPU</button><button class="btn ghost" id="ghRelease" disabled>Release GPU</button></div>
-       <p class="note" role="status" id="ghInfo">Local helper not authorized. Complete one-time setup on your Mac.</p>
+       <p class="note" role="status" id="ghInfo">Sign in to your GPU helper.</p>
        <div class="btns"><button class="btn ghost" id="ghConnect" disabled>Reconnect managed GPU</button></div>
-       <details class="note"><summary>One-time local helper setup</summary>
-        <p>Install the V2 helper on your Mac, then authorize this browser once with the local helper access code. Never enter the gateway admin secret here.</p>
-        <label class="row select"><span>Local helper access code</span><input id="ghCode" type="password" autocomplete="off" spellcheck="false"></label>
-        <div class="btns"><button class="btn" id="ghAuth">Authorize helper</button><button class="btn ghost" id="ghForget">Forget helper authorization</button></div>
+       <details class="note"><summary>GPU account &amp; device setup</summary>
+        <label class="row select"><span>Connection mode</span><select id="ghMode"><option value="cloud">Cloud control (recommended)</option><option value="local">Legacy local helper</option></select></label>
+        <p>Use your own Google account and Colab CLI. Cloud control requires an individual researcher invitation. No administrator token or Google password belongs here. Use only a trusted browser.</p>
+        <label class="row select"><span id="ghCodeLabel">Researcher access code</span><input id="ghCode" type="password" autocomplete="off" spellcheck="false"></label>
+        <div class="btns"><button class="btn" id="ghAuth">Sign in / authorize</button><button class="btn ghost" id="ghForget">Sign out</button></div>
+        <button class="btn ghost" id="ghDevice" disabled>Generate one-time device code</button>
+        <input id="ghDeviceCode" type="text" readonly hidden aria-label="One-time device code" autocomplete="off" spellcheck="false">
+        <p>For cloud control, install Python keyring and run <code>python3 tools/hh_cloud_helper.py setup</code> using the device code, then <code>python3 tools/hh_cloud_helper.py serve</code>. See the <a href="https://github.com/AmeerTamoorKhan/HarvestHawk/blob/gpu-connectivity-v2/gpu-gateway/README.md" target="_blank" rel="noopener">setup instructions</a>.</p>
        </details>
        <details class="note"><summary>Manual notebook fallback</summary>
        <p class="note">No temporary tunnels. Select an allowed GPU runtime and run the <a href="https://colab.research.google.com/github/AmeerTamoorKhan/HarvestHawk/blob/gpu-connectivity-v2/tools/colab_gateway.ipynb" target="_blank" rel="noopener">V2 Colab notebook</a>. Enter the one-time pairing code printed by the agent. The provisioning secret stays in the notebook or terminal, never in the browser.</p>
@@ -4228,7 +4232,7 @@ function gwPaint(){
   }else if(!active&&!GW.localBusy&&GW.ownsBusy){
     GW.ownsBusy=false;S_.busy=false;setBusyUI(false);
   }
-  if(!paired){status("gwInfo","No GPU paired. Open the V2 notebook, run the agent and enter its one-time code.");return;}
+  if(!paired){status("gwInfo","No GPU connected. Sign in, enroll your helper and start a GPU, or use the manual fallback.");return;}
   if(!s)return;
   const gpu=s.agent?.gpu;
   const age=s.agent?Math.max(0,Math.round((Date.now()-s.agent.last_seen)/1000)):null;
@@ -4430,24 +4434,35 @@ async function gwModelForTest(){
   return "trained gateway model (job "+j.id.slice(0,8)+")";
 }
 
-const GH = {key:null,state:null,polling:false,busy:false,adopt:false};
+const GH = {key:null,state:null,polling:false,busy:false,adopt:false,mode:"cloud"};
 const GH_KEY="harvesthawk.gateway.v2.localhelper";
+const GH_CLOUD_KEY="harvesthawk.gateway.v3.account";
+const GH_MODE_KEY="harvesthawk.gateway.control.mode";
+const ghStorage=()=>GH.mode==="cloud"?GH_CLOUD_KEY:GH_KEY;
 async function ghRequest(path,method="GET",body){
   const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),7000);
   try{
     const headers={};
     if(GH.key)headers.Authorization="Bearer "+GH.key;
     if(body!==undefined)headers["Content-Type"]="application/json";
-    const r=await fetch("http://127.0.0.1:8768"+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),cache:"no-store",credentials:"omit",redirect:"error",signal:ctl.signal});
+    let url="http://127.0.0.1:8768"+path;
+    if(GH.mode==="cloud"){
+      url="/v3"+path;
+      if(path==="/start"||path==="/release"){url="/v3/command";body={id:crypto.randomUUID(),type:path.slice(1),...(body||{})};headers["Content-Type"]="application/json";}
+    }
+    const r=await fetch(url,{method,headers,body:body===undefined?undefined:JSON.stringify(body),cache:"no-store",credentials:"omit",redirect:"error",signal:ctl.signal});
     const v=await r.json();if(!r.ok){const e=new Error(v.error||"HTTP "+r.status);e.status=r.status;throw e;}return v;
   }finally{clearTimeout(timer);}
 }
 function ghPaint(){
   const s=GH.state, active=gwActive(GW.state?.job), owned=s?.session?.id===GW.session?.id;
-  $("ghStart").disabled=!GH.key||!s||GH.busy||GW.localBusy||active||!["off","released"].includes(s.state);
+  $("ghStart").disabled=!GH.key||!s||GH.busy||GW.localBusy||active||s.disabled||!["off","released"].includes(s.state)||(GH.mode==="cloud"&&(!s.helperOnline||s.quota?.startsUsed>=s.quota?.startsLimit));
   $("ghRelease").disabled=!GH.key||!s||GH.busy||!["starting","ready","recovered","releasing","release_pending","error"].includes(s.state)||(!s.runtime&&s.state!=="starting");
   $("ghConnect").disabled=!GH.key||!s?.session||GH.busy||GW.localBusy||(!owned&&active)||s.session.expires<=Date.now();
-  if(s)status("ghInfo",s.message+(s.runtime?" · "+s.runtime:""));
+  $("ghDevice").hidden=GH.mode!=="cloud";$("ghDevice").disabled=!GH.key||!s||s.disabled||s.deviceRegistered||GH.busy;
+  $("ghMode").disabled=GH.busy||GW.localBusy||active;
+  $("ghAuth").disabled=GH.busy||!!GH.key;
+  if(s)status("ghInfo",s.message+(s.runtime?" · "+s.runtime:"")+(s.quota?" · "+s.quota.startsUsed+"/"+s.quota.startsLimit+" starts / 24 h":""));
 }
 async function ghAdopt(s){
   if(!s?.session||s.session.expires<=Date.now()||GW.localBusy||S_.testing||S_.modelLoading||(!GW.ownsBusy&&S_.busy))return false;
@@ -4462,21 +4477,26 @@ async function ghPoll(){
   try{
     while(GH.key&&GW_ENABLED){
       try{
-        const s=await ghRequest("/state");GH.state=s;
+        const key=GH.key,mode=GH.mode;
+        const s=await ghRequest("/state");if(key!==GH.key||mode!==GH.mode)continue;GH.state=s;
+        if(GH.mode==="cloud"&&!GW.session&&s.session&&!s.disabled)GH.adopt=true;
         if(GH.adopt&&s.session&&s.state==="ready"){if(await ghAdopt(s))GH.adopt=false;}
         if(["released","error"].includes(s.state))GH.adopt=false;
         ghPaint();
-      }catch(e){GH.state=null;ghPaint();status("ghInfo",e.status===401?"Local helper code rejected. Enter it again.":"Local helper unavailable. Start it on your Mac and allow local-network access if prompted.");}
+      }catch(e){GH.state=null;ghPaint();status("ghInfo",e.status===401?"Access code rejected. Sign out and sign in again.":GH.mode==="cloud"?"Cloud control temporarily unavailable: "+e.message:"Local helper unavailable. Start it on your computer and allow local-network access if prompted.");}
       await sleep(3500);
     }
   }finally{GH.polling=false;}
 }
 async function ghAuthorize(){
   const value=$("ghCode").value.trim();
-  if(!/^[a-f0-9]{64}$/.test(value)){status("ghInfo","Enter the local helper access code from setup, not the gateway provisioning secret.");return;}
-  GH.key=value;
-  try{GH.state=await ghRequest("/state");localStorage.setItem(GH_KEY,value);$("ghCode").value="";ghPaint();ghPoll();}
-  catch(e){GH.key=null;GH.state=null;ghPaint();status("ghInfo","Could not authorize local helper: "+e.message);}
+  if(GH.key||GH.busy)return;
+  const valid=GH.mode==="cloud"?/^[0-9a-f-]{36}\.[a-f0-9]{64}$/.test(value):/^[a-f0-9]{64}$/.test(value);
+  if(!valid){status("ghInfo",GH.mode==="cloud"?"Enter your individual researcher access code.":"Enter the legacy local helper access code, not the administrator secret.");return;}
+  GH.key=value;GH.busy=true;ghPaint();
+  try{GH.state=await ghRequest("/state");try{localStorage.setItem(ghStorage(),value);}catch{}$("ghCode").value="";ghPoll();}
+  catch(e){GH.key=null;GH.state=null;status("ghInfo","Could not authorize GPU control: "+e.message);}
+  finally{GH.busy=false;ghPaint();}
 }
 async function ghStart(){
   if(GH.busy||GW.localBusy||gwActive(GW.state?.job))return;
@@ -4500,6 +4520,25 @@ async function ghRelease(){
 }
 function ghBind(){
   $("ghAuth").onclick=ghAuthorize;
+  $("ghDevice").onclick=async()=>{
+    if(GH.busy||GH.mode!=="cloud"||!GH.key)return;
+    GH.busy=true;ghPaint();
+    try{const r=await ghRequest("/device-code","POST",{});$("ghDeviceCode").value=r.code;$("ghDeviceCode").hidden=false;status("ghInfo","Device code created. Use it in the helper setup within 15 minutes.");}
+    catch(e){status("ghInfo","Device enrollment: "+e.message);}
+    finally{GH.busy=false;ghPaint();}
+  };
+  $("ghMode").onchange=async()=>{
+    const mode=$("ghMode").value;
+    if(GH.busy||GW.localBusy||gwActive(GW.state?.job)||S_.testing){$("ghMode").value=GH.mode;return;}
+    if(GW.session&&!(await hhConfirm({title:"Switch GPU connection mode?",message:"Download your previous model first. This changes browser credentials; release any old GPU before switching.",action:"Switch mode"}))){$("ghMode").value=GH.mode;return;}
+    if(GH.busy||GW.localBusy||gwActive(GW.state?.job)||S_.testing){$("ghMode").value=GH.mode;return;}
+    GH.mode=mode;GH.key=null;GH.state=null;GH.adopt=false;$("ghDeviceCode").hidden=true;$("ghDeviceCode").value="";
+    GW.session=null;GW.state=null;gwSaveSession(null);
+    try{localStorage.setItem(GH_MODE_KEY,GH.mode);GH.key=localStorage.getItem(ghStorage());}catch{}
+    status("ghInfo",GH.mode==="cloud"?"Sign in with your researcher access code.":"Authorize the old local helper.");
+    $("ghCodeLabel").textContent=GH.mode==="cloud"?"Researcher access code":"Legacy helper access code";
+    gwPaint();if(GH.key)ghPoll();
+  };
   $("ghStart").onclick=ghStart;$("ghRelease").onclick=ghRelease;
   $("ghConnect").onclick=async()=>{
     const target=GH.state?.session?.id, prior=GW.session?.id, job=GW.state?.job?.id;
@@ -4508,8 +4547,16 @@ function ghBind(){
     if(GH.state?.session?.id!==target||GW.session?.id!==prior||GW.state?.job?.id!==job||GH.busy)return;
     try{await ghAdopt(GH.state);ghPaint();}catch(e){status("ghInfo","Reconnect failed: "+e.message);}
   };
-  $("ghForget").onclick=()=>{GH.key=null;GH.state=null;GH.adopt=false;try{localStorage.removeItem(GH_KEY);}catch{}ghPaint();status("ghInfo","Local helper authorization forgotten.");};
-  try{GH.key=localStorage.getItem(GH_KEY);}catch{}
+  $("ghForget").onclick=async()=>{
+    if(gwActive(GW.state?.job)||GW.localBusy||GH.busy||S_.testing){status("ghInfo","Finish or stop the active operation before signing out.");return;}
+    if(!(await hhConfirm({title:"Sign out of GPU control?",message:"This removes browser credentials but does not stop any allocated GPU. Release it first if you are finished.",action:"Sign out"})))return;
+    if(gwActive(GW.state?.job)||GW.localBusy||GH.busy||S_.testing)return;
+    GH.key=null;GH.state=null;GH.adopt=false;try{localStorage.removeItem(ghStorage());}catch{}
+    GW.session=null;GW.state=null;gwSaveSession(null);$("ghDeviceCode").hidden=true;$("ghDeviceCode").value="";
+    gwPaint();status("ghInfo","Signed out of GPU control.");
+  };
+  try{GH.mode=localStorage.getItem(GH_MODE_KEY)||(localStorage.getItem(GH_KEY)?"local":"cloud");if(!["local","cloud"].includes(GH.mode))GH.mode="cloud";GH.key=localStorage.getItem(ghStorage());}catch{}
+  $("ghMode").value=GH.mode;$("ghCodeLabel").textContent=GH.mode==="cloud"?"Researcher access code":"Legacy helper access code";
   ghPaint();if(GH.key)ghPoll();
 }
 
