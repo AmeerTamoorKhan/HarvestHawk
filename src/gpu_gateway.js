@@ -63,11 +63,12 @@ function gwPaint(){
   }else if(!active&&!GW.localBusy&&GW.ownsBusy){
     GW.ownsBusy=false;S_.busy=false;setBusyUI(false);
   }
-  if(!paired){status("gwInfo","No GPU connected. Sign in, enroll your helper and start a GPU, or use the manual fallback.");return;}
+  if(!paired){status("gwInfo",GH.state?.state==="starting"?"GPU provisioning in progress — awaiting Colab agent.":"No GPU connected. Start a Colab GPU, or use the manual fallback.");return;}
   if(!s)return;
   const gpu=s.agent?.gpu;
   const age=s.agent?Math.max(0,Math.round((Date.now()-s.agent.last_seen)/1000)):null;
-  status("gwInfo",(s.released?"Agent stop requested":s.online?"GPU online":"GPU offline / awaiting heartbeat")+
+  const managedReleased=s.released&&GH.state?.state==="released"&&GH.state?.session?.id===GW.session?.id;
+  status("gwInfo",(managedReleased?"GPU released — start a new GPU when ready":s.released?"Agent stop requested":s.online?"GPU online":"GPU offline / awaiting heartbeat")+
     (gpu?" · "+gpu.name+(gpu.memory_gb?" · "+gpu.memory_gb+" GB":""):"")+
     (age!==null?" · heartbeat "+age+" s ago":"")+(j?" · job "+j.state:""));
   if(j){
@@ -289,11 +290,13 @@ function ghPaint(){
   const s=GH.state, active=gwActive(GW.state?.job), owned=s?.session?.id===GW.session?.id;
   $("ghStart").disabled=!GH.key||!s||GH.busy||GW.localBusy||active||s.disabled||!["off","released"].includes(s.state)||(GH.mode==="cloud"&&!s.helperOnline);
   $("ghRelease").disabled=!GH.key||!s||GH.busy||!["starting","ready","recovered","releasing","release_pending","error"].includes(s.state)||(!s.runtime&&s.state!=="starting");
-  $("ghConnect").disabled=!GH.key||!s?.session||GH.busy||GW.localBusy||(!owned&&active)||s.session.expires<=Date.now();
+  const stopped=s?.state==="released";
+  $("ghConnect").textContent=stopped?"Open previous session results":"Reconnect managed GPU";
+  $("ghConnect").disabled=!GH.key||!s?.session||GH.busy||GW.localBusy||(!owned&&active)||s.session.expires<=Date.now()||(stopped&&owned)||(!stopped&&!["ready","recovered","offline","error"].includes(s.state));
   $("ghDevice").hidden=GH.mode!=="cloud";$("ghDevice").disabled=!GH.key||!s||s.disabled||s.deviceRegistered||GH.busy;
   $("ghMode").disabled=GH.busy||GW.localBusy||active;
   $("ghAuth").disabled=GH.busy||!!GH.key;
-  if(s)status("ghInfo",s.message+(s.runtime&&s.state!=="released"?" · "+s.runtime:""));
+  if(s)status("ghInfo",s.message+(s.runtime&&s.state!=="released"?" · "+s.runtime:"")+(s.state==="released"?" · Ready for a new allocation.":""));
 }
 async function ghAdopt(s){
   if(!s?.session||s.session.expires<=Date.now()||GW.localBusy||S_.testing||S_.modelLoading||(!GW.ownsBusy&&S_.busy))return false;
@@ -313,7 +316,7 @@ async function ghPoll(){
         if(GH.mode==="cloud"&&!GW.session&&s.session&&!s.disabled)GH.adopt=true;
         if(GH.adopt&&s.session&&s.state==="ready"){if(await ghAdopt(s))GH.adopt=false;}
         if(["released","error"].includes(s.state))GH.adopt=false;
-        ghPaint();
+        gwPaint();
       }catch(e){GH.state=null;ghPaint();status("ghInfo",e.status===401?"Access code rejected. Sign out and sign in again.":GH.mode==="cloud"?"Cloud control temporarily unavailable: "+e.message:"Local helper unavailable. Start it on your computer and allow local-network access if prompted.");}
       await sleep(3500);
     }
@@ -373,9 +376,9 @@ function ghBind(){
   $("ghStart").onclick=ghStart;$("ghRelease").onclick=ghRelease;
   $("ghConnect").onclick=async()=>{
     const target=GH.state?.session?.id, prior=GW.session?.id, job=GW.state?.job?.id;
-    if(!target)return;
+    if(!target||$("ghConnect").disabled)return;
     if(prior!==target&&GW.state?.job?.model?.complete&&!(await hhConfirm({title:"Switch GPU session?",message:"Download the previous model first if you need it. HarvestHawk will reconnect to the managed GPU.",action:"Switch session"})))return;
-    if(GH.state?.session?.id!==target||GW.session?.id!==prior||GW.state?.job?.id!==job||GH.busy)return;
+    if(GH.state?.session?.id!==target||GW.session?.id!==prior||GW.state?.job?.id!==job||GH.busy||$("ghConnect").disabled)return;
     try{await ghAdopt(GH.state);ghPaint();}catch(e){status("ghInfo","Reconnect failed: "+e.message);}
   };
   $("ghForget").onclick=async()=>{

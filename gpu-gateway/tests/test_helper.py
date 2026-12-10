@@ -33,5 +33,17 @@ class HelperTest(unittest.TestCase):
         self.assertIn("run_registered",code)
         self.assertNotIn("GPU_SESSION_ADMIN_TOKEN",code)
         self.assertNotIn("cloudflared",code)
+
+class AllocationErrorTest(unittest.TestCase):
+    def test_google_status_is_sanitized(self):
+        from hh_gateway_helper import cli_error
+        for code in (401,403,429,500,502,503,504):
+            message=cli_error(("new",),1,"Backend returned HTTP "+str(code)+" while allocating L4. credential=DO_NOT_REVEAL")
+            self.assertIn("HTTP "+str(code),message)
+            self.assertNotIn("DO_NOT_REVEAL",message)
+        self.assertIn("temporarily unavailable",cli_error(("new",),1,"Backend returned HTTP 503 while allocating L4"))
+        self.assertIn("compute units",cli_error(("new",),1,"Insufficient compute units"))
+        self.assertNotIn("DO_NOT_REVEAL",cli_error(("new",),1,"DO_NOT_REVEAL"))
+
 if __name__=="__main__":
     unittest.main()

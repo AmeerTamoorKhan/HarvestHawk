@@ -68,6 +68,30 @@ def copy_browser():
     print("Local helper access code copied. Paste it into the preview once; never share it.")
 
 
+def cli_error(args, code, output):
+    # Never relay subprocess output: it may contain Google authentication data.
+    # Recognize only known categories and emit fixed, non-sensitive explanations.
+    action=args[0] if args and args[0] in ("new","sessions","stop","exec") else "command"
+    if action=="new":
+        match=re.search(r"\bHTTP\s+(401|403|429|500|502|503|504)\b",output,re.I)
+        if match:
+            status=match.group(1)
+            if status=="503":
+                return "Google Colab HTTP 503: requested GPU temporarily unavailable or account entitlement not ready. Try another GPU or retry later."
+            if status=="429":
+                return "Google Colab HTTP 429: allocation rate or usage limit. Retry later."
+            if status in ("401","403"):
+                return "Google Colab HTTP "+status+": check account authorization or entitlement using colab sessions."
+            return "Google Colab HTTP "+status+": backend allocation error. Retry later."
+        if re.search(r"insufficient compute units|not enough compute units|compute units exhausted|no compute units",output,re.I):
+            return "Google Colab: insufficient compute units for the requested GPU. Check your Colab plan."
+        if re.search(r"not (?:logged|signed) in|authentication required|login required|keychain|credential store",output,re.I):
+            return "Google Colab: authentication or credential-store access failed. Verify colab sessions in Terminal."
+        if re.search(r"capacity.*unavailable|no available (?:gpu|accelerator)|accelerator.*unavailable",output,re.I):
+            return "Google Colab: GPU capacity unavailable. Try another GPU or retry later."
+    return "Colab CLI "+action+" failed (exit "+str(code)+"). Check colab sessions in Terminal."
+
+
 def cli(*args, timeout=60):
     exe = shutil.which("colab") or str(Path.home()/".local/bin/colab")
     if not Path(exe).is_file():
@@ -77,7 +101,7 @@ def cli(*args, timeout=60):
                        text=True, timeout=timeout)
     if r.returncode:
         # CLI output may contain authentication material. Do not expose it to browsers/logs.
-        raise RuntimeError("Colab CLI " + args[0] + " failed (exit " + str(r.returncode) + "). Check colab sessions in Terminal.")
+        raise RuntimeError(cli_error(args,r.returncode,(r.stdout or "")+"\n"+(r.stderr or "")))
     return r.stdout
 
 
