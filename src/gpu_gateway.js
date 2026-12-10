@@ -293,7 +293,11 @@ function ghPaint(){
   $("ghDevice").hidden=GH.mode!=="cloud";$("ghDevice").disabled=!GH.key||!s||s.disabled||s.deviceRegistered||GH.busy;
   $("ghMode").disabled=GH.busy||GW.localBusy||active;
   $("ghAuth").disabled=GH.busy||!!GH.key;
-  if(s)status("ghInfo",s.message+(s.runtime?" · "+s.runtime:"")+(s.quota?" · "+s.quota.startsUsed+"/"+s.quota.startsLimit+" starts / 24 h":""));
+  if(s){
+    const exhausted=s.quota&&s.quota.startsUsed>=s.quota.startsLimit;
+    const when=s.quota?.nextStartAt?new Date(s.quota.nextStartAt).toLocaleString():null;
+    status("ghInfo",s.message+(s.runtime?" · "+s.runtime:"")+(s.quota?" · "+s.quota.startsUsed+"/"+s.quota.startsLimit+" attempts / 24 h":"")+(exhausted?" · HarvestHawk limit reached. "+(when?"Next slot: "+when+". ":"")+"Contact the administrator for a higher allowance.":""));
+  }
 }
 async function ghAdopt(s){
   if(!s?.session||s.session.expires<=Date.now()||GW.localBusy||S_.testing||S_.modelLoading||(!GW.ownsBusy&&S_.busy))return false;

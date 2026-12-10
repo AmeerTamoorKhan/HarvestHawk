@@ -3,7 +3,8 @@ import { DurableObject } from "cloudflare:workers";
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const HEX=/^[0-9a-f]{64}$/;
 const DAY=86400000, DEVICE_TTL=40000, COMMAND_TTL=120000;
-const MAX_ACCOUNTS=20, STARTS_PER_DAY=2;
+const MAX_ACCOUNTS=20, STARTS_PER_DAY=2, MAX_STARTS_PER_DAY=20;
+const startLimit=a=>Number.isInteger(a.startLimit)&&a.startLimit>=1&&a.startLimit<=MAX_STARTS_PER_DAY?a.startLimit:STARTS_PER_DAY;
 const GPU_TYPES=new Set(["T4","L4","A100","H100"]);
 const STATES=new Set(["off","released","starting","ready","recovered","releasing","release_pending","error"]);
 const ACTIVE_CMD=new Set(["queued","claimed","accepted"]);
@@ -44,7 +45,7 @@ function publicState(a){
   let state=online?snap.state:"offline",message=online?snap.message:a.deviceHash?"GPU helper offline; start the helper on your computer.":"No GPU helper connected. Generate a device code to set it up.";
   if(online&&c&&ACTIVE_CMD.has(c.status)){state=c.type==="start"?"starting":"releasing";message=(c.type==="start"?"Start GPU":"Release GPU")+" command "+c.status;}
   const session=a.session&&a.session.id===snap.sessionId&&a.session.expires>Date.now()?{id:a.session.id,owner:a.session.owner,expires:a.session.expires}:null;
-  return {account:a.id,label:a.label,disabled:!!a.disabled,deviceRegistered:!!a.deviceHash,helperOnline:online,lastSeen:a.lastSeen||null,state,message,runtime:snap.runtime,gpu:snap.gpu,session,command:c?{id:c.id,type:c.type,status:c.status}:null,quota:{startsUsed:a.starts.length,startsLimit:STARTS_PER_DAY,windowHours:24,maxDatasetGiB:2,maxJobs:3}};
+  return {account:a.id,label:a.label,disabled:!!a.disabled,deviceRegistered:!!a.deviceHash,helperOnline:online,lastSeen:a.lastSeen||null,state,message,runtime:snap.runtime,gpu:snap.gpu,session,command:c?{id:c.id,type:c.type,status:c.status}:null,quota:{startsUsed:a.starts.length,startsLimit:startLimit(a),nextStartAt:a.starts.length>=startLimit(a)?a.starts.slice().sort((x,y)=>x-y)[a.starts.length-startLimit(a)]+DAY:null,windowHours:24,maxDatasetGiB:2,maxJobs:3}};
 }
 
 export class GPUControl extends DurableObject {
@@ -83,6 +84,11 @@ export class GPUControl extends DurableObject {
           const rows=[];
           for(const id of ids){const a=await this.ctx.storage.get("account:"+id);if(!a)continue;expire(a);const s=publicState(a);rows.push({id,label:a.label,disabled:a.disabled,created:a.created,helperOnline:s.helperOnline,state:s.state,quota:s.quota});}
           return json({accounts:rows,maxAccounts:MAX_ACCOUNTS});
+        }
+        if(p==="/admin/quota"&&m==="POST"){
+          const b=await smallBody(req);
+          if(!UUID.test(b.id||"")||!Number.isInteger(b.limit)||b.limit<1||b.limit>MAX_STARTS_PER_DAY)fail(400,"Expected account ID and daily limit from 1 to 20");
+          return json(await this.account(b.id,a=>{a.startLimit=b.limit;return {id:a.id,label:a.label,quota:publicState(a).quota};}));
         }
         if(p==="/admin/disable"&&m==="POST"){
           const b=await smallBody(req);if(!UUID.test(b.id||""))fail(400,"Invalid account");
@@ -126,7 +132,7 @@ export class GPUControl extends DurableObject {
           if(b.type==="start"){
             if(a.disabled)fail(403,"Account disabled");
             if(!["off","released"].includes(s.state))fail(409,"Release the existing managed runtime first");
-            if(a.starts.length>=STARTS_PER_DAY)fail(429,"GPU session quota reached (2 per rolling 24 hours)");
+            if(a.starts.length>=startLimit(a))fail(429,"GPU session quota reached ("+startLimit(a)+" per rolling 24 hours)");
           }else if(!["starting","ready","recovered","releasing","release_pending","error"].includes(s.state))fail(409,"No managed GPU to release");
           a.command={id:b.id,type:b.type,gpu:b.type==="start"?b.gpu:null,status:"queued",deadline:Date.now()+COMMAND_TTL};
           a.recentCommands=[...a.recentCommands,b.id].slice(-64);return publicState(a);
@@ -169,7 +175,7 @@ export class GPUControl extends DurableObject {
           if(a.session?.command===b.command&&a.session.expires>Date.now())return a.session;
           if(a.disabled)fail(403,"Account disabled");
           if(a.lastStart?.id!==b.command||a.lastStart.deadline<Date.now()||a.command?.id!==b.command||!["claimed","accepted","done"].includes(a.command.status))fail(409,"Start command expired");
-          if(a.starts.length>=STARTS_PER_DAY)fail(429,"GPU session quota reached");
+          if(a.starts.length>=startLimit(a))fail(429,"GPU session quota reached");
           a.starts.push(Date.now());a.previousId=a.session?.id||null;a.session=candidate;return candidate;
         });
         // Reserve once before cross-object I/O. A retry initializes the exact same
@@ -189,7 +195,7 @@ export async function dispatchV3(req,env){
   const enabled=typeof env.GPU_V3_ADMIN_TOKEN==="string"&&env.GPU_V3_ADMIN_TOKEN.length>=32;
   if(path==="/v3/health"&&req.method==="GET")return json({protocol:3,enabled});
   if(!enabled)return json({error:"Invite-only GPU control not configured"},503);
-  if(!/^\/v3\/(?:admin\/(?:accounts|disable)|state|device-code|enroll|command|poll|ack|provision)$/.test(path))return json({error:"Unknown control path"},404);
+  if(!/^\/v3\/(?:admin\/(?:accounts|disable|quota)|state|device-code|enroll|command|poll|ack|provision)$/.test(path))return json({error:"Unknown control path"},404);
   try{return await env.CONTROL.get(env.CONTROL.idFromName("invite-beta")).fetch(new Request("https://internal"+path.slice(3),req));}
   catch(e){console.error("GPU control transport failed",e?.name||"Error");return json({error:"GPU control unavailable"},503);}
 }

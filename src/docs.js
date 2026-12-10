@@ -181,7 +181,7 @@ python3 -m pip install keyring</code></pre>
 <li><b>Training interruption:</b> a browser interruption does not necessarily stop training if the Colab agent remains alive. Runtime replacement and checkpoint resume are not yet supported.</li>
 </ul>
 <h3>8 · Usage and storage limits</h3>
-<p>Current invite beta: two GPU starts per rolling 24 hours, three jobs per session, 2 GiB dataset ZIP, 512 MiB model, and 24-hour session artifact retention. These are HarvestHawk limits; Google separately controls GPU availability, session duration and compute units. The researcher uses their own Colab allocation; the site operator pays for Cloudflare storage and gateway usage. Download models and datasets you want to keep.</p>
+<p>Current invite beta: two provisioning attempts per rolling 24 hours by default (including failed allocations), adjustable per researcher by the administrator, three jobs per session, 2 GiB dataset ZIP, 512 MiB model, and 24-hour session artifact retention. These are HarvestHawk limits; Google separately controls GPU availability, session duration and compute units. The researcher uses their own Colab allocation; the site operator pays for Cloudflare storage and gateway usage. Download models and datasets you want to keep.</p>
 <p>Legacy local helper and manual notebook modes are retained for administrator-managed recovery, not normal researcher onboarding. Do not ask for or share administrator credentials. <a href="#train">Return to Train &amp; test →</a></p>
 ` },
     { id: 'gpu-legacy', title: 'Legacy GPU setup (archived)', text: `

@@ -98,3 +98,17 @@ test("V3 disabled by default",async()=>{
   assert.equal((await (await req("/health")).json()).enabled,false);
   assert.equal((await req("/state")).status,503);
 });
+
+test("administrator can adjust one account's allowance without resetting usage or other accounts",async()=>{
+  const {storage,req,data,invite}=fixture(),a=await invite("owner","1".repeat(64)),b=await invite("other","2".repeat(64));
+  let rec=await storage.get("account:"+a.id);rec.starts=[Date.now()-10000,Date.now()-5000];await storage.put("account:"+a.id,rec);
+  const old=await data("/state","GET",a.accessCode);
+  assert.equal(old.quota.startsLimit,2);assert.ok(old.quota.nextStartAt>Date.now());
+  assert.equal((await req("/admin/quota","POST",a.accessCode,{id:a.id,limit:10})).status,401);
+  assert.equal((await req("/admin/quota","POST",ADMIN,{id:a.id,limit:21})).status,400);
+  const changed=await data("/admin/quota","POST",ADMIN,{id:a.id,limit:10});
+  assert.equal(changed.quota.startsLimit,10);assert.equal(changed.quota.startsUsed,2);assert.equal(changed.quota.nextStartAt,null);
+  assert.equal((await data("/state","GET",b.accessCode)).quota.startsLimit,2);
+  await data("/poll","POST",a.device,{snapshot:OFF});
+  await data("/command","POST",a.accessCode,{id:randomUUID(),type:"start",gpu:"T4"},202);
+});
