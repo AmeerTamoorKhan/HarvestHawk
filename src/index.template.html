@@ -183,10 +183,18 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
         <label class="row" style="padding:0"><span>Capture resolution</span><output></output><input id="dRes" type="range" min="640" max="2560" step="320"></label>
         <label class="row select" style="padding:0"><span>Split into patches</span><select id="dTile"><option value="0">Full frames</option><option value="640">640 px tiles</option><option value="512">512 px tiles</option></select></label>
         <label class="row" style="padding:0"><span>Min. visible ear area</span><output></output><input id="dMinPx" type="range" min="0" max="300" step="5"></label>
+        <label class="row" style="padding:0" title="Annotators skip ears that are mostly hidden. An ear is labelled when at least this share of its full outline is visible."><span>Label ears visible at least</span><output></output><input id="dMinVis" type="range" min="0" max="0.9" step="0.05"></label>
         <label class="row chk" style="padding:0"><input id="dAwn" type="checkbox"><span>Include awns in ear masks</span></label>
         <label class="row" style="padding:0"><span>Mask supersampling</span><output></output><input id="dMaskSS" type="range" min="1" max="4" step="1"></label>
         <label class="row" style="padding:0"><span>Close thin occluders across ears up to</span><output></output><input id="dMaskClose" type="range" min="0" max="20" step="1"></label>
         <label class="row chk" style="padding:0"><input id="dRandH" type="checkbox"><span>Random time of day per photo</span></label>
+        <label class="row" style="padding:0" title="Photos are rendered at this multiple of the capture size and averaged down, like a camera's optical low-pass filter."><span>Photo supersampling</span><output></output><input id="dRgbSS" type="range" min="1" max="3" step="1"></label>
+        <label class="row select" style="padding:0"><span>Ear model</span><select id="rEar"><option value="body">Ear body with spikelet ridges</option><option value="spikelets">Individual spikelets (older)</option></select></label>
+        <label class="row" style="padding:0" title="Light reaching the bottom of a closed canopy (lower = darker gaps between leaves and ears)."><span>Canopy shading</span><output></output><input id="rCanAO" type="range" min="0.2" max="1" step="0.05"></label>
+        <label class="row" style="padding:0" title="Turf patches, grass tufts, rosettes, chickweed and mayweed in the paths around each plot."><span>Grass & weeds in paths</span><output></output><input id="rPathW" type="range" min="0" max="1" step="0.05"></label>
+        <label class="row" style="padding:0" title="0 = weeds spread evenly; 1 = weeds grow in distinct patches."><span>Weed patchiness</span><output></output><input id="rPatch" type="range" min="0" max="1" step="0.05"></label>
+        <label class="row" style="padding:0"><span>Moss on path soil</span><output></output><input id="rMoss" type="range" min="0" max="1" step="0.05"></label>
+        <label class="row" style="padding:0" title="Share of photos (match samples) that take in a plot edge and the path beside it."><span>Plot-edge photos</span><output></output><input id="rEdge" type="range" min="0" max="1" step="0.05"></label>
         <label class="row chk" style="padding:0"><input id="dPip" type="checkbox"><span>Show drone camera feed</span></label>
         <button class="btn ghost" id="btShot">Capture one photo now</button>
         <p class="note" id="dsInfo"></p>

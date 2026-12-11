@@ -2,3 +2,8 @@ __pycache__/
 .DS_Store
 node_modules/
 *.zip
+tools/realism/node_modules/
+tools/realism/heads_feat.onnx
+tools/realism/feat_cache.pkl
+tools/realism/spec_*.json
+tools/realism/sim_*/

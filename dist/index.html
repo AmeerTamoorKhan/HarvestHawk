@@ -183,10 +183,18 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
         <label class="row" style="padding:0"><span>Capture resolution</span><output></output><input id="dRes" type="range" min="640" max="2560" step="320"></label>
         <label class="row select" style="padding:0"><span>Split into patches</span><select id="dTile"><option value="0">Full frames</option><option value="640">640 px tiles</option><option value="512">512 px tiles</option></select></label>
         <label class="row" style="padding:0"><span>Min. visible ear area</span><output></output><input id="dMinPx" type="range" min="0" max="300" step="5"></label>
+        <label class="row" style="padding:0" title="Annotators skip ears that are mostly hidden. An ear is labelled when at least this share of its full outline is visible."><span>Label ears visible at least</span><output></output><input id="dMinVis" type="range" min="0" max="0.9" step="0.05"></label>
         <label class="row chk" style="padding:0"><input id="dAwn" type="checkbox"><span>Include awns in ear masks</span></label>
         <label class="row" style="padding:0"><span>Mask supersampling</span><output></output><input id="dMaskSS" type="range" min="1" max="4" step="1"></label>
         <label class="row" style="padding:0"><span>Close thin occluders across ears up to</span><output></output><input id="dMaskClose" type="range" min="0" max="20" step="1"></label>
         <label class="row chk" style="padding:0"><input id="dRandH" type="checkbox"><span>Random time of day per photo</span></label>
+        <label class="row" style="padding:0" title="Photos are rendered at this multiple of the capture size and averaged down, like a camera's optical low-pass filter."><span>Photo supersampling</span><output></output><input id="dRgbSS" type="range" min="1" max="3" step="1"></label>
+        <label class="row select" style="padding:0"><span>Ear model</span><select id="rEar"><option value="body">Ear body with spikelet ridges</option><option value="spikelets">Individual spikelets (older)</option></select></label>
+        <label class="row" style="padding:0" title="Light reaching the bottom of a closed canopy (lower = darker gaps between leaves and ears)."><span>Canopy shading</span><output></output><input id="rCanAO" type="range" min="0.2" max="1" step="0.05"></label>
+        <label class="row" style="padding:0" title="Turf patches, grass tufts, rosettes, chickweed and mayweed in the paths around each plot."><span>Grass & weeds in paths</span><output></output><input id="rPathW" type="range" min="0" max="1" step="0.05"></label>
+        <label class="row" style="padding:0" title="0 = weeds spread evenly; 1 = weeds grow in distinct patches."><span>Weed patchiness</span><output></output><input id="rPatch" type="range" min="0" max="1" step="0.05"></label>
+        <label class="row" style="padding:0"><span>Moss on path soil</span><output></output><input id="rMoss" type="range" min="0" max="1" step="0.05"></label>
+        <label class="row" style="padding:0" title="Share of photos (match samples) that take in a plot edge and the path beside it."><span>Plot-edge photos</span><output></output><input id="rEdge" type="range" min="0" max="1" step="0.05"></label>
         <label class="row chk" style="padding:0"><input id="dPip" type="checkbox"><span>Show drone camera feed</span></label>
         <button class="btn ghost" id="btShot">Capture one photo now</button>
         <p class="note" id="dsInfo"></p>
@@ -459,44 +467,44 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
     winter_wheat: { name: 'Winter wheat', cls: 'wheat', winter: true, sow: [9, 20],
       stages: [[0, 0], [10, 150], [13, 330], [21, 450], [25, 560], [30, 760], [31, 820], [32, 880], [37, 990], [39, 1050], [45, 1130], [51, 1190], [55, 1250], [59, 1300], [61, 1340], [65, 1390], [69, 1440], [71, 1500], [75, 1640], [77, 1730], [83, 1860], [85, 1950], [87, 2040], [89, 2180], [92, 2280]],
       Hpot: 0.88, Ntot: 250, tillPot: 3.5, tillSurv: 0.6, seedRate: 300, gpsPot: 42, tgwPot: 47, rowSp: 0.125,
-      spike: { len: 0.085, w: 0.013, th: 0.011, n: 18, awn: 0.0, awnSpread: 0.15, nod: 0.25, density: 1.0 },
+      spike: { len: 0.085, w: 0.015, th: 0.012, n: 18, awn: 0.0, awnSpread: 0.15, nod: 0.25, density: 1.0 },
       leaf: { len: 0.25, w: 0.019, n: 8 }, stemR: 0.0022,
-      col: { leaf: [81, 112, 78], glauc: 0.35, head: [140, 164, 126], ripe: [204, 176, 110], stemRipe: [214, 196, 140] },
+      col: { leaf: [50, 82, 74], glauc: 0.4, head: [150, 186, 128], ripe: [204, 176, 110], stemRipe: [214, 196, 140] },
       fhbSus: 1.0, lodgeRes: 1.0, frostKill: -22 },
     spring_wheat: { name: 'Spring wheat', cls: 'wheat', winter: false, sow: [4, 1],
       stages: [[0, 0], [10, 140], [13, 290], [21, 380], [25, 470], [30, 600], [31, 650], [32, 700], [37, 790], [39, 840], [45, 900], [51, 950], [55, 1000], [59, 1040], [61, 1070], [65, 1110], [69, 1160], [71, 1210], [75, 1340], [77, 1420], [83, 1530], [85, 1610], [87, 1690], [89, 1800], [92, 1880]],
       Hpot: 0.82, Ntot: 200, tillPot: 2.4, tillSurv: 0.7, seedRate: 450, gpsPot: 36, tgwPot: 42, rowSp: 0.125,
-      spike: { len: 0.08, w: 0.012, th: 0.010, n: 16, awn: 0.0, awnSpread: 0.15, nod: 0.2, density: 1.0 },
+      spike: { len: 0.08, w: 0.014, th: 0.011, n: 16, awn: 0.0, awnSpread: 0.15, nod: 0.2, density: 1.0 },
       leaf: { len: 0.23, w: 0.018, n: 7 }, stemR: 0.002,
-      col: { leaf: [85, 117, 83], glauc: 0.3, head: [142, 166, 128], ripe: [206, 178, 112], stemRipe: [214, 196, 140] },
+      col: { leaf: [58, 90, 76], glauc: 0.35, head: [156, 190, 130], ripe: [206, 178, 112], stemRipe: [214, 196, 140] },
       fhbSus: 1.0, lodgeRes: 1.0, frostKill: -6 },
     winter_barley: { name: 'Winter barley', cls: 'barley', winter: true, sow: [9, 12],
       stages: [[0, 0], [10, 140], [13, 310], [21, 420], [25, 530], [30, 700], [31, 750], [32, 800], [37, 890], [39, 940], [45, 1000], [49, 1040], [51, 1070], [55, 1110], [59, 1150], [61, 1180], [65, 1220], [69, 1260], [71, 1300], [75, 1420], [77, 1490], [83, 1600], [85, 1680], [87, 1760], [89, 1880], [92, 1960]],
       Hpot: 0.95, Ntot: 200, tillPot: 4.0, tillSurv: 0.55, seedRate: 280, gpsPot: 42, tgwPot: 46, rowSp: 0.125,
       spike: { len: 0.07, w: 0.018, th: 0.016, n: 16, awn: 0.12, awnSpread: 0.35, nod: 1.0, density: 1.0, sixRow: true },
       leaf: { len: 0.2, w: 0.014, n: 8 }, stemR: 0.0021,
-      col: { leaf: [102, 127, 63], glauc: 0.1, head: [138, 156, 86], ripe: [214, 190, 118], stemRipe: [220, 204, 146] },
+      col: { leaf: [84, 108, 62], glauc: 0.1, head: [130, 150, 72], ripe: [214, 190, 118], stemRipe: [220, 204, 146] },
       fhbSus: 0.6, lodgeRes: 0.75, frostKill: -14 },
     spring_barley: { name: 'Spring barley', cls: 'barley', winter: false, sow: [4, 1],
       stages: [[0, 0], [10, 130], [13, 270], [21, 350], [25, 430], [30, 540], [31, 580], [32, 620], [37, 700], [39, 740], [45, 790], [49, 820], [51, 850], [55, 880], [59, 910], [61, 940], [65, 980], [69, 1020], [71, 1060], [75, 1170], [77, 1240], [83, 1340], [85, 1420], [87, 1490], [89, 1590], [92, 1660]],
       Hpot: 0.78, Ntot: 140, tillPot: 3.6, tillSurv: 0.72, seedRate: 340, gpsPot: 22, tgwPot: 50, rowSp: 0.125,
       spike: { len: 0.075, w: 0.010, th: 0.009, n: 22, awn: 0.12, awnSpread: 0.18, nod: 1.0, density: 1.0 },
       leaf: { len: 0.18, w: 0.013, n: 7 }, stemR: 0.0019,
-      col: { leaf: [100, 124, 61], glauc: 0.08, head: [140, 158, 88], ripe: [216, 192, 120], stemRipe: [222, 206, 150] },
+      col: { leaf: [78, 100, 58], glauc: 0.08, head: [118, 132, 62], ripe: [216, 192, 120], stemRipe: [222, 206, 150] },
       fhbSus: 0.6, lodgeRes: 0.8, frostKill: -5 },
     winter_rye: { name: 'Winter rye', cls: 'rye', winter: true, sow: [9, 15],
       stages: [[0, 0], [10, 140], [13, 300], [21, 400], [25, 500], [30, 680], [31, 730], [32, 780], [37, 870], [39, 910], [45, 970], [51, 1010], [55, 1060], [59, 1110], [61, 1160], [65, 1220], [69, 1280], [71, 1340], [75, 1480], [77, 1570], [83, 1700], [85, 1800], [87, 1890], [89, 2020], [92, 2120]],
       Hpot: 1.45, Ntot: 185, tillPot: 4.5, tillSurv: 0.5, seedRate: 200, gpsPot: 52, tgwPot: 38, rowSp: 0.125,
-      spike: { len: 0.11, w: 0.010, th: 0.009, n: 26, awn: 0.03, awnSpread: 0.25, nod: 0.6, density: 1.0 },
+      spike: { len: 0.11, w: 0.012, th: 0.010, n: 26, awn: 0.03, awnSpread: 0.25, nod: 0.6, density: 1.0 },
       leaf: { len: 0.26, w: 0.014, n: 7 }, stemR: 0.0023,
-      col: { leaf: [105, 127, 88], glauc: 0.55, head: [150, 166, 132], ripe: [196, 172, 112], stemRipe: [208, 190, 138] },
+      col: { leaf: [84, 104, 76], glauc: 0.5, head: [186, 196, 130], ripe: [196, 172, 112], stemRipe: [208, 190, 138] },
       fhbSus: 0.35, lodgeRes: 0.7, frostKill: -25 },
     winter_triticale: { name: 'Winter triticale', cls: 'triticale', winter: true, sow: [9, 18],
       stages: [[0, 0], [10, 150], [13, 320], [21, 430], [25, 540], [30, 740], [31, 800], [32, 860], [37, 960], [39, 1020], [45, 1100], [51, 1160], [55, 1220], [59, 1270], [61, 1310], [65, 1370], [69, 1420], [71, 1480], [75, 1620], [77, 1710], [83, 1840], [85, 1930], [87, 2020], [89, 2160], [92, 2260]],
       Hpot: 1.15, Ntot: 215, tillPot: 3.3, tillSurv: 0.58, seedRate: 280, gpsPot: 50, tgwPot: 46, rowSp: 0.125,
       spike: { len: 0.115, w: 0.017, th: 0.014, n: 22, awn: 0.05, awnSpread: 0.22, nod: 0.45, density: 1.0 },
       leaf: { len: 0.28, w: 0.022, n: 8 }, stemR: 0.0027,
-      col: { leaf: [95, 120, 88], glauc: 0.6, head: [156, 172, 140], ripe: [200, 174, 112], stemRipe: [212, 194, 140] },
+      col: { leaf: [66, 92, 76], glauc: 0.55, head: [170, 190, 132], ripe: [200, 174, 112], stemRipe: [212, 194, 140] },
       fhbSus: 0.9, lodgeRes: 0.8, frostKill: -20 }
   };
 
@@ -805,7 +813,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       ['N at tillering / stem elongation / flag leaf', '0–150 kg/ha each', 'Fertiliser splits applied when the crop reaches BBCH 22–25, 30–31 and 37–39 (winter crops: spring application). About 72 % is recovered by the crop, less in dry soil.'],
       ['Fungicide T1 / T2 / T3', 'on/off', 'Sprays at BBCH 32, 39 (flag leaf, the most valuable) and 63 (ear spray, reduces Fusarium). Each protects ~90 % (T3 75 %) with ~24-day decay.'],
       ['Herbicide early / spring', 'on/off', 'Early post-emergence kills ~93 % of weeds; spring (BBCH 25) ~90 % of survivors.'],
-      ['Weed pressure', '0–400 plants/m²', 'Weed seedbank. Surviving weeds reduce tillering and yield (rectangular hyperbola). Rendered as broadleaf rosettes and blackgrass with purple heads (hard negatives: they look a bit like ears but are never labelled).'],
+      ['Weed pressure', '0–400 plants/m²', 'Weed seedbank. Surviving weeds reduce tillering and yield (rectangular hyperbola). Weeds grow in patches and are drawn as seven types: grass tufts, blackgrass/ryegrass with slender seed spikes, wild oat with a nodding panicle above the crop, lobed rosettes (dandelion type), upright mealy fat hen, mayweed with white daisy heads, and chickweed mats. Seed spikes, panicles and flower heads are hard negatives: they can look like ears but are never labelled.'],
       ['Aphid insecticide', 'on/off', 'Cuts BYDV (barley yellow dwarf virus) infection by 85 %. BYDV shows as yellow, stunted patches.'],
       ['Growth regulator BBCH 31', 'on/off', 'Shortens straw ~7.5 % and lowers lodging risk.'],
       ['Irrigation', 'rain-fed / automatic', 'Automatic irrigation applies 25 mm whenever soil water depletion exceeds 55 % of the available water (BBCH 30–85).'],
@@ -826,7 +834,15 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       ['Capture resolution', '640–2560 px wide (4:3)', 'Photo size. Higher resolution = finer ground resolution at the same altitude, but slower capture and bigger files.'],
       ['Split into patches', 'full frames · 640 · 512', 'Cuts each photo into square patches named <code>…_patch_row_col</code>, matching your existing data layout.'],
       ['Min. visible ear area', '0–300 px', 'Ears with fewer visible pixels (mostly hidden or cut at the edge) are left out of the masks and annotations.'],
+      ['Label ears visible at least', '0–90 % · default 60 %', 'Annotators label an ear when enough of it can be seen. An ear whose visible pixels are less than this share of its full outline (rendered without occluders) is left out of the masks and annotations. Measured on the uploaded PLEN drone sets: with all hidden ears labelled, simulated images carried 1.5–3× more labels per tile than the hand-labelled photos.'],
       ['Include awns in ear masks', 'off by default', 'Whether barley/triticale/rye awns are part of the ear label. Keep it consistent with how your real images are labelled.'],
+      ['Photo supersampling', '1–3× · default 2×', 'The RGB photo is rendered at this multiple of the capture size and averaged down, like the optical low-pass of a real camera. Awns, blade edges and specular glints then blend into the pixel instead of aliasing into speckle. Rendering takes about the square of this factor longer.'],
+      ['Ear model', 'ear body (default) · individual spikelets', 'Ear body: a closed, plump ear with the crop’s outline (blunt club for wheat, slender tapered rye, broad triticale, flattened barley) and alternating spikelet ridges; it scatters light like real glumes, so ears read as evenly bright, ridged bodies as in drone photos at 0.5–2 mm/px. Individual spikelets: the older model built from separate spikelet pieces.'],
+      ['Canopy shading', '20–100 % · default 55 %', 'Light reaching the bottom of a closed canopy. Foliage and soil deep in the stand are darker and greener (light is filtered through leaves), so gaps between the top leaves and ears read dark from above. Ears at the top are affected least.'],
+      ['Grass & weeds in paths', '0–100 % · default 35 %', 'Turf patches (annual meadow-grass type mats), grass tufts, rosettes, chickweed, mayweed and the odd blackgrass in the strip of path around each plot. Real survey tiles at plot edges include them.'],
+      ['Weed patchiness', '0–100 % · default 60 %', '0 spreads weeds evenly; 1 puts them in distinct patches, as in real fields.'],
+      ['Moss on path soil', '0–100 % · default 35 %', 'Dark olive moss and algae crusts on compacted, moist path soil.'],
+      ['Plot-edge photos', '0–100 % · default 40 %', 'Share of matching samples that take in a plot edge and the path beside it.'],
       ['Mask supersampling', '1–4× · default 2×', 'Ear IDs are rendered at this multiple of the capture size and reduced by per-pixel majority vote, so mask edges sit where the anti-aliased ear edge is in the RGB image instead of stair-stepping. Ears are labelled by their smooth outline (a hull around the spikelets), not spikelet by spikelet, like a human annotation.'],
       ['Close thin occluders across ears up to', '0–20 mm · default 6 mm', 'A culm, awn or leaf edge crossing an ear would split its mask into fragments. Gaps narrower than this (converted to pixels from the ground resolution) are closed, but only inside the ear’s own full outline. Wider occluders (leaf blades) still cut the ear. Pieces under 4 px are dropped. 0 = strictly visible pixels.'],
       ['Random time of day per photo', 'on/off', 'Picks 8–17 h for each photo: varies sun angle and shadows (domain randomisation).'],
@@ -968,7 +984,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
 <p><b>Stresses.</b> Leaf disease grows logistically on rainy, mild days, reduced by resistance and fungicide protection. Fusarium head blight builds with rain at flowering (bleached spikelets). BYDV infection depends on warm aphid days before stem elongation. Weeds follow a rectangular-hyperbola yield loss. Lodging risk combines height, N index, ear density, grain load, variety, PGR and disease, triggered by gusts &gt;11 m/s with rain after BBCH 45. Heat &gt;30 °C around flowering cuts grains per ear; &gt;32 °C during grain fill cuts grain weight; frost at heading cuts grain set.</p>
 <p><b>Yield.</b> ears/m² × grains per ear × thousand-grain weight, minus weed and lodging losses.</p>` },
     { id: 'crops', title: 'Crop parameters (from the model)', gen: 'crops' },
-    { id: 'render', title: 'Rendering notes', text: `<p>Every shoot is real 3D geometry (instanced): stems, leaf blades with curvature, twist and per-leaf senescence/lesion shading, crop-specific ears built from spikelets with awns, swollen boots before heading, weeds. Plants sway in a wind field. Plots near the camera use full detail; farther plots use lighter geometry. Masks are rendered with the same geometry and wind state as the photo, so labels match pixels exactly, including occlusion by leaves and other ears.</p>` },
+    { id: 'render', title: 'Rendering notes', text: `<p>Every shoot is real 3D geometry (instanced): stems, leaf blades with curvature, twist and per-leaf senescence/lesion shading, crop-specific ears (a closed ear body with spikelet ridges, translucent glumes, extruded anthers at flowering, awns), swollen boots before heading, weeds in patches and path flora. Light is attenuated inside the canopy (darker, greener lower leaves and soil), and photos are supersampled and given the measured camera blur, sharpening, noise and JPEG quality. Plants sway in a wind field. Plots near the camera use full detail; farther plots use lighter geometry. Masks are rendered with the same geometry and wind state as the photo, so labels match pixels exactly, including occlusion by leaves and other ears.</p>` },
     { id: 'keys', title: 'Keyboard shortcuts', rows: [
       ['Space', 'Orbit view', 'Play / pause the season.'],
       ['W A S D, R F, Q E, Shift', 'Manual flight', 'Move, climb/descend, rotate, faster.'],
@@ -1033,10 +1049,10 @@ const SHORT = { winter_wheat: 'W-wheat', spring_wheat: 'S-wheat', winter_barley:
 const gcfg = S.deepMerge(S.DEFAULTS, {}); // global (weather, site) config
 const view = {
   rows: 4, cols: 5, plotX: 3, plotZ: 1.5, pathX: 0.5, pathZ: 1.0, design: 'diverse', designSeed: 11,
-  hour: 12.5, windScale: 1, lean: 1, matchCrop: 'winter_wheat', matchSpread: 6, matchGsd: 1.5, matchGsdMode: 'auto', matchCam: 'mavic3', matchAlt: 4, realGsd: null, realAlt: null, simGsd: null, headUse: true, earScale: [1, 1], headMatch: null, cloudOverride: null, expoGain: 1, headTint: [1, 1, 1], plantTint: [1, 1, 1], soilTint: [1, 1, 1], precip: true, shadows: true, quality: 'bal', lod0: 5, lod1: 80, dynRes: false,
+  hour: 12.5, windScale: 1, lean: 1, matchCrop: 'winter_wheat', matchSpread: 6, matchGsd: 1.5, matchGsdMode: 'auto', matchCam: 'mavic3', matchAlt: 4, realGsd: null, realAlt: null, simGsd: null, headUse: true, earScale: [1, 1], earModel: 'body', canopyAO: 0.55, groundAO: 0.4, ambient: 0.8, pathWeeds: 0.35, weedPatch: 0.6, moss: 0.35, edgeFrac: 0.4, headGlow: 0.45, rgbSS: 2, exMinVis: 0.6, headMatch: null, cloudOverride: null, expoGain: 1, headTint: [1, 1, 1], plantTint: [1, 1, 1], soilTint: [1, 1, 1], precip: true, shadows: true, quality: 'bal', lod0: 5, lod1: 80, dynRes: false,
   camMode: 'orbit', pip: true,
   // drone & camera
-  hfov: 60, gimbal: -90, capW: 1920, capH: 1440, tile: 640, alt: 3.5, speed: 2.5, overlapF: 0.7, overlapS: 0.6, area: 'all', fast: false, exAwns: false, exMinPx: 15, maskSS: 2, maskCloseMM: 6, frameW: 0, frameH: 0, winPerShot: 2, q: { blur: 0, noise: 0, jpeg: 0 }, altGroups: [], realCanopyH: null, randHour: false,
+  hfov: 60, gimbal: -90, capW: 1920, capH: 1440, tile: 640, alt: 3.5, speed: 2.5, overlapF: 0.7, overlapS: 0.6, area: 'all', fast: false, exAwns: false, exMinPx: 15, maskSS: 2, maskCloseMM: 6, frameW: 0, frameH: 0, winPerShot: 2, q: { blur: 0, noise: 0, jpeg: 0, sharp: 0 }, altGroups: [], realCanopyH: null, randHour: false,
   campFrom: 0, campTo: 0, campEvery: 7, campTarget: 400
 };
 let W = null; // season weather
@@ -1069,12 +1085,13 @@ controls.target.set(0, 0.3, 0); controls.maxPolarAngle = Math.PI * 0.495; contro
 
 const DEFAULT_ATLAS = (() => { const t = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1, THREE.RGBAFormat); t.needsUpdate = true; return t; })();
 const U = { uTime: { value: 0 }, uWind: { value: 3 }, uWindDir: { value: new THREE.Vector2(1, 0.25).normalize() },
-  uHeadAtlas: { value: DEFAULT_ATLAS }, uAtlasOn: { value: 0 }, uAtlasN: { value: 1 }, uAtlasGrid: { value: new THREE.Vector2(1, 1) } };
+  uHeadAtlas: { value: DEFAULT_ATLAS }, uAtlasOn: { value: 0 }, uAtlasN: { value: 1 }, uAtlasGrid: { value: new THREE.Vector2(1, 1) },
+  uCanH: { value: 0.8 }, uCanAO: { value: 1 }, uHeadGlow: { value: 0 } };
 const GLSL_NOISE = `
 float h21(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
 float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y); }`;
 const WIND_FN = `
-uniform float uTime; uniform float uWind; uniform vec2 uWindDir;
+uniform float uTime; uniform float uWind; uniform vec2 uWindDir; varying float vWY;
 vec3 windOffset(vec3 wp){
   float h = max(wp.y, 0.0);
   float bend = h*h*1.6 + h*0.12;
@@ -1092,6 +1109,7 @@ vec4 mvPosition = vec4( transformed, 1.0 );
 #endif
 mvPosition = modelMatrix * mvPosition;
 mvPosition.xyz += windOffset(mvPosition.xyz);
+vWY = mvPosition.y;
 mvPosition = viewMatrix * mvPosition;
 gl_Position = projectionMatrix * mvPosition;`;
 const WORLDPOS = `
@@ -1111,9 +1129,16 @@ function patchWind(shader, extra, decl = '') {
     .replace('#include <project_vertex>', PROJ)
     .replace('#include <worldpos_vertex>', WORLDPOS);
   if (extra) shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', '#include <common>\n' + GLSL_NOISE + '\nvarying vec4 vInfo; varying vec2 vLUv; varying vec3 vLoc;\n' + decl)
-    .replace('#include <color_fragment>', '#include <color_fragment>\n' + extra);
+    .replace('#include <common>', '#include <common>\n' + GLSL_NOISE + '\nvarying vec4 vInfo; varying vec2 vLUv; varying vec3 vLoc; varying float vWY; uniform float uCanH, uCanAO;\n' + decl)
+    .replace('#include <color_fragment>', '#include <color_fragment>\n' + extra + CANOPY_AO);
 }
+// Light extinction inside the canopy: foliage deep in a closed stand receives a fraction of the sky light and of the
+// sun (Beer–Lambert with LAI), so gaps between the top leaves and ears read nearly black from above, as in drone
+// photos. uCanH = canopy height of the stand in view, uCanAO = relative light at the soil surface (1 = off).
+const CANOPY_AO = `
+{ float hN = clamp(vWY / max(uCanH, 0.05), 0.0, 1.0);
+  float ao = mix(uCanAO, 1.0, smoothstep(0.0, 0.92, hN)); ao = vInfo.w > 0.5 ? sqrt(ao) : ao;
+  diffuseColor.rgb *= ao * mix(vec3(1.0), vec3(0.8, 1.06, 0.86), 1.0 - ao); }`;
 const LEAF_FRAG = `
 { float u = vLUv.x, v = vLUv.y, sd = vInfo.z*91.7;
   float n1 = vn(vec2(u*7.0+sd, v*2.5));
@@ -1129,9 +1154,9 @@ const LEAF_FRAG = `
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.13,0.09,0.045), nec*0.9);
   float rib = 1.0 - smoothstep(0.0, 0.09, abs(v-0.5));
   diffuseColor.rgb *= 0.9 + 0.16*rib + 0.05*sin(v*60.0);
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42,0.46,0.42), vInfo.w*0.22*(1.0-dead));
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.34,0.40,0.38), vInfo.w*0.22*(1.0-dead));
 }`;
-const HEAD_DECL = 'uniform sampler2D uHeadAtlas; uniform float uAtlasOn; uniform float uAtlasN; uniform vec2 uAtlasGrid;';
+const HEAD_DECL = 'uniform sampler2D uHeadAtlas; uniform float uAtlasOn; uniform float uAtlasN; uniform vec2 uAtlasGrid; uniform float uHeadGlow;';
 // vInfo.w = 1 marks crop heads; with an atlas of real head crops (from your head model) each head shows one of them,
 // as a colour ratio on top of the simulated head colour (so ripening still changes the colour)
 const HEAD_FRAG = `
@@ -1145,21 +1170,23 @@ const HEAD_FRAG = `
   float bl = smoothstep(1.0 - vInfo.x - 0.03, 1.0 - vInfo.x + 0.03, vLUv.y) * step(0.001, vInfo.x);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.66,0.53,0.42), bl*0.9);
   float sp = vn(vec2(vLUv.y*70.0 + sd, vLoc.x*900.0 + vLoc.z*700.0));
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86,0.78,0.36), smoothstep(0.78, 0.86, sp) * vInfo.y);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92,0.88,0.58), smoothstep(0.55, 0.78, sp) * vInfo.y * 0.55);
+  if (vInfo.w > 0.5) totalEmissiveRadiance += diffuseColor.rgb * uHeadGlow; // light transmitted / scattered by the glumes
   if (!atl) {
-    diffuseColor.rgb *= 0.86 + 0.22*vn(vec2(vLUv.y*40.0+sd, vLoc.x*400.0));
-    diffuseColor.rgb *= 0.62 + 0.42*smoothstep(0.0, 0.75, vLUv.x);
+    diffuseColor.rgb *= 0.88 + 0.2*vn(vec2(vLUv.y*40.0+sd, vLoc.x*400.0));
+    float knob = vn(vec2(vLUv.y*95.0 + sd, (vLoc.x + vLoc.z)*1500.0));
+    diffuseColor.rgb *= (0.84 + 0.22*smoothstep(0.05, 0.8, vLUv.x)) * (0.93 + 0.14*knob);
   }
 }`;
 function plantMat(opts = {}) {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: opts.rough ?? 0.68, metalness: 0, side: THREE.DoubleSide });
-  m.onBeforeCompile = (sh) => patchWind(sh, opts.frag, opts.decl || '');
-  m.customProgramCacheKey = () => 'plant' + (opts.key || '');
+  m.onBeforeCompile = (sh) => patchWind(sh, opts.frag || '{}', opts.decl || '');
+  m.customProgramCacheKey = () => 'plant2' + (opts.key || '');
   const dm = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide });
   dm.onBeforeCompile = (sh) => patchWind(sh, null);
   m.userData.depth = dm; return m;
 }
-const MAT = { leaf: plantMat({ frag: LEAF_FRAG, key: 'leaf', rough: 0.6 }), head: plantMat({ frag: HEAD_FRAG, decl: HEAD_DECL, key: 'head', rough: 0.55 }), stem: plantMat({ key: 'stem', rough: 0.5 }), awn: plantMat({ key: 'awn', rough: 0.5 }) };
+const MAT = { leaf: plantMat({ frag: LEAF_FRAG, key: 'leaf', rough: 0.6 }), head: plantMat({ frag: HEAD_FRAG, decl: HEAD_DECL, key: 'head', rough: 0.45 }), stem: plantMat({ key: 'stem', rough: 0.5 }), awn: plantMat({ key: 'awn', rough: 0.5 }) };
 const MASK_INST = (() => { const m = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, toneMapped: false, fog: false }); m.onBeforeCompile = (sh) => patchWind(sh, null); m.customProgramCacheKey = () => 'maskI'; return m; })();
 const MASK_FLAT = new THREE.MeshBasicMaterial({ color: 0x000000, toneMapped: false, fog: false, side: THREE.DoubleSide });
 
@@ -1183,7 +1210,61 @@ function spindle(radial = 5) {
 }
 function quad(w) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([-w / 2, 0, 0, w / 2, 0, 0, w / 4, 1, 0, -w / 4, 1, 0], 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2)); g.setIndex([0, 1, 2, 0, 2, 3]); g.computeVertexNormals(); return g; }
 function setUvY(geo, len) { const p = geo.attributes.position, uv = geo.attributes.uv; for (let i = 0; i < p.count; i++) uv.setXY(i, uv.getX(i), clamp(p.getY(i) / len, 0, 1)); return geo; }
+// Ear body as seen from a drone: a plump, closed spindle whose surface carries the alternating spikelet rows as
+// rounded ridges (real ears at 0.8–2 mm/px read as smooth, glossy bodies with a bright lit side, a shaded side and a
+// ridged edge — not as separate spikelet slivers). Cross-section is the crop's face width × thickness; the long
+// profile is crop specific (wheat blunt and club-like, rye slender and tapered, triticale broad, barley flattened).
+// uv.x carries the ridge phase (valleys darker in HEAD_FRAG), uv.y the position along the ear.
+function earProfile(cls, t) {
+  const base = sstep(0.0, 0.16, t), tipT = 1 - t;
+  if (cls === 'wheat') return Math.pow(base, 0.55) * (0.86 + 0.14 * sstep(0.15, 0.7, t)) * (1 - 0.22 * sstep(0.8, 1, t)) * Math.pow(clamp(tipT * 9, 0, 1), 0.45);
+  if (cls === 'rye') return Math.pow(Math.sin(Math.PI * clamp(t * 0.96 + 0.02, 0, 1)), 0.42) * (0.92 + 0.08 * sstep(0.2, 0.5, t));
+  if (cls === 'triticale') return Math.pow(base, 0.5) * (0.9 + 0.1 * sstep(0.1, 0.55, t)) * (1 - 0.3 * sstep(0.72, 1, t)) * Math.pow(clamp(tipT * 7, 0, 1), 0.5);
+  return Math.pow(Math.sin(Math.PI * clamp(t * 0.97 + 0.02, 0, 1)), 0.5); // barley
+}
+function earBody(crop, seed) {
+  const sp = crop.spike, len = sp.len, cls = crop.cls, r = S.mulberry32(seed * 3 + 1);
+  const RINGS = 30, RAD = 14, nSide = Math.max(4, Math.round(sp.n / 2)), pos = [], uv = [], idx = [];
+  const a0 = sp.w * 0.5 * (cls === 'rye' ? 0.95 : 1.0), b0 = sp.th * 0.5 * (cls === 'barley' && !sp.sixRow ? 0.8 : 1.0);
+  const ridge = cls === 'rye' ? 0.2 : cls === 'barley' ? 0.24 : 0.24, curve = (r() - 0.5) * 0.06 * len;
+  for (let i = 0; i <= RINGS; i++) {
+    const t = i / RINGS, y = 0.02 * len + t * len * 0.96, R = Math.max(0.02, earProfile(cls, t));
+    const bendX = curve * Math.sin(Math.PI * t) ** 2;
+    for (let k = 0; k < RAD; k++) {
+      const th = k / RAD * TAU, c = Math.cos(th), s = Math.sin(th), side = c >= 0 ? 0 : 0.5;
+      // alternating spikelets: each side's ridges are offset by half a spikelet; on the faces both rows show
+      const ph = t * nSide + side, bump = 0.5 - 0.5 * Math.cos(TAU * ph), edge = 0.55 + 0.45 * Math.abs(c);
+      const rr = R * (1 + ridge * edge * (bump - 0.45));
+      const se = (v) => Math.sign(v) * Math.pow(Math.abs(v), 0.8); // slightly boxy (4-sided) cross-section
+      pos.push(bendX + a0 * rr * se(c), y, b0 * rr * se(s)); uv.push(clamp(0.25 + 0.75 * bump * edge + 0.25 * (1 - edge), 0, 1), t);
+    }
+  }
+  for (let i = 0; i < RINGS; i++) for (let k = 0; k < RAD; k++) { const a = i * RAD + k, b = i * RAD + (k + 1) % RAD; idx.push(a, a + RAD, b, b, a + RAD, b + RAD); }
+  const nV = pos.length / 3; pos.push(0, 0.015 * len, 0, curve * 0, len * 0.995, 0); uv.push(0.3, 0, 0.3, 1);
+  for (let k = 0; k < RAD; k++) { idx.push(nV, k, (k + 1) % RAD); const tt = RINGS * RAD; idx.push(nV + 1, tt + (k + 1) % RAD, tt + k); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
 function headGeos(crop, seed, low) {
+  if (!low && view.earModel !== 'spikelets') {
+    const sp = crop.spike, r = S.mulberry32(seed), len = sp.len, body = earBody(crop, seed); const awns = [];
+    if (sp.awn > 0) {
+      const nSide = Math.max(4, Math.round(sp.n / 2)), m = new THREE.Matrix4();
+      for (let i = 0; i < nSide * 2; i++) {
+        const sd = i % 2 ? 1 : -1, t = (Math.floor(i / 2) + (sd > 0 ? 0.5 : 0) + 0.5) / nSide; if (t > 0.98) continue;
+        const R = earProfile(crop.cls, t), ox = sd * sp.w * 0.42 * R, y = 0.02 * len + t * len * 0.96;
+        const reps = sp.sixRow ? 3 : 1;
+        for (let k = 0; k < reps; k++) {
+          const oz = (k - (reps - 1) / 2) * sp.th * 0.35 * R;
+          const al = sp.awn * (0.75 + 0.35 * t) * (0.85 + 0.3 * r());
+          const dir = new THREE.Vector3(sd * sp.awnSpread * (0.5 + 0.5 * r()) + ox * 4, 1, (r() - 0.5) * sp.awnSpread + oz * 4).normalize();
+          const qa = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), r() * Math.PI));
+          m.compose(new THREE.Vector3(ox, y + len / nSide * 0.3, oz), qa, new THREE.Vector3(1, al, 1)); awns.push(quad(0.0009).applyMatrix4(m));
+        }
+      }
+    }
+    return { head: body, awn: awns.length ? setUvY(mergeGeometries(awns), len + sp.awn) : null };
+  }
   const sp = crop.spike, r = S.mulberry32(seed), len = sp.len; const n = low ? Math.ceil(sp.n / 2) : sp.n; const base = spindle(low ? 3 : 4);
   const parts = [], awns = []; const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
   for (let i = 0; i < n; i++) {
@@ -1217,13 +1298,36 @@ function broadleafGeo() {
   for (let s = 0; s <= seg; s++) { const t = s / seg; const w = Math.sin(Math.PI * Math.min(1, t * 0.95 + 0.05)) * 0.32; const y = 0.18 * t - 0.12 * t * t; for (let k = 0; k < 3; k++) { pos.push(t, y + (k === 1 ? 0.03 : 0), (k - 1) * w); uv.push(t, k / 2); } if (s < seg) { const b = s * 3; idx.push(b, b + 3, b + 1, b + 1, b + 3, b + 4, b + 1, b + 4, b + 2, b + 2, b + 4, b + 5); } }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals(); return g;
 }
-const LEAF_VARIANTS = [[72, 55], [80, 70], [62, 125], [48, 175], [82, 40]];
+// weed geometry: lobed rosette leaf (dandelion / sow-thistle type), flower head parts, wild-oat panicle
+function lobedLeafGeo() {
+  const pos = [], uv = [], idx = []; const seg = 14;
+  for (let s = 0; s <= seg; s++) { const t = s / seg; const lobe = 0.5 + 0.5 * Math.abs(Math.sin(t * Math.PI * 4.5)); const w = Math.sin(Math.PI * Math.min(1, t * 0.92 + 0.08)) * 0.2 * (0.45 + 0.55 * lobe) * (1 - 0.3 * t); const y = 0.06 * t - 0.05 * t * t;
+    for (let k = 0; k < 3; k++) { pos.push(t, y + (k === 1 ? 0.012 : 0), (k - 1) * w); uv.push(t, k / 2); } if (s < seg) { const b = s * 3; idx.push(b, b + 3, b + 1, b + 1, b + 3, b + 4, b + 1, b + 4, b + 2, b + 2, b + 4, b + 5); } }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals(); return g;
+}
+function rayGeo() { // daisy ray florets: a star-shaped disc facing up, unit radius
+  const n = 14, pos = [0, 0, 0], uv = [0.5, 0], idx = [];
+  for (let k = 0; k <= n * 2; k++) { const a = k / (n * 2) * TAU, r = k % 2 ? 1 : 0.62; pos.push(Math.cos(a) * r, -0.08 * r * r, Math.sin(a) * r); uv.push(0.5, r); if (k > 0) idx.push(0, k + 1, k); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals(); return g;
+}
+function panicleGeo() { // wild oat: a nodding open panicle of pendulous spikelets on fine branches, unit height
+  const r = S.mulberry32(91), parts = []; const m = new THREE.Matrix4(), q = new THREE.Quaternion();
+  parts.push(new THREE.CylinderGeometry(0.0012, 0.0016, 1, 3, 1, true).translate(0, 0.5, 0));
+  for (let i = 0; i < 11; i++) { const y = 0.25 + 0.72 * i / 10, a = i * 2.4, L = 0.12 * (1.1 - 0.6 * i / 10);
+    const br = new THREE.CylinderGeometry(0.0007, 0.0007, L, 3, 1, true).translate(0, L / 2, 0); q.setFromEuler(new THREE.Euler(Math.cos(a) * 1.1, 0, Math.sin(a) * 1.1)); m.compose(new THREE.Vector3(0, y, 0), q, new THREE.Vector3(1, 1, 1)); parts.push(br.applyMatrix4(m));
+    const tip = new THREE.Vector3(0, L, 0).applyQuaternion(q).add(new THREE.Vector3(0, y, 0)); const sp = spindle(4); sp.deleteAttribute('normal');
+    m.compose(tip.add(new THREE.Vector3(0, -0.012, 0)), new THREE.Quaternion().setFromEuler(new THREE.Euler((r() - 0.5) * 0.5, 0, (r() - 0.5) * 0.5)), new THREE.Vector3(0.0045, 0.012, 0.0035)); parts.push(sp.applyMatrix4(m)); }
+  for (const g of parts) { if (g.attributes.normal) g.deleteAttribute('normal'); }
+  const g = mergeGeometries(parts.map(g => g.index ? g.toNonIndexed() : g)); g.computeVertexNormals(); return g;
+}
+const LEAF_VARIANTS = [[72, 55], [80, 70], [55, 115], [44, 170], [72, 62]];
 const BASEGEO = {
-  leaf: [LEAF_VARIANTS.map(([a, d]) => leafGeo(a, d, 6, 0.6)), LEAF_VARIANTS.map(([a, d]) => leafGeo(a, d, 3, 0.6))],
+  leaf: [LEAF_VARIANTS.map(([a, d]) => leafGeo(a, d, 6, 0.25)), LEAF_VARIANTS.map(([a, d]) => leafGeo(a, d, 3, 0.25))],
   stem: [new THREE.CylinderGeometry(1, 1, 1, 5, 1, true).translate(0, 0.5, 0), new THREE.CylinderGeometry(1, 1, 1, 3, 1, true).translate(0, 0.5, 0)],
   // flag-leaf sheath around the emerging ear: spindle-shaped and open (no flat end cap that reads as a disc from above)
   boot: [7, 4].map(seg => new THREE.LatheGeometry([[0.5, 0], [0.85, 0.18], [1, 0.4], [0.88, 0.66], [0.5, 0.88], [0.12, 1]].map(([x, y]) => new THREE.Vector2(x, y)), seg)),
-  wleaf: broadleafGeo(), wgrass: leafGeo(70, 110, 6, 0.3), wspike: new THREE.CylinderGeometry(0.0022, 0.003, 1, 6, 1, false).translate(0, 0.5, 0)
+  wleaf: broadleafGeo(), wgrass: leafGeo(70, 110, 6, 0.3), wspike: new THREE.CylinderGeometry(0.0022, 0.003, 1, 6, 1, false).translate(0, 0.5, 0),
+  wlobe: lobedLeafGeo(), wray: rayGeo(), wdisk: new THREE.SphereGeometry(1, 8, 4, 0, TAU, 0, Math.PI / 2), wpan: panicleGeo(), wblade: leafGeo(40, 60, 5, 0.15)
 };
 const CROPGEO = {};
 function headLow(crop) {
@@ -1232,6 +1336,11 @@ function headLow(crop) {
   g.computeVertexNormals(); return setUvY(g, sp.len);
 }
 function awnLow(crop) { const sp = crop.spike; const qs = []; const m = new THREE.Matrix4(); for (let k = 0; k < 4; k++) { const a = k / 4 * Math.PI; const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), a).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), (k % 2 ? 1 : -1) * sp.awnSpread * 0.4)); m.compose(new THREE.Vector3(0, sp.len * 0.35, 0), q, new THREE.Vector3(1, sp.awn + sp.len * 0.6, 1)); qs.push(quad(sp.w * 0.9).applyMatrix4(m)); } return setUvY(mergeGeometries(qs), sp.len + sp.awn); }
+function resetEarGeometry() { // after switching the ear model: drop cached head geometry and the plots' head/awn meshes
+  for (const k in CROPGEO) delete CROPGEO[k]; for (const k in ENVGEO) delete ENVGEO[k];
+  for (const p of plots) for (const part of ['head', 'awn']) { const e = p.mesh[part]; if (!e) continue; p.group.remove(e.im0); e.im1 && p.group.remove(e.im1); e.im0.dispose(); e.im1 && e.im1.dispose(); delete p.mesh[part]; }
+  markAllDirty();
+}
 function cropGeo(key) { if (!CROPGEO[key]) { const c = S.CROPS[key]; const g0 = headGeos(c, 17, false); CROPGEO[key] = { head: [g0.head, headLow(c)], awn: g0.awn, awnL: g0.awn ? awnLow(c) : null }; } return CROPGEO[key]; }
 // Label geometry: a smooth closed hull around the rendered spikelets (per-height extents of the real head mesh,
 // smoothed along the ear, superellipse cross-section). Rendering this in the mask pass gives the compact ear outline
@@ -1263,7 +1372,7 @@ function earEnvelope(key) {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
   return (ENVGEO[key] = g);
 }
-const PARTS = ['leaf0', 'leaf1', 'leaf2', 'leaf3', 'leaf4', 'stem', 'boot', 'head', 'awn', 'wleaf', 'wgrass', 'wspike'];
+const PARTS = ['leaf0', 'leaf1', 'leaf2', 'leaf3', 'leaf4', 'stem', 'boot', 'head', 'awn', 'wleaf', 'wgrass', 'wspike', 'wlobe', 'wray', 'wdisk', 'wpan', 'wblade'];
 function partSpec(part, cropKey) {
   const cg = cropGeo(cropKey);
   if (part.startsWith('leaf')) { const k = +part[4]; return { g0: BASEGEO.leaf[0][k], g1: k === 3 ? null : BASEGEO.leaf[1][k], mat: MAT.leaf, role: 'occ', cast: true }; }
@@ -1272,9 +1381,14 @@ function partSpec(part, cropKey) {
     case 'boot': return { g0: BASEGEO.boot[0], g1: BASEGEO.boot[1], mat: MAT.stem, role: 'occ', cast: true };
     case 'head': return { g0: cg.head[0], g1: cg.head[1], mat: MAT.head, role: 'head', cast: true };
     case 'awn': return cg.awn ? { g0: cg.awn, g1: S.CROPS[cropKey].spike.awn >= 0.05 ? cg.awnL : null, mat: MAT.awn, role: 'awn', cast: false } : null;
-    case 'wleaf': return { g0: BASEGEO.wleaf, g1: BASEGEO.wleaf, mat: MAT.leaf, role: 'occ', cast: false };
+    case 'wleaf': return { g0: BASEGEO.wleaf, g1: BASEGEO.wleaf, mat: MAT.leaf, role: 'occ', cast: true };
     case 'wgrass': return { g0: BASEGEO.wgrass, g1: BASEGEO.wgrass, mat: MAT.leaf, role: 'occ', cast: false };
-    case 'wspike': return { g0: BASEGEO.wspike, g1: BASEGEO.wspike, mat: MAT.head, role: 'occ', cast: false };
+    case 'wspike': return { g0: BASEGEO.wspike, g1: BASEGEO.wspike, mat: MAT.stem, role: 'occ', cast: false };
+    case 'wlobe': return { g0: BASEGEO.wlobe, g1: BASEGEO.wlobe, mat: MAT.leaf, role: 'occ', cast: false };
+    case 'wblade': return { g0: BASEGEO.wblade, g1: BASEGEO.wblade, mat: MAT.leaf, role: 'occ', cast: false };
+    case 'wray': return { g0: BASEGEO.wray, g1: BASEGEO.wray, mat: MAT.stem, role: 'occ', cast: false };
+    case 'wdisk': return { g0: BASEGEO.wdisk, g1: BASEGEO.wdisk, mat: MAT.stem, role: 'occ', cast: false };
+    case 'wpan': return { g0: BASEGEO.wpan, g1: BASEGEO.wpan, mat: MAT.stem, role: 'occ', cast: true };
   }
 }
 function shareGeo(base, info) { const g = new THREE.BufferGeometry(); g.index = base.index; for (const k in base.attributes) g.setAttribute(k, base.attributes[k]); g.setAttribute('aInfo', info); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e4); return g; }
@@ -1288,7 +1402,7 @@ function grow(s, n) { if (n <= s.cap) return; let c = s.cap; while (c < n) c = M
 const sky = new Sky(); sky.scale.setScalar(5000); scene.add(sky);
 const sunDir = new THREE.Vector3();
 const sun = new THREE.DirectionalLight(0xffffff, 3); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.015; scene.add(sun); scene.add(sun.target);
-const hemi = new THREE.HemisphereLight(0xbfd4ff, 0x5a4a3a, 0.8); scene.add(hemi);
+const hemi = new THREE.HemisphereLight(0xbfd4ff, 0x3c4636, 0.8); scene.add(hemi);
 scene.fog = new THREE.FogExp2(0xc8d2dc, 0.0022);
 const cloudMat = new THREE.ShaderMaterial({
   side: THREE.BackSide, transparent: true, depthWrite: false, fog: false,
@@ -1377,8 +1491,34 @@ groundMat.onBeforeCompile = (sh) => {
       float m = vn(vGW.xz * 0.11) * 0.6 + vn(vGW.xz * 0.37 + 4.0) * 0.4;
       diffuseColor.rgb *= 0.8 + 0.38 * m;
       diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.92, 0.95, 1.0), smoothstep(0.55, 0.8, vn(vGW.xz * 0.05 + 9.0)));
+      // soil under a closed canopy gets little sky light (see CANOPY_AO)
+      vec2 cu = (vGW.xz - uCovRect.xy) / uCovRect.zw;
+      float cov = (cu.x > 0.0 && cu.y > 0.0 && cu.x < 1.0 && cu.y < 1.0) ? texture2D(uCovTex, cu).r : 0.0;
+      diffuseColor.rgb *= mix(vec3(1.0), uGroundAO * vec3(0.78, 1.0, 0.8), cov); // shaded, green-lit soil under the stand
+      // moss / algae crusts on compacted, moist path soil (patchy, dark olive)
+      float mo = smoothstep(0.52, 0.72, vn(vGW.xz * 2.3 + 3.0) * 0.65 + vn(vGW.xz * 9.0) * 0.35) * uMoss * (1.0 - 0.7 * cov);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.2, 0.07) * (0.7 + 0.6 * vn(vGW.xz * 40.0)), mo * 0.75);
     }`);
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uCovTex; uniform vec4 uCovRect; uniform float uGroundAO, uMoss;');
+  Object.assign(sh.uniforms, GCOV.u);
 };
+// canopy cover of every plot, painted in world space for the ground shader
+const GCOV = (() => { const c = document.createElement('canvas'); c.width = c.height = 256; const t = new THREE.CanvasTexture(c); t.minFilter = t.magFilter = THREE.LinearFilter; t.generateMipmaps = false;
+  return { c, t, u: { uCovTex: { value: t }, uCovRect: { value: new THREE.Vector4(-1, -1, 2, 2) }, uGroundAO: { value: 1 }, uMoss: { value: 0 } } }; })();
+const canopyCover = (b) => b == null ? 0 : sstep(21, 45, b) * (1 - 0.45 * sstep(84, 95, b));
+// Light extinction in the stand: uCanH follows the plots in view (or the given plot), uCanAO the stand's cover.
+function updateCanopyLight(focus) {
+  const list = focus ? [focus] : plots; let hs = 0, cs = 0, n = 0;
+  for (const p of list) { const d = plotDay(p); if (!d || d.bbch < 10) continue; hs += d.height; cs += canopyCover(d.bbch); n++; }
+  const cov = n ? cs / n : 0; U.uCanH.value = n ? Math.max(0.05, hs / n) : 0.5; U.uCanAO.value = lerp(1, view.canopyAO, cov);
+  GCOV.u.uGroundAO.value = view.groundAO; GCOV.u.uMoss.value = view.moss;
+  const fw = fieldW() + 2, fd = fieldD() + 2; GCOV.u.uCovRect.value.set(-fw / 2, -fd / 2, fw, fd);
+  const g = GCOV.c.getContext('2d'); const W = GCOV.c.width, H = GCOV.c.height; g.filter = 'none'; g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+  g.filter = `blur(${Math.max(1, Math.round(0.06 / fw * W))}px)`;
+  for (const p of plots) { const d = plotDay(p); const c = canopyCover(d ? d.bbch : null); if (c <= 0) continue; const v = Math.round(255 * c);
+    g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect((p.cx - p.Lx / 2 + fw / 2) / fw * W, (p.cz - p.Lz / 2 + fd / 2) / fd * H, p.Lx / fw * W, p.Lz / fd * H); }
+  g.filter = 'none'; GCOV.t.needsUpdate = true;
+}
 const ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), groundMat); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
 let soilTexKey = '';
 function updateSoilTexture(dry) { const d = dry > 0.45; const key = gcfg.soil + (d ? 'd' : 'w'); if (key === soilTexKey) return; soilTexKey = key; const t = soilTextures(gcfg.soil, d); groundMat.map = t.map; groundMat.bumpMap = t.bump; groundMat.bumpScale = 2.2; groundMat.needsUpdate = true; fitGroundUV(); }
@@ -1526,10 +1666,24 @@ function buildLayout(p) {
     for (let k = 0; k < n; k++) { const x = -Lx / 2 + 0.05 + r() * (Lx - 0.1), zz = z + (r() - 0.5) * 0.03; const wx = x + p.cx, wz = zz + p.cz;
       plants.push({ x, z: zz, est: r(), vig: 0.86 + 0.28 * fbm(wx * 0.45, wz * 0.45, gcfg.seed + 1) + (r() - 0.5) * 0.08, az0: r() * TAU, tr: r(), bOff: (r() - 0.5) * 2.2, lean: r(), leanAz: r() * TAU, s: r(), s2: r(), bydvN: fbm(wx * 0.7 + 30, wz * 0.7, gcfg.seed + 3) + r() * 0.06, lodN: fbm(wx * 0.35 + 10, wz * 0.35, gcfg.seed + 4) + r() * 0.05, fhbR: r() }); }
   }
-  const weeds = []; const nW = Math.round(400 * Lx * Lz / 10 + 60);
-  for (let i = 0; i < nW; i++) weeds.push({ x: (r() - 0.5) * Lx, z: (r() - 0.5) * Lz, grass: r() < 0.4, s: r(), az: r() * TAU });
+  // Weeds come in patches (seed shadow of earlier years, wet spots, sprayer misses), so positions are drawn from a
+  // clustered field; species mix covers grass weeds (blackgrass, ryegrass, wild oat — their seed heads are hard
+  // negatives that look like ears), rosettes, upright broadleaves (fat hen), mayweed in flower and chickweed mats.
+  // The band of path around the plot (half the path width) gets turf patches and path weeds (view.pathWeeds).
+  const weeds = [], pathWeeds = []; const nW = Math.round(400 * Lx * Lz / 10 + 60); const ws = gcfg.seed * 13 + p.idx * 7 + 9;
+  const pick = (tab) => { let u = r(), k = 0; for (; k < tab.length - 1; k++) { if (u < tab[k][1]) break; u -= tab[k][1]; } return tab[k][0]; };
+  const IN = [['grass', 0.26], ['bgrass', 0.13], ['oat', 0.05], ['rosette', 0.18], ['fathen', 0.12], ['mayweed', 0.11], ['chick', 0.15]];
+  const OUT = [['patch', 0.38], ['grass', 0.22], ['rosette', 0.14], ['chick', 0.14], ['mayweed', 0.08], ['bgrass', 0.04]];
+  for (let t = 0; weeds.length < nW && t < nW * 12; t++) { const x = (r() - 0.5) * Lx, z = (r() - 0.5) * Lz;
+    const c = sstep(0.42, 0.68, fbm((x + p.cx) * 1.1, (z + p.cz) * 1.1, ws)); if (r() > lerp(1, 0.06 + 0.94 * c, view.weedPatch)) continue;
+    weeds.push({ x, z, type: pick(IN), grass: false, s: r(), az: r() * TAU, k: r() }); }
+  const mxw = Math.min(0.6, view.pathX / 2), mzw = Math.min(0.6, view.pathZ / 2), band = (Lx + 2 * mxw) * (Lz + 2 * mzw) - Lx * Lz;
+  const nP = Math.round(band * 26 * view.pathWeeds);
+  for (let t = 0; pathWeeds.length < nP && t < nP * 30; t++) { const x = (r() - 0.5) * (Lx + 2 * mxw), z = (r() - 0.5) * (Lz + 2 * mzw); if (Math.abs(x) < Lx / 2 + 0.02 && Math.abs(z) < Lz / 2 + 0.02) continue;
+    const c = sstep(0.38, 0.66, fbm((x + p.cx) * 0.9 + 17, (z + p.cz) * 0.9, ws + 3)); if (r() > lerp(1, 0.04 + 0.96 * c, view.weedPatch)) continue;
+    pathWeeds.push({ x, z, type: pick(OUT), s: r(), az: r() * TAU, k: r() }); }
   const q = (k) => plants.map(pl => pl[k]).sort((a, b) => a - b);
-  return { plants, weeds, qBydv: q('bydvN'), qLod: q('lodN'), seedRate };
+  return { plants, weeds, pathWeeds, qBydv: q('bydvN'), qLod: q('lodN'), seedRate };
 }
 function plotCfg(p) { const c = S.deepMerge(gcfg, p.over); c.seedRate = p.over.seedRate; return c; }
 function simPlot(p) { p.sim = S.simulate(plotCfg(p), W); p.dirty = true; }
@@ -1622,8 +1776,8 @@ function buildPlot(p) {
         const isEar = b >= 41; const e = clamp((b - 51) / 8, 0, 1);
         const Hc = isEar ? Math.max(0.03, Htot - Lh * (1 + 1.05 * e)) : Math.max(0.01, Htot * (b < 30 ? 0.25 : 0.78));
         const stemTop = isEar && b >= 51 ? Hc + 1.05 * Lh * e : Hc;
-        mixC(sc, lc, stemR, sstep(73, 90, b)); sc.multiplyScalar(b < 30 ? 0.85 : 1);
-        const sr = crop.stemR * (0.8 + 0.4 * vig) * (b < 30 ? 1.4 : 1);
+        mixC(sc, lc, stemR, sstep(76, 92, b)); sc.multiplyScalar(b < 30 ? 0.85 : 0.82);
+        const sr = crop.stemR * (0.7 + 0.35 * vig) * (b < 30 ? 1.4 : 1);
         put('stem', P.set(bx, 0, bz), Q, SC.set(sr, stemTop, sr), sc);
         if (isEar && b < 60) { const bootR = Math.max(sp.w, sp.th) * 0.48; const bt = Math.min(1, (b - 41) / 4); P.set(bx, 0, bz).addScaledVector(DIR, Hc); put('boot', P, Q, SC.set(bootR * bt, Lh * (0.9 + 0.1 * bt), bootR * bt), lc); }
         if (isEar && (b >= 49.5 || (crop.cls === 'barley' && b >= 47))) {
@@ -1672,16 +1826,70 @@ function buildPlot(p) {
         }
       }
     }
-    // weeds
+    // weeds (in-plot, clustered) and path flora
     const wsz = sstep(10, 45, b0); const wN = Math.min(L.weeds.length, Math.round(d.weeds * p.Lx * p.Lz));
-    const wc = lin([96, 132, 62]), wg = lin([86, 112, 70]), ws = lin([118, 96, 104]);
-    if (wsz > 0.02) for (let i = 0; i < wN; i++) {
-      const w = L.weeds[i]; const wx = ox + w.x, wz = oz + w.z;
-      if (w.grass) {
-        for (let j = 0; j < 5; j++) { const Ll = (0.06 + 0.16 * wsz) * (0.7 + 0.5 * w.s); Q2.setFromEuler(E.set(0, -(w.az + j * 1.3), 0)); put('wgrass', P.set(wx, 0.003, wz), Q2, SC.set(Ll, Ll, 0.006), wg, [sstep(75, 92, b0), 0, w.s, 0.1]); }
-        if (b0 >= 45) { const h = Hf * (0.7 + 0.25 * w.s) * sstep(45, 58, b0); for (let j = 0; j < 2; j++) { DIR.set(Math.cos(w.az + j * 2) * 0.12, 1, Math.sin(w.az + j * 2) * 0.12).normalize(); Q.setFromUnitVectors(UP, DIR); put('wspike', P.set(wx + j * 0.01, 0, wz), Q, SC.set(1, h, 1), _c1.copy(wg).lerp(ripeC, sstep(70, 88, b0)), null); const hp = P.clone().addScaledVector(DIR, h); put('wspike', hp, Q, SC.set(1.6, 0.07, 1.6), _c1.copy(ws).lerp(ripeC, sstep(70, 86, b0)), null); } }
-      } else { const Ll = (0.02 + 0.06 * wsz) * (0.6 + 0.8 * w.s); for (let j = 0; j < 7; j++) { Q2.setFromEuler(E.set(0, -(w.az + j * 0.9), 0)); put('wleaf', P.set(wx, 0.004 + j * 0.002, wz), Q2, SC.set(Ll * (0.7 + 0.05 * j), Ll, Ll), wc, [sstep(80, 95, b0) * 0.8, 0, (w.s + j * 0.1) % 1, 0]); } }
-    }
+    const WC = { grass: lin([92, 124, 66]), bgrass: lin([84, 110, 70]), turf: lin([88, 126, 62]), ros: lin([66, 112, 50]), fat: lin([108, 128, 106]), may: lin([78, 116, 58]), chick: lin([82, 136, 58]),
+      spike: lin([112, 120, 82]), ray: lin([238, 238, 228]), disk: lin([222, 186, 40]), oat: lin([150, 158, 104]), dry: lin([170, 150, 96]) };
+    const wc_ = new THREE.Color(), WQ = new THREE.Quaternion(), WQ2 = new THREE.Quaternion(), WE = new THREE.Euler(), WP = new THREE.Vector3(), WD = new THREE.Vector3();
+    const jit = (c, sd, k = 0.18) => wc_.copy(c).multiplyScalar(1 - k / 2 + k * sd);
+    const sen0 = sstep(80, 95, b0) * 0.8;
+    const drawWeed = (w, inPlot) => {
+      const wx = ox + w.x, wz = oz + w.z, h = (i) => hash2(Math.floor(w.s * 1e6), i, 77);
+      const gz = inPlot ? wsz : Math.max(wsz, 0.6); // path flora is established all season
+      switch (w.type) {
+        case 'patch': { // dense turf mat (annual meadow-grass / couch): many short blades
+          const R = (0.07 + 0.22 * w.s) * (0.6 + 0.4 * gz), nb = Math.min(320, Math.round(40 + 2600 * R * R));
+          for (let j = 0; j < nb; j++) { const a = h(j) * TAU, rr = Math.sqrt(h(j + 500)) * R, Ll = (0.035 + 0.07 * gz) * (0.6 + 0.8 * h(j + 900));
+            WE.set((h(j + 1300) - 0.5) * 0.5, -(h(j + 1700) * TAU), 0); WQ.setFromEuler(WE);
+            put('wgrass', WP.set(wx + Math.cos(a) * rr, 0.002, wz + Math.sin(a) * rr), WQ, SC.set(Ll, Ll * (0.5 + 0.5 * h(j + 2100)), 0.0035), jit(WC.turf, h(j + 2500), 0.3), [sen0 + 0.25 * h(j + 2900) * h(j + 2900), 0, h(j + 3300), 0.05]); }
+          break; }
+        case 'grass': case 'bgrass': { // tufts; blackgrass / ryegrass culms with slender spikes from mid season
+          const nb = 7 + Math.floor(w.s * 12), Ll0 = (0.07 + 0.2 * gz) * (0.7 + 0.6 * w.s); const base = w.type === 'bgrass' ? WC.bgrass : WC.grass;
+          for (let j = 0; j < nb; j++) { const Ll = Ll0 * (0.6 + 0.6 * h(j)); WE.set((h(j + 40) - 0.5) * 0.6, -(w.az + j * 2.4), 0); WQ.setFromEuler(WE);
+            put('wgrass', WP.set(wx + (h(j + 80) - 0.5) * 0.02, 0.003, wz + (h(j + 120) - 0.5) * 0.02), WQ, SC.set(Ll, Ll, 0.004 + 0.003 * h(j + 160)), jit(base, h(j + 200)), [sen0, 0, h(j + 240), 0.08]); }
+          if (b0 >= 47 && (w.type === 'bgrass' || w.k < 0.35)) { const nc = 2 + Math.floor(w.k * 5), Hh = (inPlot ? Hf * (0.75 + 0.3 * w.s) : 0.25 + 0.35 * w.s) * sstep(45, 60, b0);
+            for (let j = 0; j < nc; j++) { WD.set(Math.cos(w.az + j * 1.9) * (0.15 + 0.25 * h(j + 300)), 1, Math.sin(w.az + j * 1.9) * (0.15 + 0.25 * h(j + 300))).normalize(); WQ.setFromUnitVectors(UP, WD);
+              const hh = Hh * (0.8 + 0.3 * h(j + 340)); put('wspike', WP.set(wx, 0, wz), WQ, SC.set(0.7, hh, 0.7), _c1.copy(base).lerp(WC.dry, sstep(70, 88, b0)), null);
+              const sl = w.type === 'bgrass' ? 0.07 + 0.05 * h(j + 380) : 0.1 + 0.08 * h(j + 380); const tp = WP.clone().addScaledVector(WD, hh);
+              put('wspike', tp, WQ, SC.set(w.type === 'bgrass' ? 1.5 : 2.2, sl, w.type === 'bgrass' ? 1.5 : 0.9), _c2.copy(WC.spike).lerp(WC.dry, sstep(68, 86, b0)), null); } }
+          break; }
+        case 'oat': { // wild oat: taller than the crop, broad leaves, nodding panicle
+          const nc = 2 + Math.floor(w.k * 3), Hh = Hf * (1.02 + 0.25 * w.s) * sstep(30, 62, b0);
+          for (let j = 0; j < nc; j++) { WD.set(Math.cos(w.az + j * 2.2) * 0.2, 1, Math.sin(w.az + j * 2.2) * 0.2).normalize(); WQ.setFromUnitVectors(UP, WD);
+            put('stem', WP.set(wx, 0, wz), WQ, SC.set(0.0022, Hh, 0.0022), _c1.copy(WC.grass).lerp(WC.dry, sstep(72, 90, b0)), null);
+            for (let l = 0; l < 3; l++) { WE.set(0, -(w.az + j * 2.2 + l * 2.1), 0); WQ2.setFromEuler(WE); put('wblade', WP.set(wx, 0, wz).addScaledVector(WD, Hh * (0.3 + 0.22 * l)), WQ2, SC.set(0.2, 0.2, 0.012), jit(WC.grass, h(j * 7 + l)), [sen0 + 0.3 * sstep(60, 85, b0) * (l === 0 ? 1 : 0.4), 0, h(j * 3 + l), 0.15]); }
+            if (b0 >= 50) { const pw = 0.17 + 0.08 * h(j + 50); WQ2.setFromAxisAngle(AX.set(-WD.z, 0, WD.x).normalize(), 0.35); put('wpan', WP.set(wx, 0, wz).addScaledVector(WD, Hh), WQ2.multiply(WQ), SC.set(pw, pw, pw), _c2.copy(WC.oat).lerp(WC.dry, sstep(70, 88, b0)), null); } }
+          break; }
+        case 'rosette': { // dandelion / sow-thistle rosettes, lobed leaves flat on the soil
+          const nl = 8 + Math.floor(w.k * 6), Ll = (0.03 + 0.11 * gz) * (0.6 + 0.8 * w.s);
+          for (let j = 0; j < nl; j++) { WE.set(0, -(w.az + j * 2.4), (h(j) - 0.5) * 0.3); WQ.setFromEuler(WE); put(j % 2 ? 'wlobe' : 'wleaf', WP.set(wx, 0.004 + j * 0.0015, wz), WQ, SC.set(Ll * (0.7 + 0.4 * h(j + 20)), Ll * 0.6, Ll * (j % 2 ? 1 : 0.55)), jit(WC.ros, h(j + 40)), [sen0, 0, h(j + 60), 0]); }
+          if (b0 >= 50 && w.k > 0.5) for (let j = 0; j < 2; j++) { const hh = 0.12 + 0.15 * h(j + 90); WD.set((h(j + 91) - 0.5) * 0.5, 1, (h(j + 92) - 0.5) * 0.5).normalize(); WQ.setFromUnitVectors(UP, WD); put('wspike', WP.set(wx, 0, wz), WQ, SC.set(0.5, hh, 0.5), WC.ros, null); const tp = WP.clone().addScaledVector(WD, hh); const fr = 0.014 + 0.006 * h(j + 93); put('wray', tp, WQ.identity(), SC.set(fr, fr, fr), WC.disk, null); }
+          break; }
+        case 'fathen': { // upright, mealy grey-green broadleaf that can reach through the canopy
+          const Hh = (0.12 + (inPlot ? Hf * 0.9 : 0.5) * sstep(20, 66, b0)) * (0.55 + 0.6 * w.s), nn = 6 + Math.floor(w.k * 5);
+          put('stem', WP.set(wx, 0, wz), WQ.identity(), SC.set(0.003, Hh, 0.003), WC.fat, null);
+          for (let j = 0; j < nn; j++) { const t = (j + 0.5) / nn, Ll = (0.03 + 0.05 * gz) * (1.15 - 0.6 * t); WE.set(0, -(w.az + j * 2.4), -0.35 - 0.3 * h(j)); WQ.setFromEuler(WE);
+            put('wleaf', WP.set(wx, Hh * t, wz), WQ, SC.set(Ll, Ll * 0.4, Ll * 0.85), jit(WC.fat, h(j + 30), 0.12), [sen0 * (1 - t), 0, h(j + 50), 0.55]); }
+          if (b0 >= 55) for (let j = 0; j < 9; j++) { const t = 0.75 + 0.25 * h(j + 70), a = h(j + 80) * TAU, rr = 0.012 + 0.02 * h(j + 85); const fr = 0.005 + 0.004 * h(j + 87); put('wdisk', WP.set(wx + Math.cos(a) * rr, Hh * t, wz + Math.sin(a) * rr), WQ.identity(), SC.set(fr, fr * 1.6, fr), _c1.copy(WC.fat).multiplyScalar(0.92), null); }
+          break; }
+        case 'mayweed': { // finely divided leaves and white daisy heads (bright hard negatives)
+          const Hh = (0.06 + (inPlot ? 0.45 : 0.3) * sstep(25, 60, b0)) * (0.6 + 0.6 * w.s), nb = 10 + Math.floor(w.k * 10);
+          for (let j = 0; j < nb; j++) { const t = h(j) * 0.8, Ll = 0.03 + 0.05 * gz * h(j + 20); WE.set((h(j + 40) - 0.5) * 0.8, -(w.az + j * 2.4), 0); WQ.setFromEuler(WE); put('wgrass', WP.set(wx + (h(j + 60) - 0.5) * 0.03, Hh * t + 0.003, wz + (h(j + 61) - 0.5) * 0.03), WQ, SC.set(Ll, Ll * 0.6, 0.0022), jit(WC.may, h(j + 80)), [sen0, 0, h(j + 90), 0.1]); }
+          if (b0 >= 52) { const nf = 1 + Math.floor(w.k * 5); for (let j = 0; j < nf; j++) { const a = h(j + 200) * TAU, rr = 0.01 + 0.05 * h(j + 210), fh = Hh * (0.8 + 0.25 * h(j + 220)), fr = 0.006 + 0.004 * h(j + 230);
+            WD.set(Math.cos(a) * rr, fh, Math.sin(a) * rr); const len_ = WD.length(); WD.normalize(); WQ.setFromUnitVectors(UP, WD); put('wspike', WP.set(wx, 0, wz), WQ, SC.set(0.35, len_, 0.35), WC.may, null);
+            const tp = WP.clone().addScaledVector(WD, len_); WE.set((h(j + 240) - 0.5) * 0.7, 0, (h(j + 250) - 0.5) * 0.7); WQ2.setFromEuler(WE);
+            const fade = sstep(80, 92, b0); put('wray', tp, WQ2, SC.set(fr, fr, fr), _c1.copy(WC.ray).lerp(WC.dry, fade), null); put('wdisk', tp, WQ2, SC.set(fr * 0.42, fr * 0.35, fr * 0.42), WC.disk, null); } }
+          break; }
+        case 'chick': { // chickweed / speedwell mats: many small bright leaves sprawling over the soil
+          const R = (0.04 + 0.13 * w.s) * (0.5 + 0.5 * gz), nl = Math.round(25 + 1400 * R * R);
+          for (let j = 0; j < Math.min(nl, 140); j++) { const a = h(j) * TAU, rr = Math.sqrt(h(j + 300)) * R, Ll = 0.008 + 0.01 * h(j + 600); WE.set(0, -(h(j + 900) * TAU), (h(j + 1200) - 0.5) * 0.4); WQ.setFromEuler(WE);
+            put('wleaf', WP.set(wx + Math.cos(a) * rr, 0.004 + 0.02 * h(j + 1500) * gz, wz + Math.sin(a) * rr), WQ, SC.set(Ll, Ll * 0.5, Ll * 1.1), jit(WC.chick, h(j + 1800), 0.2), [sen0, 0, h(j + 2100), 0]); }
+          if (b0 >= 40) for (let j = 0; j < 4 + Math.floor(w.k * 8); j++) { const a = h(j + 3000) * TAU, rr = Math.sqrt(h(j + 3100)) * R, fr = 0.0035; put('wray', WP.set(wx + Math.cos(a) * rr, 0.02 + 0.02 * gz, wz + Math.sin(a) * rr), WQ.identity(), SC.set(fr, fr, fr), WC.ray, null); }
+          break; }
+      }
+    };
+    if (wsz > 0.02) for (let i = 0; i < wN; i++) drawWeed(L.weeds[i], true);
+    if (L.pathWeeds) for (const w of L.pathWeeds) drawWeed(w, false);
   }
   // commit scratch -> plot meshes
   for (const part of PARTS) {
@@ -1755,7 +1963,7 @@ function updateEnvironment() {
   cloudMat.uniforms.uCover.value = clamp(cloud * 1.05, 0, 1); cloudMat.uniforms.uSun.value.copy(sunDir); cloudMat.uniforms.uLight.value = clamp(0.25 + Math.sin(Math.max(el, 0)) * 1.3, 0.15, 1.05) * (1 - 0.35 * cloud);
   const day = sstep(-0.05, 0.25, Math.sin(el));
   sun.intensity = 3.4 * day * (1 - 0.88 * Math.pow(cloud, 1.4)); sun.color.setHSL(0.09, 0.6 * (1 - sstep(0.1, 0.5, Math.sin(el))), 0.5 + 0.45 * sstep(0, 0.5, Math.sin(el)));
-  hemi.intensity = (0.55 + 1.5 * cloud) * (0.15 + 0.85 * day) + 0.05; hemi.color.setRGB(0.72 + 0.2 * cloud, 0.8 + 0.12 * cloud, 0.95);
+  hemi.intensity = ((0.55 + 1.5 * cloud) * (0.15 + 0.85 * day) + 0.05) * view.ambient; hemi.color.setRGB(0.72 + 0.2 * cloud, 0.8 + 0.12 * cloud, 0.95);
   const fogC = new THREE.Color().setRGB(0.7 + 0.08 * cloud, 0.76 + 0.04 * cloud, 0.84 - 0.02 * cloud).multiplyScalar(0.25 + 0.75 * day);
   scene.fog.color.copy(fogC); scene.fog.density = 0.0018 + 0.004 * cloud + (w.rain > 1 ? 0.006 : 0);
   renderer.toneMappingExposure = clamp(1.15 / (0.22 + 0.2 * sun.intensity / 3.4 + 0.5 * hemi.intensity / 2.0), 0.6, 3.2) * view.expoGain;
@@ -1765,7 +1973,9 @@ function updateEnvironment() {
   const sp = plots[sel] && plotDay(plots[sel]); updateSoilTexture(sp ? sp.Dr / sp.TAW : 0.2);
   const wet = w.rain > 2 ? 1 : sp ? clamp(sp.soilWet, 0, 1) : 0.3; groundMat.color.setRGB(...view.soilTint).multiplyScalar(1 - 0.35 * wet); groundMat.roughness = 0.95 - 0.35 * (w.rain > 2 ? 1 : 0);
   rain.visible = view.precip && w.rain > 1.5; rain.material.opacity = clamp(0.15 + w.rain / 40, 0.15, 0.55);
-  MAT.leaf.roughness = w.rain > 2 ? 0.35 : 0.6; sun.castShadow = view.shadows; shadowDirty();
+  MAT.leaf.roughness = w.rain > 2 ? 0.35 : 0.7; sun.castShadow = view.shadows; shadowDirty();
+  U.uHeadGlow.value = view.headGlow * (0.05 * sun.intensity + 0.12 * hemi.intensity);
+  if (plots.length) updateCanopyLight();
 }
 const _lastSh = new THREE.Vector3(1e9, 0, 0);
 function updateShadowCam() { const f = view.camMode === 'orbit' ? controls.target : dcamFocus(); if (Math.hypot(f.x - _lastSh.x, f.z - _lastSh.z) < 0.6) return; _lastSh.set(f.x, 0, f.z); shadowDirty(); const half = 7; Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 0.1, far: 80 }); sun.shadow.camera.updateProjectionMatrix(); sun.target.position.set(f.x, 0, f.z); sun.position.copy(sunDir).multiplyScalar(30).add(sun.target.position); }
@@ -1844,7 +2054,7 @@ function showMission() {
   wpPts.geometry.dispose(); wpPts.geometry = new THREE.BufferGeometry().setFromPoints(m.wps.map(w => w.p));
   const gsd = m.fp.w / camW() * 1000;
   const fr = view.frameW > 0 ? ` · real-camera frame ${view.frameW}×${view.frameH}, ${view.winPerShot} window${view.winPerShot > 1 ? 's' : ''} of ${view.capW}×${view.capH} per photo` : '';
-  const q = view.q.blur || view.q.noise || view.q.jpeg ? ` · blur ${view.q.blur} px, noise ${view.q.noise}, JPEG ${view.q.jpeg || 'none'}` : '';
+  const q = view.q.blur || view.q.noise || view.q.jpeg ? ` · blur ${view.q.blur} px${view.q.sharp ? `, sharpening ${view.q.sharp}` : ''}, noise ${view.q.noise}, JPEG ${view.q.jpeg || 'none'}` : '';
   $('misInfo').textContent = `${m.wps.length} photos · ${m.nL} lines · footprint ${fmt(m.fp.w, 2)} × ${fmt(m.fp.h, 2)} m · GSD ${fmt(gsd, 2)} mm/px · line spacing ${fmt(m.lineSp, 2)} m${fr}${q}`;
   return m;
 }
@@ -1942,10 +2152,19 @@ function prepareCapture(cam) {
 }
 function hideForCapture() { const hidden = [drone.g, ...OVERLAYS]; const v = hidden.map(o => o.visible); hidden.forEach(o => o.visible = false); for (const p of plots) p.pick.visible = false; return () => hidden.forEach((o, i) => o.visible = v[i]); }
 const CAPC = document.createElement('canvas');
+// Captures are rendered at view.rgbSS× and area-averaged down, like a camera's optical low-pass + demosaic: thin awns,
+// blade edges and specular glints then integrate over the pixel instead of aliasing into speckle.
+const SSC = document.createElement('canvas');
 function renderRGB(cam, Wd, Hd) {
   const old = new THREE.Vector2(); renderer.getSize(old); const pr = renderer.getPixelRatio();
-  updateShadowCamAt(cam); renderer.setPixelRatio(1); renderer.setSize(Wd, Hd, false); renderer.render(scene, cam);
-  const c = CAPC; if (c.width !== Wd || c.height !== Hd) { c.width = Wd; c.height = Hd; } const g2 = c.getContext('2d', { willReadFrequently: true }); g2.clearRect(0, 0, Wd, Hd); g2.drawImage(renderer.domElement, 0, 0, Wd, Hd);
+  const ss = clamp(Math.round(view.rgbSS || 1), 1, Math.max(1, Math.floor(Math.min(renderer.capabilities.maxTextureSize, 8192) / Math.max(Wd, Hd))));
+  updateShadowCamAt(cam); renderer.setPixelRatio(1); renderer.setSize(Wd * ss, Hd * ss, false); renderer.render(scene, cam);
+  const c = CAPC; if (c.width !== Wd || c.height !== Hd) { c.width = Wd; c.height = Hd; } const g2 = c.getContext('2d', { willReadFrequently: true }); g2.clearRect(0, 0, Wd, Hd);
+  if (ss > 1) { // exact box filter: halve with smoothing until the target size is reached
+    let src = renderer.domElement, w = Wd * ss, h = Hd * ss;
+    while (w > Wd) { const nw = Math.max(Wd, w >> 1), nh = Math.max(Hd, h >> 1); if (nw === Wd) break; SSC.width = nw; SSC.height = nh; const gs = SSC.getContext('2d'); gs.imageSmoothingEnabled = true; gs.imageSmoothingQuality = 'high'; gs.drawImage(src, 0, 0, w, h, 0, 0, nw, nh); src = SSC; w = nw; h = nh; }
+    g2.imageSmoothingEnabled = true; g2.imageSmoothingQuality = 'high'; g2.drawImage(src, 0, 0, w, h, 0, 0, Wd, Hd);
+  } else g2.drawImage(renderer.domElement, 0, 0, Wd, Hd);
   renderer.setPixelRatio(pr); renderer.setSize(old.x, old.y, false); return c;
 }
 function updateShadowCamAt(cam) { shadowDirty(); _lastSh.set(1e9, 0, 0); const c0 = groundHit(cam, 0, 0); const f = c0 || cam.position; let half = Math.max(4, footprint(Math.max(1, cam.position.y)).w * 0.75); if (c0) { const ds = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => groundHit(cam, x, y)).filter(Boolean).map(g => Math.hypot(g.x - f.x, g.z - f.z)); if (ds.length === 4) half = clamp(Math.max(...ds) * 1.15, 4, 40); } Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half }); sun.shadow.camera.updateProjectionMatrix(); sun.target.position.set(f.x, 0, f.z); sun.position.copy(sunDir).multiplyScalar(30).add(sun.target.position); }
@@ -1984,6 +2203,14 @@ function downsampleIds(src, Ws, Wd, Hd, ss) { // per-pixel majority over ss×ss 
   }
   return out;
 }
+// Annotators label an ear when enough of it is visible; ears hidden for the most part behind leaves or other ears
+// are left out. view.exMinVis: minimum visible fraction of the ear's full (amodal) outline to keep its label.
+function dropHidden(vis, amo, minVis) {
+  if (!(minVis > 0)) return vis; const nv = new Map(), na = new Map();
+  for (let q = 0; q < vis.length; q++) { const v = vis[q], a = amo[q]; if (v) nv.set(v, (nv.get(v) || 0) + 1); if (a) na.set(a, (na.get(a) || 0) + 1); }
+  const drop = new Set(); for (const [id, n] of nv) { const a = na.get(id) || n; if (n < minVis * a) drop.add(id); }
+  if (!drop.size) return vis; const out = vis.slice(); for (let q = 0; q < out.length; q++) if (drop.has(out[q])) out[q] = 0; return out;
+}
 function refineIds(vis, amo, Wd, Hd, r) {
   const box = new Map(); for (let q = 0; q < Wd * Hd; q++) { const v = vis[q]; if (!v) continue; const x = q % Wd, y = (q / Wd) | 0; let b = box.get(v); if (!b) box.set(v, b = [x, y, x, y]); else { if (x < b[0]) b[0] = x; if (x > b[2]) b[2] = x; if (y < b[1]) b[1] = y; if (y > b[3]) b[3] = y; } }
   const out = vis.slice();
@@ -2010,7 +2237,7 @@ function renderMaskPixels(cam, Wd, Hd, gsdMM) {
   const r = gsdMM > 0 ? clamp(Math.round(view.maskCloseMM / (2 * gsdMM)), 0, 12) : 0; // closes gaps up to maskCloseMM wide
   if (!r) return refineIds(vis, vis, Wd, Hd, 0);
   const amo = downsampleIds(renderIdPass(cam, Ws, Hs, true), Ws, Wd, Hd, ss);
-  return refineIds(vis, amo, Wd, Hd, r);
+  return dropHidden(refineIds(vis, amo, Wd, Hd, r), amo, view.exMinVis);
 }
 function analyseIds(ids, Wd, Hd, minPx) {
   const inst = new Map();
@@ -2054,6 +2281,9 @@ async function degrade(d, W, H, q) {
     const tmp = new Float32Array(W * H * 3);
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) for (let c = 0; c < 3; c++) { let a = 0; for (let i = -r; i <= r; i++) a += k[i + r] * d[(y * W + clamp(x + i, 0, W - 1)) * 4 + c]; tmp[(y * W + x) * 3 + c] = a; }
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) for (let c = 0; c < 3; c++) { let a = 0; for (let i = -r; i <= r; i++) a += k[i + r] * tmp[(clamp(y + i, 0, H - 1) * W + x) * 3 + c]; d[(y * W + x) * 4 + c] = a; } }
+  if (q.sharp > 0.02) { const src = Float32Array.from(d), k = [0.27, 0.46, 0.27], tmp = new Float32Array(W * H * 3);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) for (let c = 0; c < 3; c++) { let a = 0; for (let i = -1; i <= 1; i++) a += k[i + 1] * src[(y * W + clamp(x + i, 0, W - 1)) * 4 + c]; tmp[(y * W + x) * 3 + c] = a; }
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) for (let c = 0; c < 3; c++) { let a = 0; for (let i = -1; i <= 1; i++) a += k[i + 1] * tmp[(clamp(y + i, 0, H - 1) * W + x) * 3 + c]; const j = (y * W + x) * 4 + c; d[j] = clamp(src[j] + q.sharp * (src[j] - a), 0, 255); } }
   if (q.noise > 0.05) for (let i = 0; i < W * H; i++) { const n = gaussR() * q.noise; for (let c = 0; c < 3; c++) d[i * 4 + c] = clamp(d[i * 4 + c] + n * 0.6 + gaussR() * q.noise * 0.55, 0, 255); }
   if (q.jpeg > 0 && q.jpeg < 100) { QCAN.width = W; QCAN.height = H; const g = QCAN.getContext('2d', { willReadFrequently: true }); g.putImageData(new ImageData(d, W, H), 0, 0);
     const b = await new Promise(res => QCAN.toBlob(res, 'image/jpeg', q.jpeg / 100)); if (b) { const bm = await createImageBitmap(b); g.drawImage(bm, 0, 0); bm.close && bm.close(); d.set(g.getImageData(0, 0, W, H).data); } }
@@ -2099,7 +2329,7 @@ async function captureView(cam, extra, win, wi) {
     const meta = { file: name + '.png', width: tw, height: th, tile: tiles.length > 1 ? { x: tx, y: ty, full_width: Wd, full_height: Hd } : null, date: ymd(w.date), hour: +view.hour.toFixed(2), mission: extra.mission ?? null, waypoint: extra.wp ?? null,
       frame: win ? { width: view.frameW, height: view.frameH, x: win.x, y: win.y } : null,
       flight_group: extra.group ? { altitude_m: extra.group.alt, real_gsd_ground_mm: +extra.group.gsd.toFixed(3), real_images: extra.group.n } : null,
-      quality: { blur_px: view.q.blur, noise: view.q.noise, jpeg: view.q.jpeg },
+      quality: { blur_px: view.q.blur, sharpen: view.q.sharp || 0, noise: view.q.noise, jpeg: view.q.jpeg },
       drone: { position: D.pos.toArray().map(v => +v.toFixed(3)), yaw_deg: +(D.yaw / DEG).toFixed(2), gimbal_pitch_deg: view.gimbal, altitude_agl_m: +D.pos.y.toFixed(3) },
       camera: { hfov_deg: view.hfov, vfov_deg: +vf.toFixed(3), fx: +fy.toFixed(3), fy: +fy.toFixed(3), cx: camW() / 2 - ox - tx, cy: camH() / 2 - oy - ty, gsd_ground_mm: +gsd.toFixed(3), gsd_canopy_mm: +gsdC.toFixed(3), canopy_height_m: +hC.toFixed(3), position: cam.position.toArray().map(v => +v.toFixed(4)), quaternion: cam.quaternion.toArray().map(v => +v.toFixed(5)) },
       weather: { T: +w.T.toFixed(1), rain_mm: +w.rain.toFixed(1), wind_ms: +w.wind.toFixed(1), cloud: +w.cloud.toFixed(2) }, ears_in_image: anns.length, plots_in_view: plotsIn };
@@ -2366,6 +2596,9 @@ function bindUI() {
   const mis = () => showMission();
   bindR('dAlt', 'alt', mis, v => v.toFixed(1) + ' m'); bindR('dSpeed', 'speed', mis, v => v.toFixed(1) + ' m/s'); bindR('dOvF', 'overlapF', mis, v => Math.round(v * 100) + '%'); bindR('dOvS', 'overlapS', mis, v => Math.round(v * 100) + '%');
   bindR('dFov', 'hfov', mis, v => v + '°'); bindR('dGim', 'gimbal', null, v => v + '°'); bindR('dArea', 'area', mis); bindR('dFast', 'fast'); bindR('dRandH', 'randHour'); bindR('dAwn', 'exAwns'); bindR('dMaskSS', 'maskSS', null, v => v + '×'); bindR('dMaskClose', 'maskCloseMM', null, v => v ? v + ' mm' : 'off'); bindR('dMinPx', 'exMinPx', null, v => v + ' px');
+  const pct = v => Math.round(v * 100) + '%', relayout = () => { for (const p of plots) p.layout = buildLayout(p); markAllDirty(); };
+  bindR('dMinVis', 'exMinVis', null, v => v ? pct(v) : 'any'); bindR('dRgbSS', 'rgbSS', null, v => v + '×'); bindR('rEar', 'earModel', resetEarGeometry);
+  bindR('rCanAO', 'canopyAO', updateEnvironment, pct); bindR('rMoss', 'moss', updateEnvironment, pct); bindR('rPathW', 'pathWeeds', relayout, pct); bindR('rPatch', 'weedPatch', relayout, pct); bindR('rEdge', 'edgeFrac', null, pct);
   bindR('dRes', 'capW', () => { view.capH = Math.round(view.capW * 0.75); showMission(); }, v => `${v} × ${Math.round(v * 0.75)}`);
   bindR('dTile', 'tile', null, v => v ? `${v} px patches` : 'full frames');
   bindR('dPip', 'pip', () => setCamMode(view.camMode));
@@ -2558,10 +2791,12 @@ function realQuality(r) { const N = Math.min(256, 1 << Math.floor(Math.log2(Math
 // falls off like the real one (with the real JPEG quality applied), then noise σ so the measured noise floor matches.
 async function fitQuality(realQ, simImgs, N, jpeg) {
   const stats = async (q) => { const r = []; for (const d of simImgs) { const c = Uint8ClampedArray.from(d); await degrade(c, N, N, q); r.push(qualityStats(c, N)); } return { noise: r.reduce((a, x) => a + x.noise, 0) / r.length, spec: r[0].spec.map((_, b) => r.reduce((a, x) => a + x.spec[b], 0) / r.length) }; };
-  let blur = 0, bd = Infinity; for (let sg = 0; sg <= 3.001; sg += 0.2) { const st = await stats({ blur: sg, noise: 0, jpeg }); const d = st.spec.reduce((a, x, b) => a + (x - realQ.spec[b]) ** 2, 0); if (d < bd) { bd = d; blur = sg; } }
-  let noise = 0, nd = Infinity; for (let nz = 0; nz <= 14.001; nz += 1) { const st = await stats({ blur, noise: nz, jpeg }); const d = Math.abs(st.noise - realQ.noise); if (d < nd) { nd = d; noise = nz; } else if (st.noise > realQ.noise) break; }
-  if (noise > 0) { let lo = Math.max(0, noise - 1), hi = noise + 1; for (let k = 0; k < 4; k++) { const m = (lo + hi) / 2; const st = await stats({ blur, noise: m, jpeg }); if (st.noise < realQ.noise) lo = m; else hi = m; } noise = (lo + hi) / 2; }
-  return { blur: +blur.toFixed(1), noise: +noise.toFixed(1) };
+  // blur and in-camera sharpening together: drone JPEGs are optically soft but sharpened, which lifts mid frequencies
+  let blur = 0, sharp = 0, bd = Infinity;
+  for (const sh of [0, 0.5, 1, 1.5, 2]) for (let sg = 0; sg <= 3.001; sg += 0.2) { if (sh > 0 && sg < 0.39) continue; const st = await stats({ blur: sg, noise: 0, jpeg, sharp: sh }); const d = st.spec.reduce((a, x, b) => a + (x - realQ.spec[b]) ** 2, 0); if (d < bd) { bd = d; blur = sg; sharp = sh; } }
+  let noise = 0, nd = Infinity; for (let nz = 0; nz <= 14.001; nz += 1) { const st = await stats({ blur, noise: nz, jpeg, sharp }); const d = Math.abs(st.noise - realQ.noise); if (d < nd) { nd = d; noise = nz; } else if (st.noise > realQ.noise) break; }
+  if (noise > 0) { let lo = Math.max(0, noise - 1), hi = noise + 1; for (let k = 0; k < 4; k++) { const m = (lo + hi) / 2; const st = await stats({ blur, noise: m, jpeg, sharp }); if (st.noise < realQ.noise) lo = m; else hi = m; } noise = (lo + hi) / 2; }
+  return { blur: +blur.toFixed(1), noise: +noise.toFixed(1), sharp };
 }
 const REAL_GSD = new Map(); // file name -> { gsd, alt, src } decided at matching time, reused in Train & test
 
@@ -2917,7 +3152,7 @@ async function runMatch() {
       gp.simGsd = 2 * gp.simAlt * Math.tan(gp.hfov * DEG / 2) / fw * 1000;
       // quality: compare with renders at the group's ear-plane resolution (calibration camera at CAL_ALT)
       const qs = gp.imgs.map(realQuality).filter(Boolean); const jq = gp.imgs.map(r => r.jpegQ).filter(x => x);
-      gp.q = { blur: 0, noise: 0, jpeg: jq.length ? Math.round(medOf(jq)) : 0 };
+      gp.q = { blur: 0, noise: 0, sharp: 0, jpeg: jq.length ? Math.round(medOf(jq)) : 0 };
       if (qs.length && qs[0].N === 256) {
         const rq = { noise: medOf(qs.map(q => q.noise)), spec: qs[0].spec.map((_, b) => qs.reduce((a, q) => a + q.spec[b], 0) / qs.length) };
         const gCal = gp.canopy * CAL_ALT / Math.max(0.5, CAL_ALT - hBest);
@@ -2969,7 +3204,7 @@ async function runMatch() {
     const hm = view.headMatch; if (hm) { const f1 = (v, u) => isFinite(v) ? v.toFixed(1) + u : '–'; rows.unshift(['Heads / m² (visible)', f1(hm.real.density, ''), f1(hm.sim.density, '')], ['Head length', f1(hm.real.L, ' mm'), f1(hm.sim.L, ' mm')], ['Head width', f1(hm.real.W, ' mm'), f1(hm.sim.W, ' mm')], ['Length / width (lean)', f1(hm.real.AR, ''), f1(hm.sim.AR, '')], ['Head texture contrast', pct(hm.real.tex), pct(hm.sim.tex)]); if (hm.recall != null) rows.push(['Your head model finds', '', `${pct(hm.recall)} of simulated heads (precision ${pct(hm.precision)})`]); }
     $('mTable').innerHTML = '<thead><tr><th></th><th>Your images</th><th>Simulation</th></tr></thead><tbody>' + rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('') + '</tbody>';
     $('mOut').hidden = false;
-    $('mSum').textContent = `${S.CROPS[crop].name}: growth stage BBCH ≈ ${Math.round(bMed)} (${S.bbchText(bMed).toLowerCase()})${realImgs.length > 1 ? `, range ${Math.round(bMin)}–${Math.round(bMax)}` : ''}. Lighting: ${sunny ? 'sunny, hard shadows' : 'overcast, soft light'}. ${groups.length} flight altitude${groups.length > 1 ? 's' : ''}: ${groups.map(g => `${g.alt.toFixed(1)} m${g.altKnown ? '' : ' (assumed)'} · ${g.n} photo${g.n > 1 ? 's' : ''} · ${g.gsd.toFixed(2)} mm/px ground, ${g.canopy.toFixed(2)} at the ears${g.simAlt !== g.alt ? ` · simulated at ${g.simAlt} m` : ''} · ${g.frame[0] ? `${g.frame[0]}×${g.frame[1]} frame, ${g.hfov}° FOV` : `${g.cap[0]}×${g.cap[1]} px, ${g.hfov}° FOV`} · blur ${g.q.blur} px, noise ${g.q.noise}, JPEG ${g.q.jpeg || 'none'}`).join('; ')}.${anyEst ? ' Resolution estimated from the images — if you know the flight altitude or mm/px, enter it above and re-run.' : ''} ${view.headMatch ? ` Head model: ${view.headMatch.real.n} heads measured in ${view.headMatch.tiles} photo tiles; simulated heads ×${view.earScale[0].toFixed(2)} wide, ×${view.earScale[1].toFixed(2)} long, lean ×${view.lean}, seed rate set for ${view.headMatch.real.density.toFixed(0)} visible heads/m², painted with ${view.headMatch.atlas} of your real heads.${view.headMatch.limits.length ? ` Hit the safety limit for ${view.headMatch.limits.join(', ')} — check the head model's masks on your photos (fragments or merged heads) before trusting these.` : ''}` : ''} Each altitude is flown separately with these settings; Train & test scales every photo by the same ear-plane resolution. Campaign ${dateStr(W[view.campFrom].date)} – ${dateStr(W[view.campTo].date)}.`;
+    $('mSum').textContent = `${S.CROPS[crop].name}: growth stage BBCH ≈ ${Math.round(bMed)} (${S.bbchText(bMed).toLowerCase()})${realImgs.length > 1 ? `, range ${Math.round(bMin)}–${Math.round(bMax)}` : ''}. Lighting: ${sunny ? 'sunny, hard shadows' : 'overcast, soft light'}. ${groups.length} flight altitude${groups.length > 1 ? 's' : ''}: ${groups.map(g => `${g.alt.toFixed(1)} m${g.altKnown ? '' : ' (assumed)'} · ${g.n} photo${g.n > 1 ? 's' : ''} · ${g.gsd.toFixed(2)} mm/px ground, ${g.canopy.toFixed(2)} at the ears${g.simAlt !== g.alt ? ` · simulated at ${g.simAlt} m` : ''} · ${g.frame[0] ? `${g.frame[0]}×${g.frame[1]} frame, ${g.hfov}° FOV` : `${g.cap[0]}×${g.cap[1]} px, ${g.hfov}° FOV`} · blur ${g.q.blur} px${g.q.sharp ? `, sharpening ${g.q.sharp}` : ''}, noise ${g.q.noise}, JPEG ${g.q.jpeg || 'none'}`).join('; ')}.${anyEst ? ' Resolution estimated from the images — if you know the flight altitude or mm/px, enter it above and re-run.' : ''} ${view.headMatch ? ` Head model: ${view.headMatch.real.n} heads measured in ${view.headMatch.tiles} photo tiles; simulated heads ×${view.earScale[0].toFixed(2)} wide, ×${view.earScale[1].toFixed(2)} long, lean ×${view.lean}, seed rate set for ${view.headMatch.real.density.toFixed(0)} visible heads/m², painted with ${view.headMatch.atlas} of your real heads.${view.headMatch.limits.length ? ` Hit the safety limit for ${view.headMatch.limits.join(', ')} — check the head model's masks on your photos (fragments or merged heads) before trusting these.` : ''}` : ''} Each altitude is flown separately with these settings; Train & test scales every photo by the same ear-plane resolution. Campaign ${dateStr(W[view.campFrom].date)} – ${dateStr(W[view.campTo].date)}.`;
     renderThumbs(); status('Matched. Fly the matched campaign to generate training data.');
     $('mCamp').disabled = false; campNote();
   } catch (e) { console.error(e); $('mStatus').textContent = 'Matching failed: ' + e.message; }
@@ -3011,7 +3246,7 @@ function bindMatch() {
   bindR('mGsd', 'matchGsd', gsdNote, v => v.toFixed(2) + ' mm/px'); bindR('mGsdMode', 'matchGsdMode', gsdNote); bindR('mAlt', 'matchAlt', gsdNote, v => v + ' m');
   { const cs = $('mCam'); for (const [k, [name]] of Object.entries(CAMS)) { const o = document.createElement('option'); o.value = k; o.textContent = name; cs.appendChild(o); } bindR('mCam', 'matchCam', gsdNote); } gsdNote(); bindR('mSpread', 'matchSpread', null, v => '±' + v + ' d');
   $('mRun').onclick = runMatch; $('mCamp').onclick = () => { view.fast = true; $('dFast').checked = true; runMatchedCampaign(); };
-  $('mReset').onclick = () => { view.headTint = [1, 1, 1]; view.plantTint = [1, 1, 1]; view.soilTint = [1, 1, 1]; view.expoGain = 1; view.cloudOverride = null; view.frameW = view.frameH = 0; view.q = { blur: 0, noise: 0, jpeg: 0 }; view.altGroups = []; view.curGroup = null; view.earScale = [1, 1]; view.headMatch = null; setHeadAtlas(null); markAllDirty(); view.capH = Math.round(view.capW * 0.75); updateEnvironment(); showMission(); $('mOut').hidden = true; $('mStatus').textContent = 'Colour, light, exposure, real-camera frame and image-quality calibration removed.'; };
+  $('mReset').onclick = () => { view.headTint = [1, 1, 1]; view.plantTint = [1, 1, 1]; view.soilTint = [1, 1, 1]; view.expoGain = 1; view.cloudOverride = null; view.frameW = view.frameH = 0; view.q = { blur: 0, noise: 0, jpeg: 0, sharp: 0 }; view.altGroups = []; view.curGroup = null; view.earScale = [1, 1]; view.headMatch = null; setHeadAtlas(null); markAllDirty(); view.capH = Math.round(view.capW * 0.75); updateEnvironment(); showMission(); $('mOut').hidden = true; $('mStatus').textContent = 'Colour, light, exposure, real-camera frame and image-quality calibration removed.'; };
   renderThumbs();
 }
 
@@ -3030,8 +3265,28 @@ function setTab(t) {
 document.querySelectorAll('[data-tab-btn]').forEach(b => b.onclick = () => setTab(b.dataset.tabBtn));
 window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (['train', 'docs'].includes(h)) setTab(h); });
 { const h = location.hash.slice(1); if (/^gpu=/.test(h)) window.__hhGpu = h; setTab(['train', 'docs'].includes(h) ? h : /^gpu=/.test(h) ? 'train' : 'sim'); }
+// Test/benchmark hook: one nadir sample of plot p on day g from altitude alt (m) at gsdMM mm/px at the canopy, px × px,
+// with the same degradation and ear labels as a survey capture. Returns PNG data URLs (RGB, 24-bit instance IDs).
+async function renderSample(p, g, gsdMM, px, alt = 4, seed = 0) {
+  if (gIdx !== g || p.dirty || !p.built || p.built.g !== g) { gIdx = g; updateEnvironment(); p.dirty = true; p.lod = 0; buildPlot(p); } applyLOD(p, 0, true); updateCanopyLight(p);
+  const d = plotDay(p, g); const hC = d ? d.height : 0; const r = S.mulberry32(seed * 7919 + 3);
+  const foot = px * gsdMM / 1000, dist = Math.max(0.5, alt - hC), fov = 2 * Math.atan(foot / 2 / dist) / DEG;
+  const cam = new THREE.PerspectiveCamera(fov, 1, 0.05, 80);
+  const mx = Math.max(0, p.Lx / 2 - foot / 2 - 0.05), mz = Math.max(0, p.Lz / 2 - foot / 2 - 0.05);
+  let x = p.cx + (r() * 2 - 1) * mx, z = p.cz + (r() * 2 - 1) * mz;
+  if (r() < view.edgeFrac) { // real survey tiles often take in a plot edge and the path beside it
+    if (r() < 0.5) x = p.cx + Math.sign(r() - 0.5) * (p.Lx / 2 - foot * (0.1 + 0.45 * r())); else z = p.cz + Math.sign(r() - 0.5) * (p.Lz / 2 - foot * (0.1 + 0.45 * r())); }
+  cam.position.set(x, alt, z); cam.up.set(Math.cos(r() * TAU), 0, Math.sin(r() * TAU)); cam.lookAt(x, 0, z); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+  U.uTime.value += 0.3 + r(); const restore = hideForCapture();
+  const rgbC = renderRGB(cam, px, px); const ids = renderMaskPixels(cam, px, px, gsdMM); restore();
+  const g2 = rgbC.getContext('2d', { willReadFrequently: true }); const id = g2.getImageData(0, 0, px, px); await degrade(id.data, px, px, view.q); g2.putImageData(id, 0, 0);
+  const keep = analyseIds(ids, px, px, view.exMinPx); const ins = new Uint8Array(px * px * 3);
+  for (let q = 0; q < px * px; q++) { const v = ids[q]; if (v && keep.has(v)) { ins[q * 3] = v & 255; ins[q * 3 + 1] = (v >> 8) & 255; ins[q * 3 + 2] = (v >> 16) & 255; } }
+  const toUrl = (b) => new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(b); });
+  return { rgb: rgbC.toDataURL('image/png'), ins: await toUrl(await pngRGB(px, px, ins)), bbch: d ? d.bbch : 0, height: hC, fov };
+}
 window.__sceneReady = true; try { readyUI(); } catch { }
-window.__fs = { runMatchedCampaign, matchedPlan, loadHeadModel, HEADM, headsInTile, __renderPlotAt: renderPlotAt, scaleLadder, estimateCanopyGsd, realScaleFeatures, getW: () => W, markAllDirty, plotDay, setTab, loadReal, runMatch, realImgs, captureImpostor, frame, dcamPose, showMission, view, gcfg, plots, D, camera, renderer, scene, setDay, setCamMode, selectPlot, runMission, capture, flushAll, buildField, dataset, takeoff, downloadDataset, renderOnce: () => { scheduler(1e9); updateShadowCam(); renderer.render(scene, camera); }, get gIdx() { return gIdx; }, controls };
+window.__fs = { renderSample, updateEnvironment, buildLayout, simPlot, runMatchedCampaign, matchedPlan, loadHeadModel, HEADM, headsInTile, __renderPlotAt: renderPlotAt, scaleLadder, estimateCanopyGsd, realScaleFeatures, getW: () => W, markAllDirty, plotDay, setTab, loadReal, runMatch, realImgs, captureImpostor, frame, dcamPose, showMission, view, gcfg, plots, D, camera, renderer, scene, setDay, setCamMode, selectPlot, runMission, capture, flushAll, buildField, dataset, takeoff, downloadDataset, renderOnce: () => { scheduler(1e9); updateShadowCam(); renderer.render(scene, camera); }, get gIdx() { return gIdx; }, controls };
 
 </script>
 <script type="text/plain" id="hhWorkerSrc">
