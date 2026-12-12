@@ -2971,7 +2971,9 @@ async function autoHeadModel() {
   } catch (e) { console.warn('head model download failed', e); headUI('Head model: could not load (' + e.message + ') — reload the page to retry.'); }
 }
 // full image, native resolution: tiles with overlap; an instance belongs to the tile whose core holds its centroid
-async function headsOnImage(src, W, H, conf = 0.3, onTile, M = HEADM) {
+// Instances are painted best-first; a detection only counts if at least minArea of its pixels are still free
+// (overlapped or hidden duplicates are not counted) — the same rule as the GPU predictor.
+async function headsOnImage(src, W, H, conf = 0.3, onTile, M = HEADM, minArea = 6) {
   const S = M.imgsz, ov = Math.min(128, Math.floor(S / 8)), step = S - 2 * ov; const lab = new Uint32Array(W * H); let n = 0; const t0 = performance.now();
   const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, 0, 0, W, H);
   const xs = [], ys = []; for (let x = 0; ; x += step) { xs.push(Math.min(x, Math.max(0, W - S))); if (x + S >= W) break; } for (let y = 0; ; y += step) { ys.push(Math.min(y, Math.max(0, H - S))); if (y + S >= H) break; }
@@ -2982,7 +2984,8 @@ async function headsOnImage(src, W, H, conf = 0.3, onTile, M = HEADM) {
     const inst = await headsInTile(rgba, side, conf, 0.6, M);
     const cx0 = tx === xs[0] ? 0 : tx + ov, cx1 = tx === xs.at(-1) ? W : tx + S - ov, cy0 = ty === ys[0] ? 0 : ty + ov, cy1 = ty === ys.at(-1) ? H : ty + S - ov;
     for (const it of inst) { let mx = 0, my = 0; for (const q of it.pix) { mx += q % side; my += (q / side) | 0; } mx = tx + mx / it.pix.length; my = ty + my / it.pix.length; if (mx < cx0 || mx >= cx1 || my < cy0 || my >= cy1) continue;
-      n++; for (const q of it.pix) { const x = tx + q % side, y = ty + ((q / side) | 0); if (x < W && y < H && !lab[y * W + x]) lab[y * W + x] = n; } }
+      const free = []; for (const q of it.pix) { const x = tx + q % side, y = ty + ((q / side) | 0); if (x < W && y < H && !lab[y * W + x]) free.push(y * W + x); }
+      if (free.length < Math.max(1, minArea)) continue; n++; for (const o of free) lab[o] = n; }
   }
   return { lab, n, ms: performance.now() - t0, tiles: tot };
 }
@@ -3819,7 +3822,7 @@ async function predictAt(bmp, scale, gtFile) {
       if (!S_.yoloOnnx) throw new Error('this YOLO model needs the remote GPU (connect it in step 2) — or test with the HarvestHawk head model');
       if (!S_.yoloLocal) S_.yoloLocal = await HH.seg.create(S_.yoloOnnx, S_.cfg.imgsz);
       const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').drawImage(bmp, 0, 0, W, H);
-      const t0 = performance.now(); const o = await HH.seg.onImage(c, W, H, T.thrFg, null, S_.yoloLocal);
+      const t0 = performance.now(); const o = await HH.seg.onImage(c, W, H, T.thrFg, null, S_.yoloLocal, T.minArea);
       r = { lab: o.lab, n: o.n, ms: performance.now() - t0, m: gt ? metrics(o.lab, o.n, gt, W, H) : null };
     }
   } else r = await call({ cmd: 'predict', rgb, W, H, gt, T: { thrFg: T.thrFg, thrB: T.thrB, minArea: T.minArea } });

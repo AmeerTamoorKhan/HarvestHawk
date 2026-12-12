@@ -268,7 +268,7 @@ async function predictAt(bmp, scale, gtFile) {
       if (!S_.yoloOnnx) throw new Error('this YOLO model needs the remote GPU (connect it in step 2) — or test with the HarvestHawk head model');
       if (!S_.yoloLocal) S_.yoloLocal = await HH.seg.create(S_.yoloOnnx, S_.cfg.imgsz);
       const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').drawImage(bmp, 0, 0, W, H);
-      const t0 = performance.now(); const o = await HH.seg.onImage(c, W, H, T.thrFg, null, S_.yoloLocal);
+      const t0 = performance.now(); const o = await HH.seg.onImage(c, W, H, T.thrFg, null, S_.yoloLocal, T.minArea);
       r = { lab: o.lab, n: o.n, ms: performance.now() - t0, m: gt ? metrics(o.lab, o.n, gt, W, H) : null };
     }
   } else r = await call({ cmd: 'predict', rgb, W, H, gt, T: { thrFg: T.thrFg, thrB: T.thrB, minArea: T.minArea } });
