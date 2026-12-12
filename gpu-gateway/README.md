@@ -157,3 +157,12 @@ must be online for new allocations and verified release. If a command response
 is lost, it expires rather than allocating twice. Existing training can continue
 during a browser/helper control outage while its Colab runtime survives. No
 checkpoint resume, device replacement UI or public self-service registration yet.
+
+### Recover a researcher access code
+Run `python3 tools/hh_gpu_admin.py list` to identify the existing account, then
+`python3 tools/hh_gpu_admin.py reset-access ACCOUNT_ID` with the V3 administrator
+secret. Save the new code privately. This replaces the researcher credential,
+invalidates outstanding device enrollment codes, and preserves the account ID,
+enrolled helper, and existing session. Sign in again in each browser. It does
+not revoke previously issued V2 session capabilities; they expire separately.
+If the account is absent, resetting cannot recreate its registration.

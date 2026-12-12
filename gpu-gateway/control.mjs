@@ -82,8 +82,19 @@ export class GPUControl extends DurableObject {
         if(p==="/admin/accounts"&&m==="GET"){
           const ids=await this.ctx.storage.get("accounts")||[];
           const rows=[];
-          for(const id of ids){const a=await this.ctx.storage.get("account:"+id);if(!a)continue;expire(a);const s=publicState(a);rows.push({id,label:a.label,disabled:a.disabled,created:a.created,helperOnline:s.helperOnline,state:s.state,limits:s.limits});}
+          for(const id of ids){const a=await this.ctx.storage.get("account:"+id);if(!a)continue;expire(a);const s=publicState(a);rows.push({id,label:a.label,disabled:a.disabled,created:a.created,helperOnline:s.helperOnline,deviceRegistered:s.deviceRegistered,state:s.state,limits:s.limits});}
           return json({accounts:rows,maxAccounts:MAX_ACCOUNTS});
+        }
+        if(p==="/admin/reset-access"&&m==="POST"){
+          const b=await smallBody(req);if(!UUID.test(b.id||""))fail(400,"Invalid account ID");
+          const key=token(),h=await digest(key);
+          return json(await this.account(b.id,a=>{
+            a.userHash=h;
+            // Keep the enrolled device, managed runtime and session unchanged.
+            // Invalidate any outstanding device enrollment invitation.
+            a.pairHash=null;a.pairUntil=0;
+            return {id:a.id,label:a.label,accessCode:a.id+"."+key,deviceRegistered:!!a.deviceHash,disabled:!!a.disabled};
+          }));
         }
         if(p==="/admin/disable"&&m==="POST"){
           const b=await smallBody(req);if(!UUID.test(b.id||""))fail(400,"Invalid account");
@@ -188,7 +199,7 @@ export async function dispatchV3(req,env){
   const enabled=typeof env.GPU_V3_ADMIN_TOKEN==="string"&&env.GPU_V3_ADMIN_TOKEN.length>=32;
   if(path==="/v3/health"&&req.method==="GET")return json({protocol:3,enabled});
   if(!enabled)return json({error:"Invite-only GPU control not configured"},503);
-  if(!/^\/v3\/(?:admin\/(?:accounts|disable)|state|device-code|enroll|command|poll|ack|provision)$/.test(path))return json({error:"Unknown control path"},404);
+  if(!/^\/v3\/(?:admin\/(?:accounts|disable|reset-access)|state|device-code|enroll|command|poll|ack|provision)$/.test(path))return json({error:"Unknown control path"},404);
   try{return await env.CONTROL.get(env.CONTROL.idFromName("invite-beta")).fetch(new Request("https://internal"+path.slice(3),req));}
   catch(e){console.error("GPU control transport failed",e?.name||"Error");return json({error:"GPU control unavailable"},503);}
 }

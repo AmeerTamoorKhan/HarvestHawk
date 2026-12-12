@@ -110,3 +110,40 @@ test("old exhausted accounts immediately regain access without re-enrollment",as
   assert.equal((await data("/state","GET",b.accessCode)).command,null);
   assert.equal((await req("/command","POST",a.accessCode,{id:randomUUID(),type:"start",gpu:"T4"})).status,409);
 });
+
+test("admin access reset preserves the enrolled device and current session",async()=>{
+  const {storage,req,data,invite}=fixture(),a=await invite("owner","1".repeat(64)),b=await invite("other","2".repeat(64));
+  await data("/poll","POST",a.device,{snapshot:OFF});
+  const cmd={id:randomUUID(),type:"start",gpu:"L4"};
+  await data("/command","POST",a.accessCode,cmd,202);
+  await data("/poll","POST",a.device,{snapshot:OFF});
+  await data("/ack","POST",a.device,{id:cmd.id,accepted:true});
+  const p=await data("/provision","POST",a.device,{command:cmd.id});
+  const ready={...OFF,state:"ready",sessionId:p.id,runtime:"hh-v2-123456abcdef",gpu:"L4"};
+  await data("/poll","POST",a.device,{snapshot:ready});
+  assert.equal((await req("/admin/reset-access","POST",a.accessCode,{id:a.id})).status,401);
+  assert.equal((await req("/admin/reset-access","POST",ADMIN,{id:"invalid"})).status,400);
+  const old=await storage.get("account:"+a.id);
+  const reset=await data("/admin/reset-access","POST",ADMIN,{id:a.id});
+  assert.equal(reset.id,a.id);assert.notEqual(reset.accessCode,a.accessCode);assert.equal(reset.deviceRegistered,true);
+  assert.equal((await req("/state","GET",a.accessCode)).status,401);
+  const after=await data("/state","GET",reset.accessCode);
+  assert.equal(after.session.id,p.id);assert.equal(after.session.owner,p.owner);assert.equal(after.helperOnline,true);
+  await data("/poll","POST",a.device,{snapshot:ready});
+  const saved=await storage.get("account:"+a.id);
+  assert.equal(saved.deviceHash,old.deviceHash);assert.equal(saved.pairHash,null);assert.notEqual(saved.userHash,old.userHash);
+  assert.equal((await data("/state","GET",b.accessCode)).account,b.id);
+  assert.equal((await req("/state","GET",a.device)).status,401);
+});
+test("reset invalidates outstanding enrollment code and does not enable disabled accounts",async()=>{
+  const {req,data}=fixture();
+  const a=await data("/admin/accounts","POST",ADMIN,{label:"new"},201);
+  const code=(await data("/device-code","POST",a.accessCode,{})).code;
+  const reset=await data("/admin/reset-access","POST",ADMIN,{id:a.id});
+  assert.equal((await req("/enroll","POST",undefined,{code,device:"3".repeat(64)})).status,403);
+  const replacement=(await data("/device-code","POST",reset.accessCode,{})).code;
+  await data("/enroll","POST",undefined,{code:replacement,device:"3".repeat(64)});
+  await data("/admin/disable","POST",ADMIN,{id:a.id});
+  const disabled=await data("/admin/reset-access","POST",ADMIN,{id:a.id});
+  assert.equal(disabled.disabled,true);
+});
