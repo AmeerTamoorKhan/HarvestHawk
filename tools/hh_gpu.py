@@ -300,6 +300,24 @@ AG = dict(state='off', gpu=None, url=None, msg='', key=None, session=False)
 AG_LOCK = threading.Lock()
 
 
+def training_running():
+    """True if the HarvestHawk server on the runtime reports a running training job"""
+    try:
+        r = subprocess.run(['colab', 'exec', '-s', SESSION], input=KEEP, text=True, capture_output=True, timeout=120, env=colab_env())
+        st = re.search(r'HH_STATE (\S+)', r.stdout + r.stderr); return bool(st and st.group(1) == 'running')
+    except Exception: return False
+
+
+def release_after_failure(log):
+    """A failed start must not leave a Colab runtime using compute units. A provisioning attempt that was killed
+    (timeout, no GPU, sign-in) can still register its runtime a little later, so look for it for about a minute."""
+    for i in range(7):
+        if have_session_safe():
+            log('Start failed — releasing the Colab runtime so it does not use compute units…'); return release()
+        if i < 6: time.sleep(10)
+    return True, 'No Colab runtime was left running.'
+
+
 def agent_job(gpu_type, key):
     def log(m):
         print(time.strftime('%H:%M:%S'), m, flush=True)
@@ -310,7 +328,14 @@ def agent_job(gpu_type, key):
         print(time.strftime('%H:%M:%S'), 'up', name, url, tmsg, flush=True)
     except Exception as e:
         print(time.strftime('%H:%M:%S'), 'error', e, flush=True)
-        with AG_LOCK: AG.update(state='error', msg=str(e))
+        with AG_LOCK: AG.update(state='error', url=None, msg=f'{e} — checking the Colab runtime…')
+        # keep a runtime only if it is still training (a restart that failed to reconnect must not kill a run)
+        if have_session_safe() and training_running():
+            with AG_LOCK: AG.update(state='error', session=True, msg=f'{e} — a training job is still running on the Colab GPU, so it was kept. Release GPU stops it.')
+            return
+        ok, rmsg = release_after_failure(log)
+        with AG_LOCK: AG.update(state='off' if ok else 'error', session=not ok, gpu=None, url=None, key=None if ok else AG['key'], msg=f'{e} · {rmsg}')
+        print(time.strftime('%H:%M:%S'), 'after failure:', rmsg, flush=True)
 
 
 def keepalive():
