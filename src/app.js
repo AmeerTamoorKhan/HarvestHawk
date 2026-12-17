@@ -1915,6 +1915,30 @@ async function runMatch() {
     for (const r of realImgs) { const a = r.gsd.alt || r.assumedAlt || assumedAlt; r.flyAlt = a; if (!r.gsd.canopy) r.gsd.canopy = r.gsd.gsd * Math.max(0.05, a - hBest) / a; }
     { const v = realImgs.map(r => r.gsd.gsd).sort((a, b) => a - b); gsd = +v[v.length >> 1].toFixed(3); }
     const alts = realImgs.map(r => r.gsd.alt).filter(a => a > 0).sort((a, b) => a - b); const realAlt = alts.length ? alts[alts.length >> 1] : null;
+    // 4b. The resolution estimated from image content is only good to ±25–40 %. Ear size is a much sharper ruler: if the
+    // head model sees your ears uniformly larger or smaller than the simulated ones at the same ear-plane resolution, with
+    // the same shape, the difference is scale, not plant geometry, so the estimate is corrected. Either way this gives the
+    // simulated ears the size in pixels that your ears have, which is what the segmentation model learns.
+    let gsdFix = '';
+    if (realImgs.some(r => r.gsd.est) && HEADM.session && view.headUse && best.bbch >= 49) {
+      try {
+        status('Checking the estimated resolution against the size of your ears…'); await wait(0);
+        const cg0 = median(realImgs.map(r => r.gsd.canopy));
+        const Rr = await analyseRealHeads(realImgs, status), Ss = await analyseSimHeads(ref, best.g, cg0, hBest, true);
+        if (Rr.sum.nSized >= 15 && Ss.sum.nSized >= 10 && (Ss.recall || 0) >= 0.35) {
+          const sc = Math.sqrt((Rr.sum.W / Ss.sum.W) * (Rr.sum.L / Ss.sum.L)), ar = Rr.sum.AR / Ss.sum.AR;
+          if (ar > 0.75 && ar < 1.33 && (sc > 1.15 || sc < 0.87)) {
+            const f = clamp(sc, 0.4, 2.5), K = CAMS.mavic3[1];
+            for (const r of realImgs) if (r.gsd.est) {
+              r.gsd.canopy /= f; const alt = mdAlt || +clamp(r.gsd.canopy / K + hBest, hBest + 0.8, 15).toFixed(2);
+              r.assumedAlt = alt; r.flyAlt = alt; r.gsd.gsd = r.gsd.canopy * alt / Math.max(0.05, alt - hBest);
+              r.gsd.src += ` · corrected ×${(1 / f).toFixed(2)} by ear size`;
+            }
+            gsdFix = ` Resolution corrected from ${cg0.toFixed(2)} to ${(cg0 / f).toFixed(2)} mm/px at the ears: with that estimate your ears measured ×${sc.toFixed(2)} the simulated ones (same length/width), so the estimate was off by that factor.`;
+          }
+        }
+      } catch (e) { console.error(e); }
+    }
     const anyEst = realImgs.some(r => r.gsd.est);
     for (const r of realImgs) REAL_GSD.set(r.name, { gsd: r.gsd.gsd, canopy: r.gsd.canopy, alt: r.gsd.alt, src: r.gsd.src });
     view.realGsd = gsd; view.realAlt = realAlt; view.realCanopyH = hBest; view.realGsdSrc = anyEst ? 'estimated' : view.matchGsdMode === 'auto' ? 'metadata' : 'entered';
@@ -1986,16 +2010,17 @@ async function runMatch() {
           // misreads these photos (fragments or merged heads): its sizes and counts would distort the simulation, so the
           // crop's own head geometry and density are kept and only the colour and texture of your heads are used
           // a clipped correction is untrusted; corrections that stayed within bounds (e.g. lean) are kept
-          const lost = Sm.recall != null && Sm.recall < 0.25, L_ = new Set(R.limits);
-          const unreliable = lost || L_.size > 0;
+          // (a correction that hit its bound is kept at the bound: it goes the right way, just not all of it)
+          const lost = Sm.recall != null && Sm.recall < 0.35;
+          const unreliable = lost;
           if (unreliable) {
-            status('Head model partly unreliable on these photos — keeping the crop’s standard values where it disagrees…'); await wait(0);
-            if (lost || L_.has('width') || L_.has('length')) view.earScale = [1, 1];
-            if (lost || L_.has('lean')) view.lean = lean0;
-            if (lost || L_.has('density')) for (const p of plots) { const o = seedOrig.get(p); if (o === undefined) delete p.over.seedRate; else p.over.seedRate = o; p.layout = buildLayout(p); simPlot(p); p.dirty = true; }
+            status('Head model hardly recognises the simulated heads — keeping the crop’s standard head size and density…'); await wait(0);
+            view.earScale = [1, 1]; view.lean = lean0;
+            for (const p of plots) { const o = seedOrig.get(p); if (o === undefined) delete p.over.seedRate; else p.over.seedRate = o; p.layout = buildLayout(p); simPlot(p); p.dirty = true; }
             Sm = await analyseSimHeads(ref, best.g, cg, hBest, true);
           }
           view.headMatch = { real: R.sum, sim: Sm.sum, recall: Sm.recall, precision: Sm.precision, atlas: R.atlas ? R.atlas.n : 0, tiles: R.tiles, limits: R.limits, unreliable };
+          // the summary table shows the simulation after matching; if a bound was hit the remaining gap is visible there
         } else status('Head model found too few complete heads in your photos to measure them — using colour statistics only.');
       } catch (e) { console.error(e); view.earScale = [1, 1]; setHeadAtlas(null); status('Head analysis failed (' + e.message + ') — continuing without it.'); await wait(600); }
     }
@@ -2015,8 +2040,8 @@ async function runMatch() {
     $('mTable').innerHTML = '<thead><tr><th></th><th>Your images</th><th>Simulation</th></tr></thead><tbody>' + rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('') + '</tbody>';
     $('mOut').hidden = false;
     $('mSum').textContent = `${S.CROPS[crop].name}: growth stage BBCH ≈ ${Math.round(bMed)} (${S.bbchText(bMed).toLowerCase()})${realImgs.length > 1 ? `, range ${Math.round(bMin)}–${Math.round(bMax)}` : ''}. Lighting: ${sunny ? 'sunny, hard shadows' : 'overcast, soft light'}. ${groups.length} flight altitude${groups.length > 1 ? 's' : ''}: ${groups.map(g => `${g.alt.toFixed(1)} m${g.altKnown ? '' : ' (assumed)'} · ${g.n} photo${g.n > 1 ? 's' : ''} · ${g.gsd.toFixed(2)} mm/px ground, ${g.canopy.toFixed(2)} at the ears${g.simAlt !== g.alt ? ` · simulated at ${g.simAlt} m` : ''} · ${g.frame[0] ? `${g.frame[0]}×${g.frame[1]} frame, ${g.hfov}° FOV` : `${g.cap[0]}×${g.cap[1]} px, ${g.hfov}° FOV`} · blur ${g.q.blur} px${g.q.sharp ? `, sharpening ${g.q.sharp}` : ''}, noise ${g.q.noise}, JPEG ${g.q.jpeg || 'none'}`).join('; ')}.${anyEst ? ' Resolution estimated from the images — if you know the flight altitude or mm/px, enter it above and re-run.' : ''} ${view.headMatch ? (view.headMatch.unreliable
-      ? ` Head model: ${view.headMatch.real.n} heads measured in ${view.headMatch.tiles} photo tiles, but its masks look unreliable on these photos (${view.headMatch.limits.length ? `corrections for ${view.headMatch.limits.join(', ')} out of range` : ''}${view.headMatch.limits.length && view.headMatch.recall < 0.25 ? '; ' : ''}${view.headMatch.recall < 0.25 ? `it finds only ${Math.round(view.headMatch.recall * 100)} % of simulated heads` : ''}) — kept the crop's standard ${[...new Set(view.headMatch.recall < 0.25 ? ['size', 'lean', 'density'] : view.headMatch.limits.map(x => x === 'width' || x === 'length' ? 'size' : x))].join(', ')}${view.headMatch.recall >= 0.25 && !view.headMatch.limits.includes('lean') ? ` (lean ×${view.lean} kept)` : ''}; colour and texture from ${view.headMatch.atlas} of your heads.`
-      : ` Head model: ${view.headMatch.real.n} heads measured in ${view.headMatch.tiles} photo tiles; simulated heads ×${view.earScale[0].toFixed(2)} wide, ×${view.earScale[1].toFixed(2)} long, lean ×${view.lean}, seed rate set for ${view.headMatch.real.density.toFixed(0)} visible heads/m², painted with ${view.headMatch.atlas} of your real heads.`) : ''}${altCheck} Each altitude is flown separately with these settings; Train & segment scales every photo by the same ear-plane resolution. Campaign ${dateStr(W[view.campFrom].date)} – ${dateStr(W[view.campTo].date)}.`;
+      ? ` Head model: ${view.headMatch.real.n} heads measured in ${view.headMatch.tiles} photo tiles, but it finds only ${Math.round(view.headMatch.recall * 100)} % of simulated heads, so its sizes and counts are not trusted here — kept the crop's standard head size, lean and density; colour and texture from ${view.headMatch.atlas} of your heads.`
+      : ` Head model: ${view.headMatch.real.n} heads measured in ${view.headMatch.tiles} photo tiles; simulated heads ×${view.earScale[0].toFixed(2)} wide, ×${view.earScale[1].toFixed(2)} long, lean ×${view.lean}, seed rate set for ${view.headMatch.real.density.toFixed(0)} visible heads/m², painted with ${view.headMatch.atlas} of your real heads.${view.headMatch.limits.length ? ` Corrections for ${view.headMatch.limits.join(', ')} stopped at their bounds (head size ×0.6–1.6, density ×0.5–2); the table shows the gap left.` : ''}`) : ''}${gsdFix}${altCheck} Each altitude is flown separately with these settings; Train & segment scales every photo by the same ear-plane resolution. Campaign ${dateStr(W[view.campFrom].date)} – ${dateStr(W[view.campTo].date)}.`;
     view.campTarget = autoImageTarget(groups.length); view.matchSig = realImgs.map(r => r.name).join('|') + '|' + crop;
     renderThumbs(); status('Matched.');
     $('mCamp').disabled = false; campNote();
