@@ -22,7 +22,7 @@ const SHORT = { winter_wheat: 'W-wheat', spring_wheat: 'S-wheat', winter_barley:
 const gcfg = S.deepMerge(S.DEFAULTS, {}); // global (weather, site) config
 const view = {
   rows: 4, cols: 5, plotX: 3, plotZ: 1.5, pathX: 0.5, pathZ: 1.0, design: 'diverse', designSeed: 11,
-  hour: 12.5, windScale: 1, lean: 1, matchCrop: 'winter_wheat', matchSpread: 6, matchGsd: 1.5, matchGsdMode: 'auto', matchCam: 'mavic3', matchAlt: 4, realGsd: null, realAlt: null, simGsd: null, headUse: true, earScale: [1, 1], earModel: 'body', canopyAO: 0.55, groundAO: 0.4, ambient: 0.8, pathWeeds: 0.35, weedPatch: 0.6, moss: 0.35, edgeFrac: 0.4, headGlow: 0.45, rgbSS: 2, exMinVis: 0.6, headMatch: null, cloudOverride: null, expoGain: 1, headTint: [1, 1, 1], plantTint: [1, 1, 1], soilTint: [1, 1, 1], precip: true, shadows: true, quality: 'bal', lod0: 5, lod1: 80, dynRes: false,
+  hour: 12.5, windScale: 1, lean: 1, matchCrop: 'winter_wheat', matchSpread: 6, matchGsd: 1.5, matchGsdMode: 'auto', matchCam: 'mavic3', matchAlt: 4, matchAltRef: 'auto', realGsd: null, realAlt: null, simGsd: null, headUse: true, earScale: [1, 1], earModel: 'body', canopyAO: 0.55, groundAO: 0.4, ambient: 0.8, pathWeeds: 0.35, weedPatch: 0.6, moss: 0.35, edgeFrac: 0.4, headGlow: 0.45, rgbSS: 2, exMinVis: 0.6, headMatch: null, cloudOverride: null, expoGain: 1, headTint: [1, 1, 1], plantTint: [1, 1, 1], soilTint: [1, 1, 1], precip: true, shadows: true, quality: 'bal', lod0: 5, lod1: 80, dynRes: false,
   camMode: 'orbit', pip: true,
   // drone & camera
   hfov: 60, gimbal: -90, capW: 1920, capH: 1440, tile: 640, alt: 3.5, speed: 2.5, overlapF: 0.7, overlapS: 0.6, area: 'all', fast: false, exAwns: false, exMinPx: 15, maskSS: 2, maskCloseMM: 6, frameW: 0, frameH: 0, winPerShot: 2, q: { blur: 0, noise: 0, jpeg: 0, sharp: 0 }, altGroups: [], realCanopyH: null, randHour: false,
@@ -1545,6 +1545,7 @@ function buildControls() {
     }
   }
 }
+async function clearDataset() { dataset.length = 0; truth.clear(); await storeClear(); updateDatasetUI(); drawCharts(); }
 function bindR(id, key, after, lbl) { const el = $(id); const o = el.parentElement.querySelector('output'); const upd = () => { if (o) o.textContent = lbl ? lbl(view[key]) : view[key]; }; if (el.type === 'checkbox') el.checked = view[key]; else el.value = view[key]; upd(); el.addEventListener(el.tagName === 'SELECT' || el.type === 'checkbox' ? 'change' : 'input', () => { view[key] = el.type === 'checkbox' ? el.checked : el.tagName === 'SELECT' ? (isNaN(+el.value) ? el.value : +el.value) : +el.value; upd(); after && after(); }); }
 function setCamMode(m) {
   view.camMode = m; controls.enabled = m === 'orbit'; document.querySelectorAll('[data-cam]').forEach(b => b.setAttribute('aria-pressed', b.dataset.cam === m));
@@ -1579,7 +1580,7 @@ function bindUI() {
   bindR('cFrom', 'campFrom', null, dl); bindR('cTo', 'campTo', null, dl); bindR('cEvery', 'campEvery', null, v => `every ${v} d`);
   $('btTake').onclick = takeoff; $('btLand').onclick = land; $('btHome').onclick = returnHome;
   $('btMis').onclick = () => runMission(); $('btCamp').onclick = () => runCampaign(); $('btAbort').onclick = () => { D.abort = true; };
-  $('btShot').onclick = () => capture({ mission: 0 }); $('dlBtn').onclick = downloadDataset; $('clrBtn').onclick = async () => { dataset.length = 0; truth.clear(); await storeClear(); updateDatasetUI(); drawCharts(); setStatus('Cleared.'); };
+  $('btShot').onclick = () => capture({ mission: 0 }); $('dlBtn').onclick = downloadDataset; $('clrBtn').onclick = async () => { await clearDataset(); setStatus('Cleared.'); };
   $('panelBtn').onclick = () => document.body.classList.toggle('panel-open');
   $('hudBtn').onclick = () => { const c = document.querySelector('.hud.a').classList.toggle('mini'); $('hudBtn').textContent = c ? 'More' : 'Less'; };
   canvas.addEventListener('pointerdown', (e) => { canvas._pd = [e.clientX, e.clientY]; });
@@ -1637,7 +1638,7 @@ function frame(dt) {
 // ================================================================ boot
 
 // ================================================================ flight altitude / ground resolution of real images
-// One source of truth for both the Simulator (matching) and Train & test (testing):
+// One source of truth for both the Simulator (matching) and Train & segment (testing):
 //   1. photo metadata — DJI XMP RelativeAltitude + focal length (CalibratedFocalLength in px, else EXIF 35 mm
 //      equivalent, else a known camera preset);
 //   2. what the user tells us (camera + altitude, or mm/px);
@@ -1771,7 +1772,7 @@ async function fitQuality(realQ, simImgs, N, jpeg) {
   if (noise > 0) { let lo = Math.max(0, noise - 1), hi = noise + 1; for (let k = 0; k < 4; k++) { const m = (lo + hi) / 2; const st = await stats({ blur, noise: m, jpeg, sharp }); if (st.noise < realQ.noise) lo = m; else hi = m; } noise = (lo + hi) / 2; }
   return { blur: +blur.toFixed(1), noise: +noise.toFixed(1), sharp };
 }
-const REAL_GSD = new Map(); // file name -> { gsd, alt, src } decided at matching time, reused in Train & test
+const REAL_GSD = new Map(); // file name -> { gsd, alt, src } decided at matching time, reused in Train & segment
 
 /*HEADS*/
 // ================================================================ match the simulation to the user's real images
@@ -1811,7 +1812,7 @@ function gsdNote() {
   const el = $('mGsdNote'); if (!el) return; $('mCamBox').hidden = view.matchGsdMode !== 'camera'; $('mValBox').hidden = view.matchGsdMode !== 'value';
   if (!realImgs.length) { el.textContent = ''; return; }
   const withMd = realImgs.filter(r => r.meta && r.meta.gsd), n = realImgs.length;
-  if (view.matchGsdMode === 'camera') { el.textContent = `${(CAMS[view.matchCam][1] * view.matchAlt).toFixed(2)} mm/px at ${view.matchAlt} m for every image.`; return; }
+  if (view.matchGsdMode === 'camera') { const g = CAMS[view.matchCam][1] * view.matchAlt; el.textContent = `${g.toFixed(2)} mm/px at ${view.matchAlt} m from the camera. ${view.matchAltRef === 'crop' ? 'Measured from the top of the crop: this is the resolution at the ears.' : view.matchAltRef === 'ground' ? 'Measured from the ground: the ears are closer, so they are seen at a finer resolution (worked out from the matched crop height).' : 'Auto: whether this altitude is above the ground or above the crop is checked against the photos when matching (it matters at low altitude).'}`; return; }
   if (view.matchGsdMode === 'value') { el.textContent = `${view.matchGsd.toFixed(2)} mm/px for every image.`; return; }
   const gs = withMd.map(r => r.meta.gsd).sort((a, b) => a - b);
   el.textContent = withMd.length === n ? `All ${n} image${n > 1 ? 's carry' : ' carries'} flight altitude in metadata: ${gs[0].toFixed(2)}${gs.length > 1 && gs.at(-1) - gs[0] > 0.01 ? '–' + gs.at(-1).toFixed(2) : ''} mm/px (${withMd[0].meta.alt.toFixed(1)} m).`
@@ -1820,7 +1821,7 @@ function gsdNote() {
 function renderThumbs() {
   const host = $('mThumbs'); host.innerHTML = '';
   realImgs.forEach((r, i) => { const fig = document.createElement('figure'); const im = document.createElement('img'); im.src = r.url; im.alt = r.name; const cap = document.createElement('figcaption'); cap.textContent = (r.bbch != null ? `BBCH ≈ ${Math.round(r.bbch)}` : `${r.w}×${r.h}`) + (r.gsd ? ` · ${r.gsd.gsd.toFixed(2)} mm/px${r.gsd.est ? ' (est.)' : ''}` : r.meta && r.meta.alt ? ` · ${r.meta.alt.toFixed(0)} m` : ''); const x = document.createElement('button'); x.textContent = '×'; x.setAttribute('aria-label', 'Remove ' + r.name); x.onclick = () => { URL.revokeObjectURL(r.url); realImgs.splice(i, 1); renderThumbs(); gsdNote(); }; fig.append(im, cap, x); host.appendChild(fig); });
-  $('mRun').disabled = !realImgs.length; $('mCount').textContent = realImgs.length ? `${realImgs.length} image${realImgs.length > 1 ? 's' : ''}` : 'No images yet';
+  $('mRun').disabled = !realImgs.length; $('mAuto').disabled = !realImgs.length || !!window.HH.autoBusy; $('mCount').textContent = realImgs.length ? `${realImgs.length} image${realImgs.length > 1 ? 's' : ''}` : 'No images yet';
 }
 function calibCamera(p, gsdMM, px, k = 0) { // near-orthographic nadir view inside the plot, at the requested ground resolution
   const foot = px * gsdMM / 1000; const alt = 6; const cam = new THREE.PerspectiveCamera(2 * Math.atan(foot / 2 / alt) / DEG, 1, 0.05, 50);
@@ -1835,7 +1836,13 @@ async function runMatch() {
   try {
     const crop = view.matchCrop;
     // provisional ground resolution for the stage search: known values first, the estimate comes after the stage
-    const known = (r) => view.matchGsdMode === 'camera' ? { gsd: CAMS[view.matchCam][1] * view.matchAlt, alt: view.matchAlt, src: `entered: ${CAMS[view.matchCam][0].split(' (')[0]} at ${view.matchAlt} m` }
+    // an entered altitude can be meant above the ground (take-off point, as DJI records it) or above the crop; at low
+    // altitude the two give very different ear-plane resolutions, so 'auto' checks both against the image content below
+    let altRef = view.matchAltRef === 'crop' ? 'crop' : 'ground', hRef = 0, altCheck = '';
+    const camName = () => CAMS[view.matchCam][0].split(' (')[0];
+    const known = (r) => view.matchGsdMode === 'camera' ? (altRef === 'crop'
+        ? { gsd: CAMS[view.matchCam][1] * (view.matchAlt + hRef), alt: view.matchAlt + hRef, canopy: CAMS[view.matchCam][1] * view.matchAlt, src: `entered: ${camName()} at ${view.matchAlt} m above the crop` }
+        : { gsd: CAMS[view.matchCam][1] * view.matchAlt, alt: view.matchAlt, src: `entered: ${camName()} at ${view.matchAlt} m above ground` })
       : view.matchGsdMode === 'value' ? { gsd: view.matchGsd, alt: null, src: 'entered' } : (r.meta && r.meta.gsd ? { gsd: r.meta.gsd, alt: r.meta.alt, src: r.meta.src } : null);
     const kn = realImgs.map(known).filter(Boolean).map(k => k.gsd).sort((a, b) => a - b);
     let gsd = kn.length ? kn[kn.length >> 1] : (view.realGsd || 1.5);
@@ -1867,6 +1874,17 @@ async function runMatch() {
     const best = cands.reduce((m, c) => Math.abs(c.bbch - bMed) < Math.abs(m.bbch - bMed) ? c : m, cands[0]);
     // 5b. ground resolution per image: metadata / entered, else estimated against a render ladder at the matched stage
     const hBest = (plotDay(ref, best.g) || { height: 0 }).height; let lad = null;
+    hRef = hBest;
+    if (view.matchGsdMode === 'camera' && view.matchAltRef === 'auto') {
+      const k = CAMS[view.matchCam][1], A = view.matchAlt, cG = k * Math.max(0.05, A - hBest), cT = k * A;
+      if (cT / cG > 1.25) { // e.g. 1.5 m over a 0.7 m crop: ×1.9 apart — far more than the ±25 % of the image estimate
+        status('Checking whether the altitude is above the ground or above the crop…'); await wait(0); lad = scaleLadder(ref, best.g);
+        const es = realImgs.slice(0, 8).map(r => estimateCanopyGsd(realScaleFeatures(r), lad)).filter(e => e && e.unc < 2).map(e => e.canopy);
+        if (es.length) { const e = median(es); altRef = Math.abs(Math.log(e / cT)) < Math.abs(Math.log(e / cG)) ? 'crop' : 'ground';
+          altCheck = ` Altitude read as above the ${altRef}: the image content gives ${e.toFixed(2)} mm/px at the ears (above ground → ${cG.toFixed(2)}, above the crop → ${cT.toFixed(2)}); set it explicitly above if this is wrong.`; }
+      }
+    }
+    view.matchAltUsed = view.matchGsdMode === 'camera' ? altRef : null;
     const mdAlts = realImgs.map(r => known(r)).filter(k => k && k.alt > 0).map(k => k.alt).sort((a, b) => a - b);
     const assumedAlt = mdAlts.length ? mdAlts[mdAlts.length >> 1] : 10; // altitude of the photos that have it, else 10 m
     for (const r of realImgs) {
@@ -1936,7 +1954,7 @@ async function runMatch() {
           setHeadAtlas(R.atlas); const cg = median(realImgs.map(r => r.gsd.canopy)); let Sm = null;
           // bounded corrections: a model that misreads the photos (fragments, merged heads) must not drive the simulator to
           // implausible crops — head size ×0.6–1.6, lean ×0.6–1.6 and seed rate ×0.5–2 of the values before matching
-          const lean0 = view.lean, seed0 = new Map(plots.map(p => [p, p.over.seedRate || S.CROPS[p.over.crop].seedRate])); const limits = [];
+          const lean0 = view.lean, seed0 = new Map(plots.map(p => [p, p.over.seedRate || S.CROPS[p.over.crop].seedRate])), seedOrig = new Map(plots.map(p => [p, p.over.seedRate])); const limits = [];
           const lim = (v, lo, hi, what) => { if (v < lo || v > hi) limits.push(what); return clamp(v, lo, hi); };
           for (let pass = 0; pass < 3; pass++) {
             status(`Matching simulated heads to yours (${pass + 1} / 3)…`); await wait(0);
@@ -1949,7 +1967,17 @@ async function runMatch() {
             view.headTint = view.headTint.map((x, k) => clamp(x * srgb2lin(R.sum.rgb[k]) / Math.max(1e-3, srgb2lin(Sm.sum.rgb[k])), 0.4, 2.5)); updateEnvironment();
           }
           R.limits = [...new Set(limits)];
-          view.headMatch = { real: R.sum, sim: Sm.sum, recall: Sm.recall, precision: Sm.precision, atlas: R.atlas ? R.atlas.n : 0, tiles: R.tiles, limits: R.limits };
+          // corrections the bounds had to clip, or a model that hardly recognises the simulated heads, mean the head model
+          // misreads these photos (fragments or merged heads): its sizes and counts would distort the simulation, so the
+          // crop's own head geometry and density are kept and only the colour and texture of your heads are used
+          const unreliable = R.limits.length > 0 || (Sm.recall != null && Sm.recall < 0.25);
+          if (unreliable) {
+            status('Head model unreliable on these photos — keeping the crop’s standard head size and density…'); await wait(0);
+            view.earScale = [1, 1]; view.lean = lean0;
+            for (const p of plots) { const o = seedOrig.get(p); if (o === undefined) delete p.over.seedRate; else p.over.seedRate = o; p.layout = buildLayout(p); simPlot(p); p.dirty = true; }
+            Sm = await analyseSimHeads(ref, best.g, cg, hBest, true);
+          }
+          view.headMatch = { real: R.sum, sim: Sm.sum, recall: Sm.recall, precision: Sm.precision, atlas: R.atlas ? R.atlas.n : 0, tiles: R.tiles, limits: R.limits, unreliable };
         } else status('Head model found too few complete heads in your photos to measure them — using colour statistics only.');
       } catch (e) { console.error(e); view.earScale = [1, 1]; setHeadAtlas(null); status('Head analysis failed (' + e.message + ') — continuing without it.'); await wait(600); }
     }
@@ -1968,12 +1996,17 @@ async function runMatch() {
     const hm = view.headMatch; if (hm) { const f1 = (v, u) => isFinite(v) ? v.toFixed(1) + u : '–'; rows.unshift(['Heads / m² (visible)', f1(hm.real.density, ''), f1(hm.sim.density, '')], ['Head length', f1(hm.real.L, ' mm'), f1(hm.sim.L, ' mm')], ['Head width', f1(hm.real.W, ' mm'), f1(hm.sim.W, ' mm')], ['Length / width (lean)', f1(hm.real.AR, ''), f1(hm.sim.AR, '')], ['Head texture contrast', pct(hm.real.tex), pct(hm.sim.tex)]); if (hm.recall != null) rows.push(['Your head model finds', '', `${pct(hm.recall)} of simulated heads (precision ${pct(hm.precision)})`]); }
     $('mTable').innerHTML = '<thead><tr><th></th><th>Your images</th><th>Simulation</th></tr></thead><tbody>' + rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('') + '</tbody>';
     $('mOut').hidden = false;
-    $('mSum').textContent = `${S.CROPS[crop].name}: growth stage BBCH ≈ ${Math.round(bMed)} (${S.bbchText(bMed).toLowerCase()})${realImgs.length > 1 ? `, range ${Math.round(bMin)}–${Math.round(bMax)}` : ''}. Lighting: ${sunny ? 'sunny, hard shadows' : 'overcast, soft light'}. ${groups.length} flight altitude${groups.length > 1 ? 's' : ''}: ${groups.map(g => `${g.alt.toFixed(1)} m${g.altKnown ? '' : ' (assumed)'} · ${g.n} photo${g.n > 1 ? 's' : ''} · ${g.gsd.toFixed(2)} mm/px ground, ${g.canopy.toFixed(2)} at the ears${g.simAlt !== g.alt ? ` · simulated at ${g.simAlt} m` : ''} · ${g.frame[0] ? `${g.frame[0]}×${g.frame[1]} frame, ${g.hfov}° FOV` : `${g.cap[0]}×${g.cap[1]} px, ${g.hfov}° FOV`} · blur ${g.q.blur} px${g.q.sharp ? `, sharpening ${g.q.sharp}` : ''}, noise ${g.q.noise}, JPEG ${g.q.jpeg || 'none'}`).join('; ')}.${anyEst ? ' Resolution estimated from the images — if you know the flight altitude or mm/px, enter it above and re-run.' : ''} ${view.headMatch ? ` Head model: ${view.headMatch.real.n} heads measured in ${view.headMatch.tiles} photo tiles; simulated heads ×${view.earScale[0].toFixed(2)} wide, ×${view.earScale[1].toFixed(2)} long, lean ×${view.lean}, seed rate set for ${view.headMatch.real.density.toFixed(0)} visible heads/m², painted with ${view.headMatch.atlas} of your real heads.${view.headMatch.limits.length ? ` Hit the safety limit for ${view.headMatch.limits.join(', ')} — check the head model's masks on your photos (fragments or merged heads) before trusting these.` : ''}` : ''} Each altitude is flown separately with these settings; Train & test scales every photo by the same ear-plane resolution. Campaign ${dateStr(W[view.campFrom].date)} – ${dateStr(W[view.campTo].date)}.`;
-    renderThumbs(); status('Matched. Fly the matched campaign to generate training data.');
+    $('mSum').textContent = `${S.CROPS[crop].name}: growth stage BBCH ≈ ${Math.round(bMed)} (${S.bbchText(bMed).toLowerCase()})${realImgs.length > 1 ? `, range ${Math.round(bMin)}–${Math.round(bMax)}` : ''}. Lighting: ${sunny ? 'sunny, hard shadows' : 'overcast, soft light'}. ${groups.length} flight altitude${groups.length > 1 ? 's' : ''}: ${groups.map(g => `${g.alt.toFixed(1)} m${g.altKnown ? '' : ' (assumed)'} · ${g.n} photo${g.n > 1 ? 's' : ''} · ${g.gsd.toFixed(2)} mm/px ground, ${g.canopy.toFixed(2)} at the ears${g.simAlt !== g.alt ? ` · simulated at ${g.simAlt} m` : ''} · ${g.frame[0] ? `${g.frame[0]}×${g.frame[1]} frame, ${g.hfov}° FOV` : `${g.cap[0]}×${g.cap[1]} px, ${g.hfov}° FOV`} · blur ${g.q.blur} px${g.q.sharp ? `, sharpening ${g.q.sharp}` : ''}, noise ${g.q.noise}, JPEG ${g.q.jpeg || 'none'}`).join('; ')}.${anyEst ? ' Resolution estimated from the images — if you know the flight altitude or mm/px, enter it above and re-run.' : ''} ${view.headMatch ? (view.headMatch.unreliable
+      ? ` Head model: ${view.headMatch.real.n} heads measured in ${view.headMatch.tiles} photo tiles, but its masks look unreliable on these photos (${view.headMatch.limits.length ? `corrections for ${view.headMatch.limits.join(', ')} out of range` : ''}${view.headMatch.limits.length && view.headMatch.recall < 0.25 ? '; ' : ''}${view.headMatch.recall < 0.25 ? `it finds only ${Math.round(view.headMatch.recall * 100)} % of simulated heads` : ''}) — kept the crop's standard head size, shape and density; used only the colour and texture of ${view.headMatch.atlas} of your heads.`
+      : ` Head model: ${view.headMatch.real.n} heads measured in ${view.headMatch.tiles} photo tiles; simulated heads ×${view.earScale[0].toFixed(2)} wide, ×${view.earScale[1].toFixed(2)} long, lean ×${view.lean}, seed rate set for ${view.headMatch.real.density.toFixed(0)} visible heads/m², painted with ${view.headMatch.atlas} of your real heads.`) : ''}${altCheck} Each altitude is flown separately with these settings; Train & segment scales every photo by the same ear-plane resolution. Campaign ${dateStr(W[view.campFrom].date)} – ${dateStr(W[view.campTo].date)}.`;
+    view.campTarget = autoImageTarget(groups.length); view.matchSig = realImgs.map(r => r.name).join('|') + '|' + crop;
+    renderThumbs(); status('Matched.');
     $('mCamp').disabled = false; campNote();
   } catch (e) { console.error(e); $('mStatus').textContent = 'Matching failed: ' + e.message; }
   D.busy = false; $('mRun').disabled = !realImgs.length; setDroneUI();
 }
+// training images to generate: enough variety for a large YOLO on a GPU; the in-browser trainer decodes at most 600
+function autoImageTarget(nGroups) { const gpu = !!(window.HH.gpuLikely && window.HH.gpuLikely()); return gpu ? clamp(1500 * nGroups, 2000, 4000) : 600; }
 function applyGroup(gp, sync = true) {
   if (!gp) return; view.alt = gp.simAlt; view.hfov = gp.hfov; view.frameW = gp.frame[0]; view.frameH = gp.frame[1]; view.capW = gp.cap[0]; view.capH = gp.cap[1];
   view.q = Object.assign({}, gp.q); view.curGroup = gp; view.simGsd = +gp.simGsd.toFixed(3); if (sync) { syncDroneUI(); showMission(); }
@@ -2006,11 +2039,10 @@ function bindMatch() {
   const sel_ = $('mCrop'); for (const [k, v] of Object.entries(S.CROPS)) { const o = document.createElement('option'); o.value = k; o.textContent = v.name; sel_.appendChild(o); } sel_.value = view.matchCrop; sel_.onchange = () => { view.matchCrop = sel_.value; };
   $('mFiles').onchange = (e) => { loadReal([...e.target.files]); e.target.value = ''; };
   const dz = $('mDrop'); dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('over'); }; dz.ondragleave = () => dz.classList.remove('over'); dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove('over'); loadReal([...e.dataTransfer.files]); };
-  bindR('mTarget', 'campTarget', campNote, v => v.toLocaleString() + ' images');
-  bindR('mGsd', 'matchGsd', gsdNote, v => v.toFixed(2) + ' mm/px'); bindR('mGsdMode', 'matchGsdMode', gsdNote); bindR('mAlt', 'matchAlt', gsdNote, v => v + ' m');
+  bindR('mGsd', 'matchGsd', gsdNote, v => v.toFixed(2) + ' mm/px'); bindR('mGsdMode', 'matchGsdMode', gsdNote); bindR('mAlt', 'matchAlt', gsdNote, v => v + ' m'); bindR('mAltRef', 'matchAltRef', gsdNote);
   { const cs = $('mCam'); for (const [k, [name]] of Object.entries(CAMS)) { const o = document.createElement('option'); o.value = k; o.textContent = name; cs.appendChild(o); } bindR('mCam', 'matchCam', gsdNote); } gsdNote(); bindR('mSpread', 'matchSpread', null, v => '±' + v + ' d');
-  $('mRun').onclick = runMatch; $('mCamp').onclick = () => { view.fast = true; $('dFast').checked = true; runMatchedCampaign(); };
-  $('mReset').onclick = () => { view.headTint = [1, 1, 1]; view.plantTint = [1, 1, 1]; view.soilTint = [1, 1, 1]; view.expoGain = 1; view.cloudOverride = null; view.frameW = view.frameH = 0; view.q = { blur: 0, noise: 0, jpeg: 0, sharp: 0 }; view.altGroups = []; view.curGroup = null; view.earScale = [1, 1]; view.headMatch = null; setHeadAtlas(null); markAllDirty(); view.capH = Math.round(view.capW * 0.75); updateEnvironment(); showMission(); $('mOut').hidden = true; $('mStatus').textContent = 'Colour, light, exposure, real-camera frame and image-quality calibration removed.'; };
+  $('mRun').onclick = runMatch; $('mAuto').onclick = () => window.HH.autoRun && window.HH.autoRun(); $('mCamp').onclick = () => { view.fast = true; $('dFast').checked = true; runMatchedCampaign(); };
+  $('mReset').onclick = () => { view.headTint = [1, 1, 1]; view.plantTint = [1, 1, 1]; view.soilTint = [1, 1, 1]; view.expoGain = 1; view.cloudOverride = null; view.frameW = view.frameH = 0; view.q = { blur: 0, noise: 0, jpeg: 0, sharp: 0 }; view.altGroups = []; view.curGroup = null; view.earScale = [1, 1]; view.headMatch = null; setHeadAtlas(null); markAllDirty(); view.capH = Math.round(view.capW * 0.75); updateEnvironment(); showMission(); $('mOut').hidden = true; view.matchSig = null; $('mStatus').textContent = 'Colour, light, exposure, real-camera frame and image-quality calibration removed.'; };
   renderThumbs();
 }
 
@@ -2020,7 +2052,7 @@ buildField();
 if (innerWidth < 600) { document.querySelector('.hud.a').classList.add('mini'); $('hudBtn').textContent = 'More'; }
 selectPlot(7, false); setDay(gIdx); renderEvents(); setCamMode('orbit'); setDroneUI(); showMission(); updateDatasetUI(); resize(); loop();
 STORE.ready = (async () => { await storeInit(); updateDatasetUI(); const n = await storeRestore(); if (n) { updateDatasetUI(); try { drawCharts(); } catch { } setStatus(`Restored ${n} captures from your last session (kept on this computer). Clear starts fresh.`); } })().catch(e => console.error(e));
-window.HH = Object.assign(window.HH || {}, { storeReady: () => STORE.ready, recParts, dropLost, dataset, saveFile, LABELS, view, S, setTab, CAMS, CAM_MODELS, imageMeta, REAL_GSD });
+window.HH = Object.assign(window.HH || {}, { storeReady: () => STORE.ready, recParts, dropLost, dataset, saveFile, LABELS, view, S, setTab, CAMS, CAM_MODELS, imageMeta, REAL_GSD, clearDataset, runMatch, runMatchedCampaign, matchedPlan, realImgs, D });
 function setTab(t) {
   document.body.dataset.tab = t; document.querySelectorAll('[data-tab-btn]').forEach(b => b.setAttribute('aria-selected', b.dataset.tabBtn === t));
   if (t === 'sim') { resize(); clock.getDelta(); } if (window.HH.onTab) window.HH.onTab(t);

@@ -120,7 +120,12 @@ def reg_add(zp, kind, hist, settings):
         score = max([float(h.get('iou') or 0) for h in hist] or [0])
         reg.append(dict(id=mid, kind=kind, score=score, epochs=len(hist), init=settings.get('init') or '', size=settings.get('size'), created=time.time(), bytes=os.path.getsize(dst)))
         reg = sorted(reg, key=lambda r: -r['score'])
-        keep = {k: [r for r in reg if r['kind'] == k][:3] for k in {r['kind'] for r in reg}}   # 3 best per kind
+        # per kind: the newest run (validation scores of runs on different matched datasets are not comparable, and the
+        # newest is the one just asked for) plus the 2 best others
+        keep = {}
+        for k in {r['kind'] for r in reg}:
+            rs = [r for r in reg if r['kind'] == k]; nw = max(rs, key=lambda r: r.get('created', 0))
+            keep[k] = [nw] + [r for r in rs if r is not nw][:2]
         ids = {r['id'] for v in keep.values() for r in v}
         for r in reg:
             if r['id'] not in ids:

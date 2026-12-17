@@ -77,6 +77,8 @@ select{background:var(--panel2);border:1px solid var(--line);border-radius:8px;p
 details{border-bottom:1px solid var(--line)}
 summary{cursor:pointer;list-style:none;padding:12px 18px;font-family:"Inter Tight";font-weight:600;font-size:14px;display:flex;justify-content:space-between}
 summary::after{content:"+";color:var(--mute)}details[open]>summary::after{content:"–"}
+details.expert>summary{color:var(--mute)}details.expert details{border-bottom:0;border-top:1px solid var(--line)}details.expert details>summary{padding-left:28px;font-size:13px}
+.autobox{border:1px solid rgba(226,196,107,.35);border-radius:12px;padding:12px 14px;display:grid;gap:8px;margin-bottom:14px}.autobox ol{margin:0;padding-left:20px;display:grid;gap:4px;font-size:13px}.autobox li.done{color:var(--mute)}.autobox li.now{color:var(--straw);font-weight:600}
 .row{display:grid;grid-template-columns:1fr auto;gap:2px 8px;padding:5px 18px;align-items:center}
 .row>span{font-size:12.5px;color:#d8d0bd}
 .row output{font-size:12px;color:var(--straw);font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -121,31 +123,32 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
   <div class="rail">
     <details open><summary>Match my real images</summary>
       <div class="grp">
-        <p class="note">Upload the drone images you will test on and pick their crop. HarvestHawk renders the crop through the season, finds the closest growth stage, and matches light, colour balance and ground resolution, so the training data looks like your field.</p>
+        <p class="note">Upload the drone images you want segmented and pick their crop. <b>Auto-segment</b> does the rest without manual annotation: it matches the simulation to your photos (growth stage, light, colour, ground resolution, image quality), generates labelled training images, trains a segmentation model (YOLO26 on your Colab GPU when one is connected, otherwise in this browser) and segments your photos.</p>
         <label class="row select" style="padding:0"><span>Crop in the images</span><select id="mCrop"></select></label>
         <label class="drop" id="mDrop"><input id="mFiles" type="file" title="" accept="image/*" multiple><span>Drop images here or <u>choose files</u></span><small id="mCount"></small></label>
         <div id="mThumbs" class="thumbs"></div>
         <label class="row select" style="padding:0"><span>Flight altitude / ground resolution</span><select id="mGsdMode"><option value="auto">Auto</option><option value="camera">Camera &amp; altitude</option><option value="value">GSD (mm/px)</option></select></label>
-        <div id="mCamBox" hidden style="display:grid;gap:8px"><label class="row select" style="padding:0"><span>Camera</span><select id="mCam"></select></label><label class="row" style="padding:0"><span>Flight altitude above ground</span><output></output><input id="mAlt" type="range" min="1" max="10" step="0.1"></label></div>
+        <div id="mCamBox" hidden style="display:grid;gap:8px"><label class="row select" style="padding:0"><span>Camera</span><select id="mCam"></select></label><label class="row" style="padding:0"><span>Flight altitude</span><output></output><input id="mAlt" type="range" min="1" max="15" step="0.1"></label><label class="row select" style="padding:0"><span>Altitude measured from</span><select id="mAltRef"><option value="auto">Auto (checked against the photos)</option><option value="ground">Ground / take-off point</option><option value="crop">Top of the crop</option></select></label></div>
         <div id="mValBox" hidden><label class="row" style="padding:0"><span>Ground resolution</span><output></output><input id="mGsd" type="range" min="0.1" max="8" step="0.01"></label></div>
         <p class="note" id="mGsdNote" role="status"></p>
         <p class="note" id="mHeadInfo" hidden></p>
-        <label class="row" style="padding:0"><span>Sowing spread between plots</span><output></output><input id="mSpread" type="range" min="0" max="20" step="1"></label>
-        <div class="btns"><button class="btn" id="mRun" disabled>Analyse &amp; match</button><button class="btn ghost" id="mReset">Reset calibration</button></div>
+        <div class="btns"><button class="btn" id="mAuto" disabled>Auto-segment my images</button><button class="btn ghost" id="mRun" disabled>Analyse &amp; match only</button></div>
         <p class="note" id="mStatus" role="status"></p>
         <div id="mOut" hidden>
           <p id="mSum"></p>
           <canvas id="mCmp" width="440" height="220" aria-label="Your image (left) and the matched simulation (right)"></canvas>
           <p class="note cmpcap"><span>Your image</span><span>Matched simulation</span></p>
           <table id="mTable"></table>
-          <label class="row" style="padding:0"><span>Training images to generate</span><output></output><input id="mTarget" type="range" min="50" max="5000" step="50"></label>
           <p class="note" id="mCampNote"></p>
-          <button class="btn" id="mCamp" disabled>Fly matched campaign</button>
+          <div class="btns"><button class="btn ghost" id="mCamp" disabled>Generate training data only</button><button class="btn ghost" id="mReset">Reset calibration</button></div>
         </div>
       </div>
     </details>
+    <details class="expert"><summary>Manual simulator (expert)</summary>
+    <p class="note" style="padding:0 18px">Not needed for Auto-segment: matching sets all of this. Use it to explore the crop model or build datasets by hand.</p>
     <details open><summary>Trial layout</summary>
       <div class="grp">
+        <label class="row" style="padding:0"><span>Sowing spread between matched plots</span><output></output><input id="mSpread" type="range" min="0" max="20" step="1"></label>
         <label class="row select" style="padding:0"><span>Design</span><select id="fDesign"><option value="diverse">Diverse</option><option value="matched">Matched</option><option value="winter_wheat">Winter wheat</option><option value="spring_barley">Spring barley</option><option value="winter_triticale">Winter triticale</option><option value="winter_rye">Winter rye</option></select></label>
         <label class="row" style="padding:0"><span>Rows</span><output></output><input id="fRows" type="range" min="1" max="6" step="1"></label>
         <label class="row" style="padding:0"><span>Columns</span><output></output><input id="fCols" type="range" min="1" max="8" step="1"></label>
@@ -206,6 +209,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
     <details><summary>Season &amp; weather</summary><div id="weather"></div></details>
     <details><summary>Scene</summary><div id="scene"></div></details>
     <details><summary>Season log (selected plot)</summary><ul id="events"></ul></details>
+    </details>
   </div>
 </aside>
 
@@ -261,7 +265,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
 @media (max-width:520px){.hud.a{padding:9px 10px}.mets{grid-template-columns:repeat(3,1fr)}.bars{display:none}}
 </style>
 <main>
-  <nav class="tabs" role="tablist" aria-label="Sections"><span class="tbrand"><svg class="tmark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="hgt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F7DA86"/><stop offset=".55" stop-color="#E2B54F"/><stop offset="1" stop-color="#B7832A"/></linearGradient><radialGradient id="bgm" cx=".5" cy=".42" r=".7"><stop offset="0" stop-color="#2A3A22"/><stop offset="1" stop-color="#141710"/></radialGradient></defs><circle cx="32" cy="31" r="25.5" fill="none" stroke="#9BD06E" stroke-width="1.6" stroke-dasharray="7 5" stroke-linecap="round" opacity=".85"/><path d="M57.50 31.00L61.50 31.00" stroke="#9BD06E" stroke-width="2.2" stroke-linecap="round"/><path d="M32.00 56.50L32.00 60.50" stroke="#9BD06E" stroke-width="2.2" stroke-linecap="round"/><path d="M6.50 31.00L2.50 31.00" stroke="#9BD06E" stroke-width="2.2" stroke-linecap="round"/><path d="M32.00 5.50L32.00 1.50" stroke="#9BD06E" stroke-width="2.2" stroke-linecap="round"/><path d="M32.0 10.5 L33.6 11.6 L34.6 13.8 L34.9 16.6 L36.6 20.2 L41.0 21.4 L47.0 20.6 L53.0 20.4 L57.2 21.6 L60.2 23.6 L57.4 24.4 L60.4 26.2 L57.0 26.8 L59.4 29.0 L55.6 28.9 L56.6 31.2 L52.2 30.4 L46.5 31.3 L41.5 33.0 L37.6 35.6 L36.4 39.5 L38.6 45.2 L37.4 47.6 L35.0 46.6 L33.6 49.6 L32.0 48.6 L32.0 48.6 L30.4 49.6 L29.0 46.6 L26.6 47.6 L25.4 45.2 L27.6 39.5 L26.4 35.6 L22.5 33.0 L17.5 31.3 L11.8 30.4 L7.4 31.2 L8.4 28.9 L4.6 29.0 L7.0 26.8 L3.6 26.2 L6.6 24.4 L3.8 23.6 L6.8 21.6 L11.0 20.4 L17.0 20.6 L23.0 21.4 L27.4 20.2 L29.1 16.6 L29.4 13.8 L30.4 11.6Z" fill="url(#hgt)" stroke="#5E3F10" stroke-width=".6" stroke-linejoin="round"/><ellipse cx="33.35" cy="17.50" rx="1.55" ry="2.7" transform="rotate(24 33.35 17.50)" fill="#7A5418" opacity=".75"/><ellipse cx="30.65" cy="21.10" rx="1.55" ry="2.7" transform="rotate(-24 30.65 21.10)" fill="#7A5418" opacity=".75"/><ellipse cx="33.35" cy="24.70" rx="1.55" ry="2.7" transform="rotate(24 33.35 24.70)" fill="#7A5418" opacity=".75"/><ellipse cx="30.65" cy="28.30" rx="1.55" ry="2.7" transform="rotate(-24 30.65 28.30)" fill="#7A5418" opacity=".75"/><ellipse cx="33.35" cy="31.90" rx="1.55" ry="2.7" transform="rotate(24 33.35 31.90)" fill="#7A5418" opacity=".75"/><ellipse cx="30.65" cy="35.50" rx="1.55" ry="2.7" transform="rotate(-24 30.65 35.50)" fill="#7A5418" opacity=".75"/><ellipse cx="33.35" cy="39.10" rx="1.55" ry="2.7" transform="rotate(24 33.35 39.10)" fill="#7A5418" opacity=".75"/><path d="M30.8 16.4 L29.4 11.6" stroke="#7A5418" stroke-width=".7" stroke-linecap="round" opacity=".7"/><path d="M33.2 16.4 L34.6 11.6" stroke="#7A5418" stroke-width=".7" stroke-linecap="round" opacity=".7"/></svg>HarvestHawk</span><button role="tab" data-tab-btn="sim" aria-selected="true">Simulator</button><button role="tab" data-tab-btn="train" aria-selected="false">Train &amp; test</button><button role="tab" data-tab-btn="docs" aria-selected="false">Docs</button></nav>
+  <nav class="tabs" role="tablist" aria-label="Sections"><span class="tbrand"><svg class="tmark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="hgt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F7DA86"/><stop offset=".55" stop-color="#E2B54F"/><stop offset="1" stop-color="#B7832A"/></linearGradient><radialGradient id="bgm" cx=".5" cy=".42" r=".7"><stop offset="0" stop-color="#2A3A22"/><stop offset="1" stop-color="#141710"/></radialGradient></defs><circle cx="32" cy="31" r="25.5" fill="none" stroke="#9BD06E" stroke-width="1.6" stroke-dasharray="7 5" stroke-linecap="round" opacity=".85"/><path d="M57.50 31.00L61.50 31.00" stroke="#9BD06E" stroke-width="2.2" stroke-linecap="round"/><path d="M32.00 56.50L32.00 60.50" stroke="#9BD06E" stroke-width="2.2" stroke-linecap="round"/><path d="M6.50 31.00L2.50 31.00" stroke="#9BD06E" stroke-width="2.2" stroke-linecap="round"/><path d="M32.00 5.50L32.00 1.50" stroke="#9BD06E" stroke-width="2.2" stroke-linecap="round"/><path d="M32.0 10.5 L33.6 11.6 L34.6 13.8 L34.9 16.6 L36.6 20.2 L41.0 21.4 L47.0 20.6 L53.0 20.4 L57.2 21.6 L60.2 23.6 L57.4 24.4 L60.4 26.2 L57.0 26.8 L59.4 29.0 L55.6 28.9 L56.6 31.2 L52.2 30.4 L46.5 31.3 L41.5 33.0 L37.6 35.6 L36.4 39.5 L38.6 45.2 L37.4 47.6 L35.0 46.6 L33.6 49.6 L32.0 48.6 L32.0 48.6 L30.4 49.6 L29.0 46.6 L26.6 47.6 L25.4 45.2 L27.6 39.5 L26.4 35.6 L22.5 33.0 L17.5 31.3 L11.8 30.4 L7.4 31.2 L8.4 28.9 L4.6 29.0 L7.0 26.8 L3.6 26.2 L6.6 24.4 L3.8 23.6 L6.8 21.6 L11.0 20.4 L17.0 20.6 L23.0 21.4 L27.4 20.2 L29.1 16.6 L29.4 13.8 L30.4 11.6Z" fill="url(#hgt)" stroke="#5E3F10" stroke-width=".6" stroke-linejoin="round"/><ellipse cx="33.35" cy="17.50" rx="1.55" ry="2.7" transform="rotate(24 33.35 17.50)" fill="#7A5418" opacity=".75"/><ellipse cx="30.65" cy="21.10" rx="1.55" ry="2.7" transform="rotate(-24 30.65 21.10)" fill="#7A5418" opacity=".75"/><ellipse cx="33.35" cy="24.70" rx="1.55" ry="2.7" transform="rotate(24 33.35 24.70)" fill="#7A5418" opacity=".75"/><ellipse cx="30.65" cy="28.30" rx="1.55" ry="2.7" transform="rotate(-24 30.65 28.30)" fill="#7A5418" opacity=".75"/><ellipse cx="33.35" cy="31.90" rx="1.55" ry="2.7" transform="rotate(24 33.35 31.90)" fill="#7A5418" opacity=".75"/><ellipse cx="30.65" cy="35.50" rx="1.55" ry="2.7" transform="rotate(-24 30.65 35.50)" fill="#7A5418" opacity=".75"/><ellipse cx="33.35" cy="39.10" rx="1.55" ry="2.7" transform="rotate(24 33.35 39.10)" fill="#7A5418" opacity=".75"/><path d="M30.8 16.4 L29.4 11.6" stroke="#7A5418" stroke-width=".7" stroke-linecap="round" opacity=".7"/><path d="M33.2 16.4 L34.6 11.6" stroke="#7A5418" stroke-width=".7" stroke-linecap="round" opacity=".7"/></svg>HarvestHawk</span><button role="tab" data-tab-btn="sim" aria-selected="true">Simulator</button><button role="tab" data-tab-btn="train" aria-selected="false">Train &amp; segment</button><button role="tab" data-tab-btn="docs" aria-selected="false">Docs</button></nav>
   <div class="stage">
     <canvas id="view" aria-label="3D trial view"></canvas>
     <div class="seg viewseg" role="group" aria-label="View"><button data-cam="orbit" aria-pressed="true">Orbit</button><button data-cam="chase" aria-pressed="false">Chase drone</button><button data-cam="drone" aria-pressed="false">Drone camera</button></div>
@@ -300,41 +304,52 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
     <div class="fig"><canvas id="charts" aria-label="Season charts: BBCH, weather, water, nitrogen, disease, yield"></canvas></div>
   </div>
 
-  <section class="page" id="page-train" aria-label="Train and test">
+  <section class="page" id="page-train" aria-label="Train and segment">
    <div class="wrap">
-    <h2>Train &amp; test an ear-segmentation model</h2>
-    <p class="lead">Train an ear instance-segmentation model on the simulated photos — a small CPU-friendly U-Net in this browser or on a GPU, or state-of-the-art YOLO26-seg on the GPU — then test it on your real images with the same settings. <span id="tfInfo">TensorFlow.js loads when this tab opens.</span></p>
+    <h2>Train &amp; segment</h2>
+    <p class="lead">Turns your real crop photos into instance masks without hand labelling: a model is trained on simulated photos matched to yours, then segments your photos at the same ear-plane resolution. <span id="tfInfo">TensorFlow.js loads when this tab opens.</span></p>
     <p class="warnbox" id="trWarn" hidden>Your browser gave the worker no graphics-card access, so training runs on the CPU and will be 10–50× slower. Use a recent Chrome or Edge (WebGPU), enable hardware acceleration, or train with <code>tools/train_torch.py</code> on a GPU and load the exported model in step 5.</p>
+    <div class="autobox">
+     <h3 style="margin:0">Automatic pipeline</h3>
+     <ol id="autoSteps"><li data-k="gpu">Remote GPU (if the helper or a server is available)</li><li data-k="match">Match the simulation to your photos</li><li data-k="data">Generate matched training images</li><li data-k="train">Train the model (settings chosen automatically)</li><li data-k="seg">Segment your photos</li></ol>
+     <p class="note" id="autoStatus" role="status">Upload your photos in Simulator → Match my real images, then click Auto-segment.</p>
+     <div class="btns"><button class="btn" id="autoGo">Auto-segment my images</button><button class="btn ghost" id="autoStop" disabled>Stop</button></div>
+    </div>
     <div class="steps">
      <div class="stepc">
       <h3><i>1</i>Training data</h3>
       <div class="btns"><button class="btn" id="dataSession">Use this session's captures</button><label class="btn ghost filebtn">Load dataset .zip<input id="dataZip" type="file" title="" accept=".zip"></label></div>
-      <div class="btns"><button class="btn ghost" id="dataReal" disabled>Add my real photos, labelled by the head model</button></div>
-      <p class="note" id="dataRealNote">Uses the photos from Simulator → Match my real images and the head model (confident heads only) — real images without hand labelling, for training in this browser.</p>
+      <p class="note" id="dataStatus" role="status">No data loaded.</p>
+      <canvas id="dataPrev" width="720" height="120" aria-label="Sample training images with ear labels in yellow"></canvas>
+      <details class="note"><summary>Advanced: data options (set automatically)</summary>
       <label class="row select"><span>Label class for predicted masks</span><select id="trClass"></select></label>
       <label class="row"><span>Validation share</span><output></output><input id="trValFrac" type="range" min="0.05" max="0.4" step="0.05"></label>
       <label class="row chk unet-only"><input id="trAutoScale" type="checkbox"><span>Pick working scale automatically (median ear ≈ 10 px)</span></label>
       <label class="unet-only row"><span>Working scale</span><output></output><input id="trScale" type="range" min="0.25" max="1" step="0.05"></label>
-      <p class="note" id="dataStatus" role="status">No data loaded.</p>
-      <canvas id="dataPrev" width="720" height="120" aria-label="Sample training images with ear labels in yellow"></canvas>
+      <div class="btns"><button class="btn ghost" id="dataReal" disabled>Add my real photos, labelled by the head model</button></div>
+      <p class="note" id="dataRealNote">Adds your photos with the head model's confident heads as labels. Only useful when the head model works well on them; unlabelled heads count as background.</p>
+      </details>
      </div>
      <div class="stepc">
       <h3><i>2</i>Model &amp; training</h3>
-      <label class="row select"><span>Model</span><select id="trModel"><option value="unet">Lite U-Net</option><option value="yolo">YOLO26</option><option value="heads">HarvestHawk (fine-tune)</option></select></label>
-      <label class="row select" id="trYoloRow"><span>Size</span><select id="trYoloSize"><option value="n">Nano</option><option value="s" selected>Small</option><option value="m">Medium</option></select></label>
-            <p class="note" id="trModelNote"></p>
+      <label class="row select"><span>Model</span><select id="trModel"><option value="yolo">YOLO26 (GPU)</option><option value="heads">HarvestHawk head model (fine-tune, GPU)</option><option value="unet">Lite U-Net (this browser)</option></select></label>
+      <label class="row select" id="trYoloRow"><span>Size</span><select id="trYoloSize"><option value="n">Nano</option><option value="s">Small</option><option value="m">Medium</option><option value="l" selected>Large</option><option value="x">Extra large</option></select></label>
+      <p class="note" id="trModelNote"></p>
+      <p class="note" id="autoCfgNote"></p>
+      <details class="note"><summary>Advanced: training settings (set automatically)</summary>
       <label class="row select unet-only" id="trArchRow"><span>Architecture</span><select id="trArch"><option value="conv">Standard</option><option value="sep">Separable</option></select></label>
       <label class="unet-only row"><span>Crop size</span><output></output><input id="trCrop" type="range" min="128" max="384" step="32"></label>
       <label class="unet-only row"><span>Model width</span><output></output><input id="trWidth" type="range" min="8" max="32" step="4"></label>
-      <label class="row"><span>Epochs</span><output></output><input id="trEpochs" type="range" min="1" max="100" step="1"></label>
+      <label class="row"><span>Epochs</span><output></output><input id="trEpochs" type="range" min="1" max="150" step="1"></label>
       <label class="unet-only row"><span>Max. steps per epoch</span><output></output><input id="trMaxSteps" type="range" min="20" max="600" step="10"></label>
-      <label class="row"><span>Batch size</span><output></output><input id="trBatch" type="range" min="2" max="16" step="1"></label>
+      <label class="row"><span>Batch size</span><output></output><input id="trBatch" type="range" min="2" max="64" step="1"></label>
       <label class="unet-only row"><span>Learning rate</span><output></output><input id="trLr" type="range" min="0.0001" max="0.01" step="0.0001"></label>
       <label class="row"><span>Augmentation strength</span><output></output><input id="trAug" type="range" min="0" max="1" step="0.05"></label>
       <label class="row"><span>Scale jitter</span><output></output><input id="trScaleJit" type="range" min="0" max="1" step="0.05"></label>
       <label class="unet-only row"><span>Ear-centred crops</span><output></output><input id="trEarBias" type="range" min="0" max="1" step="0.05"></label>
       <label class="unet-only row select"><span>Backend</span><select id="trBackend"><option value="auto">Auto</option><option value="webgpu">WebGPU</option><option value="webgl">WebGL</option><option value="cpu">CPU</option></select></label>
       <label class="row chk unet-only"><input id="trFresh" type="checkbox" checked><span>Start from scratch (untick to fine-tune the current model)</span></label>
+      </details>
       <div class="btns unet-only"><button class="btn" id="trRun">Train in this browser</button><button class="btn ghost" id="trStop" disabled>Stop</button></div>
       <p class="note" id="modelInfo"></p>
       <div class="rgbox">
@@ -364,28 +379,18 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       <div class="gallery" id="valGallery"></div>
      </div>
      <div class="stepc wide">
-      <h3><i>4</i>Test on your real images</h3>
-      <p class="note">Add your images and, optionally, their masks (same file names; semantic masks in your label colours or instance masks). Predicted ears are coloured with yellow outlines; true ears (if given) are outlined in green.</p>
-      <div class="btns"><label class="btn filebtn">Add test images<input id="teImgs" type="file" title="" accept="image/*" multiple></label><label class="btn ghost filebtn">Add ground-truth masks<input id="teMasks" type="file" title="" accept="image/png" multiple></label><button class="btn ghost" id="teClear">Clear</button></div>
-      <p class="note" id="teCount">No test images</p>
-      <div class="steps">
-       <div style="display:grid;gap:8px">
-        <label class="row select"><span>Ground resolution of these images</span><select id="teGsdMode"><option value="auto">Auto</option><option value="camera">Camera &amp; altitude</option><option value="value">GSD (mm/px)</option></select></label>
-        <div id="teCamBox" style="display:grid;gap:8px"><label class="row select"><span>Camera</span><select id="teCam"></select></label><label class="row"><span>Flight altitude above the crop</span><output></output><input id="teAlt" type="range" min="1" max="10" step="0.1"></label></div>
-        <div id="teValBox" style="display:grid;gap:8px"><label class="row"><span>Ground resolution</span><output></output><input id="teGsd" type="range" min="0.2" max="8" step="0.05"></label><button class="btn ghost" id="teGsdFromMatch">Use matched value from Simulator</button></div>
-        <p class="note" id="teAuto"></p>
-       </div>
-       <div style="display:grid;gap:8px;align-content:start">
-        <p class="note">Everything else is taken from the model, exactly as in training: working scale, ear size and decoding thresholds.</p>
-        <details class="note"><summary>Advanced: decoding thresholds (set by the model)</summary>
-        <label class="row"><span id="thrFgLbl">Ear threshold</span><output></output><input id="trThrFg" type="range" min="0.05" max="0.9" step="0.05"></label>
-        <label class="row" id="thrBRow"><span>Boundary threshold</span><output></output><input id="trThrB" type="range" min="0.1" max="0.9" step="0.05"></label>
-        <label class="row"><span>Min. ear size</span><output></output><input id="trMinA" type="range" min="1" max="60" step="1"></label>
-        <button class="btn ghost" id="thrReset">Reset to the model’s values</button>
-        </details>
-       </div>
-      </div>
-      <div class="btns"><button class="btn" id="teRun" disabled>Run test</button><button class="btn ghost" id="teSave" disabled>Download predictions (.zip)</button></div>
+      <h3><i>4</i>Segment your real images</h3>
+      <p class="note">Your matched photos are added automatically. Masks are optional: add them (same file names; semantic masks in your label colours or instance masks) only if you want accuracy scores. Predicted ears are coloured with yellow outlines; true ears (if given) are outlined in green.</p>
+      <div class="btns"><label class="btn ghost filebtn">Add images<input id="teImgs" type="file" title="" accept="image/*" multiple></label><label class="btn ghost filebtn">Add ground-truth masks<input id="teMasks" type="file" title="" accept="image/png" multiple></label><button class="btn ghost" id="teClear">Clear</button></div>
+      <p class="note" id="teCount">No images</p>
+      <p class="note" id="teAuto"></p>
+      <details class="note"><summary>Advanced: decoding thresholds (set by the model)</summary>
+      <label class="row"><span id="thrFgLbl">Ear threshold</span><output></output><input id="trThrFg" type="range" min="0.05" max="0.9" step="0.05"></label>
+      <label class="row" id="thrBRow"><span>Boundary threshold</span><output></output><input id="trThrB" type="range" min="0.1" max="0.9" step="0.05"></label>
+      <label class="row"><span>Min. ear size</span><output></output><input id="trMinA" type="range" min="1" max="60" step="1"></label>
+      <button class="btn ghost" id="thrReset">Reset to the model’s values</button>
+      </details>
+      <div class="btns"><button class="btn" id="teRun" disabled>Segment</button><button class="btn ghost" id="teSave" disabled>Download masks (.zip)</button></div>
       <p class="note" id="teStatus" role="status"></p>
       <table class="mt" id="teTable"></table>
       <div class="gallery" id="teGallery"></div>
@@ -401,7 +406,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
   <section class="page" id="page-docs" aria-label="Documentation">
    <div class="wrap docgrid">
     <nav id="docNav" aria-label="Documentation sections"></nav>
-    <div><h2>HarvestHawk documentation</h2><p class="lead">Every option in the Simulator and in Train &amp; test, the crop model, the dataset format and the metrics.</p><input id="docSearch" type="search" placeholder="Search options, e.g. overlap, BBCH, threshold" aria-label="Search documentation"><div id="docBody"></div></div>
+    <div><h2>HarvestHawk documentation</h2><p class="lead">Every option in the Simulator and in Train &amp; segment, the crop model, the dataset format and the metrics.</p><input id="docSearch" type="search" placeholder="Search options, e.g. overlap, BBCH, threshold" aria-label="Search documentation"><div id="docBody"></div></div>
    </div>
   </section>
 </main>

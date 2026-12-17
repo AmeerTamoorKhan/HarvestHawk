@@ -22,7 +22,8 @@ os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')  # 
 import numpy as np
 from PIL import Image
 
-EAR_TARGET = 16.0        # median ear sqrt(area) in px at working scale; YOLO's finest stride is 8
+EAR_TARGET = 32.0        # median ear sqrt(area) in px at working scale. YOLO-seg predicts masks on a 1/4-resolution
+                         # prototype grid: at 16 px an ear was ~4 grid cells across, giving blocky, broken-up masks
 MAX_IMGSZ = 1280
 
 
@@ -296,7 +297,7 @@ def build_parser():
     ap.add_argument('zips', nargs='+'); ap.add_argument('--out', default='.')
     ap.add_argument('--size', default='s', choices=['n', 's', 'm', 'l', 'x'], help='YOLO26-seg model size')
     ap.add_argument('--epochs', type=int, default=60); ap.add_argument('--batch', type=int, default=8)
-    ap.add_argument('--scale', type=float, default=0.0, help='working scale (0 = auto: median ear ~16 px)')
+    ap.add_argument('--scale', type=float, default=0.0, help='working scale (0 = auto: median ear ~32 px)')
     ap.add_argument('--aug', type=float, default=0.6); ap.add_argument('--scale-jit', type=float, default=0.5)
     ap.add_argument('--val', type=float, default=0.15); ap.add_argument('--label', default='wheat')
     ap.add_argument('--seed', type=int, default=1); ap.add_argument('--workers', type=int, default=min(8, os.cpu_count() or 2))
