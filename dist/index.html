@@ -1063,7 +1063,7 @@ const SHORT = { winter_wheat: 'W-wheat', spring_wheat: 'S-wheat', winter_barley:
 const gcfg = S.deepMerge(S.DEFAULTS, {}); // global (weather, site) config
 const view = {
   rows: 4, cols: 5, plotX: 3, plotZ: 1.5, pathX: 0.5, pathZ: 1.0, design: 'diverse', designSeed: 11,
-  hour: 12.5, windScale: 1, lean: 1, matchCrop: 'winter_wheat', matchSpread: 6, matchGsd: 1.5, matchGsdMode: 'auto', matchCam: 'mavic3', matchAlt: 4, matchAltRef: 'auto', realGsd: null, realAlt: null, simGsd: null, headUse: true, earScale: [1, 1], earModel: 'florets', canopyAO: 0.55, groundAO: 0.4, ambient: 0.8, pathWeeds: 0.35, weedPatch: 0.6, moss: 0.35, edgeFrac: 0.4, headGlow: 0.45, rgbSS: 2, exMinVis: 0.6, headMatch: null, cloudOverride: null, expoGain: 1, headTint: [1, 1, 1], plantTint: [1, 1, 1], soilTint: [1, 1, 1], precip: true, shadows: true, quality: 'bal', lod0: 5, lod1: 80, dynRes: true,
+  hour: 12.5, windScale: 1, lean: 1, matchCrop: 'winter_wheat', matchSpread: 6, matchGsd: 1.5, matchGsdMode: 'auto', matchCam: 'mavic3', matchAlt: 4, matchAltRef: 'auto', realGsd: null, realAlt: null, simGsd: null, headUse: true, earScale: [1, 1], earModel: 'florets', canopyAO: 0.55, groundAO: 0.4, ambient: 0.8, pathWeeds: 0.35, weedPatch: 0.6, moss: 0.35, edgeFrac: 0.4, headGlow: 0.25, rgbSS: 2, exMinVis: 0.6, headMatch: null, cloudOverride: null, expoGain: 1, headTint: [1, 1, 1], plantTint: [1, 1, 1], soilTint: [1, 1, 1], precip: true, shadows: true, quality: 'bal', lod0: 5, lod1: 80, dynRes: true,
   camMode: 'orbit', pip: true,
   // drone & camera
   hfov: 60, gimbal: -90, capW: 1920, capH: 1440, tile: 640, alt: 3.5, speed: 2.5, overlapF: 0.7, overlapS: 0.6, area: 'all', fast: false, exAwns: false, exMinPx: 15, maskSS: 2, maskCloseMM: 6, frameW: 0, frameH: 0, winPerShot: 2, q: { blur: 0, noise: 0, jpeg: 0, sharp: 0 }, altGroups: [], realCanopyH: null, randHour: false,
@@ -1190,7 +1190,7 @@ const HEAD_FRAG = `
   {
     diffuseColor.rgb *= 0.88 + 0.2*vn(vec2(vLUv.y*40.0+sd, vLoc.x*400.0));
     float knob = vn(vec2(vLUv.y*95.0 + sd, (vLoc.x + vLoc.z)*1500.0));
-    diffuseColor.rgb *= (0.84 + 0.22*smoothstep(0.05, 0.8, vLUv.x)) * (0.93 + 0.14*knob);
+    diffuseColor.rgb *= (0.58 + 0.5*smoothstep(0.05, 0.85, vLUv.x)) * (0.9 + 0.18*knob); // dark seams between florets (occlusion)
   }
 }`;
 function plantMat(opts = {}) {
@@ -1271,7 +1271,7 @@ function floretLens(lon = 6, lat = 4) {
   for (let i = 0; i <= lat; i++) {
     const ph = i / lat * Math.PI, yy = -Math.cos(ph), rr = Math.pow(Math.sin(ph), 0.8) * (1 - 0.35 * Math.max(0, yy)); // pointed tip
     for (let k = 0; k < lon; k++) { const th = k / lon * TAU, c = Math.cos(th), sn = Math.sin(th);
-      pos.push(rr * c, yy, rr * sn * (sn > 0 ? 0.75 : 0.45) + 0.18 * rr * (1 - Math.abs(c)) * (sn > 0 ? 1 : 0)); // keeled back, flatter belly
+      pos.push(rr * c, yy, rr * sn * (sn > 0 ? 0.85 : 0.65) + 0.15 * rr * (1 - Math.abs(c)) * (sn > 0 ? 1 : 0)); // keeled back, rounder belly
       uv.push(clamp(0.15 + 0.85 * Math.sin(ph) * (0.55 + 0.45 * Math.max(0, sn)), 0, 1), 0); }
   }
   for (let i = 0; i < lat; i++) for (let k = 0; k < lon; k++) { const a = i * lon + k, b = i * lon + (k + 1) % lon; idx.push(a, a + lon, b, b, a + lon, b + lon); }
@@ -1290,8 +1290,8 @@ function earFlorets(crop, seed) {
       const u = per === 1 ? 0 : k / (per - 1) - 0.5;                 // floret position across the spikelet fan
       const around = sp.sixRow ? (k - 1) * 1.1 : 0;                   // six-row barley: florets round the rachis
       const fl = step * (cls === 'barley' ? 2.0 : 2.3) * (0.9 + 0.2 * r()) * (0.75 + 0.25 * R);
-      const fw = sp.w * (per === 1 ? 0.45 : 0.34) * R * (1 - 0.2 * Math.abs(u)) * (0.9 + 0.2 * r()), ft = sp.th * 0.62 * R;
-      const ox = bx + sd * sp.w * (0.12 + 0.2 * (u + 0.5)) * R * Math.cos(around), oz = sd * sp.th * 0.12 * Math.sin(around) * R + (r() - 0.5) * sp.th * 0.1;
+      const fw = sp.w * (per === 1 ? 0.45 : 0.34) * R * (1 - 0.2 * Math.abs(u)) * (0.9 + 0.2 * r()), ft = sp.th * 0.78 * R;
+      const ox = bx + sd * sp.w * (0.12 + 0.2 * (u + 0.5)) * R * Math.cos(around), oz = sd * sp.th * 0.12 * Math.sin(around) * R + (sp.sixRow ? 0 : (i % 4 < 2 ? 1 : -1) * (0.5 - Math.abs(u)) * sp.th * 0.3 * R) + (r() - 0.5) * sp.th * 0.08;
       e.set(around * 0.6 * sd, around * sd, -sd * (tilt + 0.16 * (u + 0.5))); q.setFromEuler(e);
       m.compose(new THREE.Vector3(ox, y + fl * 0.35, oz), q, new THREE.Vector3(fw, fl / 2, ft)); parts.push(base.clone().applyMatrix4(m));
     }
