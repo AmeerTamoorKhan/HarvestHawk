@@ -126,16 +126,21 @@ async function loadSessionData() {
 }
 async function loadZipData(file) {
   S_.skipped = [];
-  const zip = await window.JSZip.loadAsync(file); const imgs = Object.keys(zip.files).filter(k => /^images\/.+\.png$/i.test(k)); if (!imgs.length) throw new Error('No images/ folder in this zip. Use a HarvestHawk dataset .zip.');
+  // accepts the HarvestHawk layout at the top of the zip or inside one folder (as macOS "Compress" makes it), PNG or JPEG
+  const zip = await window.JSZip.loadAsync(file);
+  const ims = Object.keys(zip.files).filter(k => !/(^|\/)__MACOSX\//.test(k) && !/(^|\/)\./.test(k.split('/').pop())).map(k => /^(.*?)images\/([^/]+)\.(png|jpe?g)$/i.exec(k)).filter(Boolean);
+  if (!ims.length) throw new Error('No images/ folder in this zip. Expected images/, instances/ (and optionally meta/) — see the format note when you click Load dataset .zip.');
+  const root = ims[0][1]; const P = ims.filter(m => m[1] === root).map(m => ({ k: m[0], base: m[2] })).filter(o => zip.file(`${root}instances/${o.base}.png`));
+  if (!P.length) throw new Error(`Found ${ims.length} images but no instance masks: each images/NAME.png needs instances/NAME.png (24-bit ids, 0 = background).`);
+  const pairs = P.map(o => o.k), baseOf = new Map(P.map(o => [o.k, o.base]));
   const out = [];
-  const pairs = imgs.filter(k => zip.file(`instances/${k.slice(7, -4)}.png`));
   status('dataStatus', 'Reading flight metadata…');
-  const gm = []; for (const k of pairs) { const mf = zip.file(`meta/${k.slice(7, -4)}.json`); let m = null; if (mf) { try { m = JSON.parse(await mf.async('string')); } catch { } } gm.push(gsdOfMeta(m)); } setRefGsd(gm);
+  const gm = []; for (const k of pairs) { const mf = zip.file(`${root}meta/${baseOf.get(k)}.json`); let m = null; if (mf) { try { m = JSON.parse(await mf.async('string')); } catch { } } gm.push(gsdOfMeta(m)); } setRefGsd(gm);
   status('dataStatus', 'Measuring ear size to pick the working scale…');
-  await chooseScale(async i => { const k = pairs[i], base = k.slice(7, -4); return [await zip.file(k).async('blob'), await zip.file(`instances/${base}.png`).async('blob'), gm[i].gsd]; }, pairs.length);
+  await chooseScale(async i => { const k = pairs[i], base = baseOf.get(k); return [await zip.file(k).async('blob'), await zip.file(`${root}instances/${base}.png`).async('blob'), gm[i].gsd]; }, pairs.length);
   S_.dsTotal = pairs.length; const pick = pickSubset(pairs.length);
   for (let q = 0; q < pick.length; q++) {
-    const k = pairs[pick[q]]; const base = k.slice(7, -4); const insF = zip.file(`instances/${base}.png`); const i = q;
+    const k = pairs[pick[q]]; const base = baseOf.get(k); const insF = zip.file(`${root}instances/${base}.png`); const i = q;
     status('dataStatus', `Decoding ${q + 1} / ${pick.length}…`);
     const gsd = gm[pairs.indexOf(k)].gsd;
     try { out.push(await sampleFrom(await zip.file(k).async('blob'), await insF.async('blob'), base, gsd)); } catch (e) { (S_.skipped = S_.skipped || []).push(base); console.warn('skipped', base, e); } if (i % 4 === 3) await sleep(0);
@@ -348,7 +353,7 @@ async function runTest() {
       const gtxt = cfg.gsdKind === 'canopy' ? `${mg.toFixed(2)} mm/px at the ears (${g.gsd.toFixed(2)} ground; ${g.src})` : `${g.gsd.toFixed(2)} mm/px (${g.src})`;
       status('teStatus', `Predicting ${i + 1} / ${testFiles.imgs.length} (${gtxt} → scale ×${sc.toFixed(2)})…`); await new Promise(r => setTimeout(r, 0));
       const p = await predictAt(bmp, sc, gtFile); const m = p.m; const tried = [gtxt];
-      const rec = { name: f.name, W: p.W, H: p.H, w0: bmp.width, h0: bmp.height, lab: p.lab, n: p.n, ms: p.ms, m, scale: p.scale }; S_.tests.push(rec);
+      const rec = { name: f.name, file: f, W: p.W, H: p.H, w0: bmp.width, h0: bmp.height, lab: p.lab, n: p.n, ms: p.ms, m, scale: p.scale }; S_.tests.push(rec);
       host.appendChild(card(overlay(p.rgb, p.W, p.H, p.lab, p.n, p.gt), f.name, `${p.n} ears at ×${p.scale.toFixed(2)}${m ? ` · ${m.nGt} true · F1 ${pct(m.F1)} · IoU ${pct(m.iou)}` : ''} · ${p.ms.toFixed(0)} ms · ${tried[0]}`));
     }
     if (!S_.tests.length) throw new Error('none of the test images could be decoded — use PNG or JPEG files');
@@ -359,19 +364,76 @@ async function runTest() {
   } catch (e) { console.error(e); status('teStatus', 'Testing failed: ' + e.message); }
   S_.testing = false; setBusyUI(S_.busy);
 }
+// Outline of one instance in a label raster (Moore-neighbour tracing, 8-connected), then Douglas–Peucker simplified.
+function traceInstance(lab, W, H, id, start) {
+  const dx = [1, 1, 0, -1, -1, -1, 0, 1], dy = [0, 1, 1, 1, 0, -1, -1, -1];
+  const inside = (x, y) => x >= 0 && y >= 0 && x < W && y < H && lab[y * W + x] === id;
+  let x = start % W, y = (start / W) | 0, dir = 6; const x0 = x, y0 = y, pts = [[x, y]];
+  for (let n = 0; n < 4 * (W + H) * 4; n++) {
+    let moved = false;
+    for (let k = 0; k < 8; k++) { const d = (dir + 6 + k) % 8, nx = x + dx[d], ny = y + dy[d]; if (inside(nx, ny)) { x = nx; y = ny; dir = d; moved = true; break; } }
+    if (!moved || (x === x0 && y === y0)) break; pts.push([x, y]);
+  }
+  return pts;
+}
+function simplify(pts, eps) {
+  if (pts.length < 4) return pts;
+  const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1; const st = [[0, pts.length - 1]];
+  while (st.length) { const [a, b] = st.pop(); const [ax, ay] = pts[a], [bx, by] = pts[b]; const L = Math.hypot(bx - ax, by - ay) || 1; let m = -1, md = 0;
+    for (let i = a + 1; i < b; i++) { const d = Math.abs((bx - ax) * (ay - pts[i][1]) - (ax - pts[i][0]) * (by - ay)) / L; if (d > md) { md = d; m = i; } }
+    if (md > eps && m > 0) { keep[m] = 1; st.push([a, m], [m, b]); } }
+  return pts.filter((_, i) => keep[i]);
+}
+// instance outlines in original-image pixels: [{ id, poly: [[x, y], …], area, bbox }]
+function instancePolygons(t) {
+  const first = new Map(), area = new Map();
+  for (let i = 0; i < t.lab.length; i++) { const l = t.lab[i]; if (!l) continue; if (!first.has(l)) first.set(l, i); area.set(l, (area.get(l) || 0) + 1); }
+  const sx = t.w0 / t.W, sy = t.h0 / t.H, out = [];
+  for (const [id, st] of first) {
+    const raw = traceInstance(t.lab, t.W, t.H, id, st); if (raw.length < 3) continue;
+    // the trace runs through boundary pixel centres: push each vertex half a pixel outwards so the polygon covers the pixels
+    const sp = simplify(raw, 0.7), mx = sp.reduce((a, q) => a + q[0], 0) / sp.length, my = sp.reduce((a, q) => a + q[1], 0) / sp.length;
+    const poly = sp.map(([x, y]) => { const l = Math.hypot(x - mx, y - my) || 1; return [+(clamp((x + 0.5 + 0.5 * (x - mx) / l) * sx, 0, t.w0)).toFixed(1), +(clamp((y + 0.5 + 0.5 * (y - my) / l) * sy, 0, t.h0)).toFixed(1)]; }); if (poly.length < 3) continue;
+    const xs = poly.map(p => p[0]), ys = poly.map(p => p[1]), x0 = Math.min(...xs), y0 = Math.min(...ys);
+    out.push({ id, poly, area: Math.round(area.get(id) * sx * sy), bbox: [x0, y0, +(Math.max(...xs) - x0).toFixed(1), +(Math.max(...ys) - y0).toFixed(1)] });
+  }
+  return out;
+}
+// The segmented dataset: your images with their labels in the common formats (YOLO-seg, COCO, PNG masks), plus overlays.
 async function savePredictions() {
   if (!S_.tests.length) return; const zip = new window.JSZip(); const cls = HH.LABELS[S_.cls] || HH.LABELS.wheat; const rows = [];
-  for (const t of S_.tests) {
+  const coco = { info: { description: 'HarvestHawk auto-segmentation', date_created: new Date().toISOString(), model: S_.cfg ? S_.cfg.kind : null }, categories: [{ id: 1, name: cls.name, supercategory: 'ear' }], images: [], annotations: [] };
+  let aid = 1; status('teStatus', 'Packing the segmented dataset…');
+  for (let ti = 0; ti < S_.tests.length; ti++) { const t = S_.tests[ti];
     // upscale labels back to the original image size (nearest), write in the HarvestHawk / label_classes.json format
     const W = t.w0, H = t.h0; const sem = new ImageData(W, H), ins = new ImageData(W, H);
     for (let y = 0; y < H; y++) { const sy = Math.min(t.H - 1, Math.floor(y * t.H / H)); for (let x = 0; x < W; x++) { const sx = Math.min(t.W - 1, Math.floor(x * t.W / W)); const l = t.lab[sy * t.W + sx]; const o = (y * W + x) * 4; sem.data[o + 3] = ins.data[o + 3] = 255; if (l) { sem.data[o] = cls.rgb[0]; sem.data[o + 1] = cls.rgb[1]; sem.data[o + 2] = cls.rgb[2]; ins.data[o] = l & 255; ins.data[o + 1] = (l >> 8) & 255; ins.data[o + 2] = (l >> 16) & 255; } } }
     const toPng = async (im) => { const c = new OffscreenCanvas(W, H); c.getContext('2d').putImageData(im, 0, 0); return await c.convertToBlob({ type: 'image/png' }); };
-    const b = baseName(t.name); zip.file(`masks/${b}.png`, await toPng(sem)); zip.file(`instances/${b}.png`, await toPng(ins));
+    const b = baseName(t.name).replace(/[\\/:*?"<>|]/g, '_'), ext = (t.name.match(/\.[^.]+$/) || ['.png'])[0].toLowerCase();
+    zip.file(`masks/${b}.png`, await toPng(sem)); zip.file(`instances/${b}.png`, await toPng(ins));
+    const polys = instancePolygons(t);
+    zip.file(`labels/${b}.txt`, polys.map(p => '0 ' + p.poly.map(([x, y]) => `${(x / W).toFixed(5)} ${(y / H).toFixed(5)}`).join(' ')).join('\n') + (polys.length ? '\n' : ''));
+    coco.images.push({ id: ti + 1, file_name: `images/${b}${ext}`, width: W, height: H });
+    for (const p of polys) coco.annotations.push({ id: aid++, image_id: ti + 1, category_id: 1, segmentation: [p.poly.flat()], area: p.area, bbox: p.bbox, iscrowd: 0 });
+    if (t.file) {
+      zip.file(`images/${b}${ext}`, t.file);
+      try {   // overlay for a quick visual check: each ear filled in its own colour with a yellow outline
+        const bm = await createImageBitmap(t.file), c = new OffscreenCanvas(W, H), g = c.getContext('2d'); g.drawImage(bm, 0, 0, W, H); bm.close && bm.close();
+        g.lineWidth = Math.max(1.5, W / 500); g.strokeStyle = '#ffd84a';
+        for (const p of polys) { g.beginPath(); p.poly.forEach(([x, y], k) => k ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.fillStyle = `hsla(${(p.id * 137.5) % 360},80%,60%,0.35)`; g.fill(); g.stroke(); }
+        zip.file(`overlays/${b}.jpg`, await c.convertToBlob({ type: 'image/jpeg', quality: 0.88 }));
+      } catch (e) { console.warn('overlay', e); }
+    }
     rows.push({ file: t.name, ears: t.n, inference_ms: Math.round(t.ms), ...(t.m ? { true_ears: t.m.nGt, count_error: t.m.countErr, pixel_iou: +t.m.iou.toFixed(4), dice: +t.m.dice.toFixed(4), precision: +t.m.P.toFixed(4), recall: +t.m.R.toFixed(4), f1: +t.m.F1.toFixed(4), pq: +t.m.PQ.toFixed(4) } : {}) });
+    status('teStatus', `Packing the segmented dataset · ${ti + 1} / ${S_.tests.length}…`); await new Promise(r => setTimeout(r, 0));
   }
   const keys = [...new Set(rows.flatMap(r => Object.keys(r)))]; zip.file('predictions.csv', keys.join(',') + '\n' + rows.map(r => keys.map(k => r[k] ?? '').join(',')).join('\n') + '\n');
+  zip.file('annotations_coco.json', JSON.stringify(coco));
+  zip.file('data.yaml', `# YOLO segmentation dataset (Ultralytics)\npath: .\ntrain: images\nval: images\nnames:\n  0: ${cls.name}\n`);
   zip.file('model_config.json', JSON.stringify(S_.cfg || {}, null, 1));
-  const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' }); await HH.saveFile('harvesthawk_predictions.zip', blob);
+  zip.file('README.txt', `HarvestHawk auto-segmentation of your images (${S_.tests.length} images, ${coco.annotations.length} ${cls.name} ears).\n\nimages/      your original images\nlabels/      YOLO segmentation labels (one .txt per image: class 0 then the polygon, x y normalised to 0-1) — see data.yaml\nannotations_coco.json  the same polygons in COCO format (bbox, area, segmentation in pixels)\nmasks/       semantic masks: ear pixels in the class colour (${cls.rgb.join(',')}) on black\ninstances/   instance masks: id = R + 256*G + 65536*B (0 = background). Ids are small, so these PNGs look black in an image viewer.\noverlays/    JPEG previews: each ear filled in its own colour with a yellow outline\npredictions.csv  ears per image (and accuracy, where you gave ground-truth masks)\nmodel_config.json  the model settings used\n\nThese are model predictions, not hand labels: check the overlays before training on them.\n`);
+  const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 4 } }); status('teStatus', `Packed ${S_.tests.length} images · ${coco.annotations.length} ears (${(blob.size / 1e6).toFixed(1)} MB) — saving…`);
+  if (await HH.saveFile('harvesthawk_segmented_dataset.zip', blob)) status('teStatus', `Saved harvesthawk_segmented_dataset.zip: images, YOLO-seg labels, COCO, masks and overlays for ${S_.tests.length} images.`);
 }
 
 // ------------------------------------------------------------ export / import / benchmark
@@ -680,7 +742,8 @@ async function autoConfig(nImages) {
   if (RG.ok && mem > 0) {
     // YOLO26-L on 20 GB+ cards (L4, A100, H100), Medium on a 16 GB T4; batch halves itself if the GPU runs out of memory
     T.model = 'yolo'; T.yoloSize = mem >= 20 ? 'l' : 'm'; T.batch = mem >= 70 ? 32 : mem >= 38 ? 24 : mem >= 20 ? 16 : 8;
-    T.epochs = nImages <= 1500 ? 80 : nImages <= 3000 ? 60 : 40;
+    // simulated validation mAP plateaus within a few epochs; long runs outlive Colab sessions (≈9 min/epoch seen for YOLO-L)
+    T.epochs = nImages <= 1500 ? 40 : nImages <= 3000 ? 30 : 20;
     note = `Chosen automatically: YOLO26-${T.yoloSize.toUpperCase()} on ${gname} (${mem} GB) · ${nImages.toLocaleString()} images · ${T.epochs} epochs · batch ${T.batch} · validation ${Math.round(T.valFrac * 100)} % · scale jitter ±${Math.round(T.scaleJit * 100)} % · class ${lbl}.`;
   } else {
     Object.assign(T, { model: 'unet', epochs: 30, batch: 8, arch: 'conv', width: 16, crop: 256, maxSteps: 150, lr: 0.002, earBias: 0.7, backend: 'auto' });

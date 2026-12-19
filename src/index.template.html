@@ -78,7 +78,7 @@ details{border-bottom:1px solid var(--line)}
 summary{cursor:pointer;list-style:none;padding:12px 18px;font-family:"Inter Tight";font-weight:600;font-size:14px;display:flex;justify-content:space-between}
 summary::after{content:"+";color:var(--mute)}details[open]>summary::after{content:"–"}
 details.expert>summary{color:var(--mute)}details.expert details{border-bottom:0;border-top:1px solid var(--line)}details.expert details>summary{padding-left:28px;font-size:13px}
-dialog.dlg{background:var(--panel,#1c1a17);color:inherit;border:1px solid rgba(226,196,107,.35);border-radius:14px;padding:18px 20px;max-width:440px;width:calc(100% - 40px)}dialog.dlg::backdrop{background:rgba(0,0,0,.55)}dialog.dlg h3{margin:0 0 8px}dialog.dlg p{margin:0 0 14px;line-height:1.45}
+dialog.dlg{background:var(--panel,#1c1a17);color:inherit;border:1px solid rgba(226,196,107,.35);border-radius:14px;padding:18px 20px;max-width:440px;width:calc(100% - 40px)}dialog.dlg.wide{max-width:600px}.fmt{font-size:13.5px;line-height:1.5;margin-bottom:10px}.fmt ul{margin:4px 0 10px;padding-left:18px}.fmt code{background:rgba(255,255,255,.07);padding:1px 4px;border-radius:4px;font-size:12.5px}.fmt pre{background:rgba(255,255,255,.05);padding:8px 10px;border-radius:8px;font-size:12px;margin:6px 0 10px;overflow:auto}dialog.dlg::backdrop{background:rgba(0,0,0,.55)}dialog.dlg h3{margin:0 0 8px}dialog.dlg p{margin:0 0 14px;line-height:1.45}
 .autobox{border:1px solid rgba(226,196,107,.35);border-radius:12px;padding:12px 14px;display:grid;gap:8px;margin-bottom:14px}.autobox ol{margin:0;padding-left:20px;display:grid;gap:4px;font-size:13px}.autobox li.done{color:var(--mute)}.autobox li.now{color:var(--straw);font-weight:600}
 .row{display:grid;grid-template-columns:1fr auto;gap:2px 8px;padding:5px 18px;align-items:center}
 .row>span{font-size:12.5px;color:#d8d0bd}
@@ -173,6 +173,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
         <label class="row" style="padding:0"><span>Gimbal pitch</span><output></output><input id="dGim" type="range" min="-90" max="-30" step="1"></label>
         <label class="row select" style="padding:0"><span>Survey area</span><select id="dArea"><option value="all">Whole trial</option><option value="sel">Selected plot</option></select></label>
         <label class="row chk" style="padding:0"><input id="dFast" type="checkbox"><span>Fast capture (skip flight animation)</span></label>
+        <label class="row chk" style="padding:0"><input id="dMessy" type="checkbox"><span>Real-camera mess per photo: shake, motion blur, focus and exposure drift, vignetting, colour fringing, wind gusts</span></label>
         <div class="btns"><button class="btn" id="btMis">Fly survey</button><button class="btn ghost" id="btAbort">Abort</button></div>
         <p class="note" id="misInfo"></p><p class="note" id="misProg" role="status"></p>
         <h3>Season campaign</h3>
@@ -305,6 +306,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
     <div class="fig"><canvas id="charts" aria-label="Season charts: BBCH, weather, water, nitrogen, disease, yield"></canvas></div>
   </div>
 
+  <dialog id="fmtDlg" class="dlg wide" aria-labelledby="fmtDlgT"><form method="dialog"><h3 id="fmtDlgT"></h3><div id="fmtDlgBody" class="fmt"></div><label class="row chk" style="padding:0;margin:4px 0 12px"><input id="fmtDlgSkip" type="checkbox"><span>Don't show this again for this button</span></label><div class="btns"><button class="btn" value="go" autofocus>Choose files</button><button class="btn ghost" value="cancel">Cancel</button></div></form></dialog>
   <dialog id="dataDlg" class="dlg" aria-labelledby="dataDlgT"><form method="dialog"><h3 id="dataDlgT">Existing training data</h3><p id="dataDlgMsg"></p><div class="btns"><button class="btn" value="fresh">Start fresh</button><button class="btn ghost" value="append">Add to existing</button><button class="btn ghost" value="cancel" autofocus>Cancel</button></div></form></dialog>
   <section class="page" id="page-train" aria-label="Train and segment">
    <div class="wrap">

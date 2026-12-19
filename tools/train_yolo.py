@@ -17,7 +17,7 @@ Usage (normally started from HarvestHawk -> Remote GPU):
 
 Licence note: Ultralytics YOLO is AGPL-3.0 (or an Ultralytics Enterprise licence).
 """
-import argparse, io, json, math, os, random, shutil, time, zipfile
+import argparse, io, json, math, os, random, re, shutil, time, zipfile
 os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')  # less fragmentation on long runs
 import numpy as np
 from PIL import Image
@@ -36,16 +36,26 @@ class Source:
             names = {os.path.relpath(os.path.join(r, f), path).replace(os.sep, '/') for r, _, fs in os.walk(path) for f in fs}
         else:
             self.zip = zipfile.ZipFile(path); names = set(self.zip.namelist())
-        self.bases = sorted(n[7:-4] for n in names if n.startswith('images/') and n.lower().endswith('.png') and f'instances/{n[7:-4]}.png' in names)
+        # the layout may sit inside one folder (macOS "Compress"); images may be PNG or JPEG
+        names = {n for n in names if '__MACOSX/' not in n}
+        m = next((re.match(r'^(.*?)images/[^/]+\.(png|jpe?g)$', n, re.I) for n in sorted(names) if re.match(r'^(.*?)images/[^/]+\.(png|jpe?g)$', n, re.I)), None)
+        self.root = m.group(1) if m else ''
+        names = {n[len(self.root):] for n in names if n.startswith(self.root)}
+        self.img = {}
+        for n in names:
+            mm = re.match(r'^images/([^/]+)\.(png|jpe?g)$', n, re.I)
+            if mm and f'instances/{mm.group(1)}.png' in names: self.img[mm.group(1)] = n
+        self.bases = sorted(self.img)
         self.meta = {n[5:-5] for n in names if n.startswith('meta/') and n.endswith('.json')}
 
     def read(self, name):
+        name = self.root + name
         if self.zip is None:
             with open(os.path.join(self.path, name), 'rb') as f: return f.read()
         return self.zip.read(name)
 
     def load(self, base):
-        rgb = Image.open(io.BytesIO(self.read(f'images/{base}.png'))).convert('RGB')
+        rgb = Image.open(io.BytesIO(self.read(self.img.get(base, f'images/{base}.png')))).convert('RGB')
         m = np.asarray(Image.open(io.BytesIO(self.read(f'instances/{base}.png'))).convert('RGB')).astype(np.uint32)
         return rgb, m[..., 0] | (m[..., 1] << 8) | (m[..., 2] << 16), self.gsd(base)['gsd']
 
@@ -215,7 +225,7 @@ def run(A, log=print, stop=lambda: False, on_epoch=None, on_preview=None):
         try:
             model.train(data=f'{root}/data.yaml', epochs=A.epochs, imgsz=info['imgsz'], batch=batch, device=0 if torch.cuda.is_available() else 'cpu',
                         project=A.out, name='run', exist_ok=True, plots=False, verbose=False, workers=A.workers, seed=A.seed,
-                        patience=max(10, A.epochs // 3), overlap_mask=True, mask_ratio=4, max_det=1000, close_mosaic=max(1, A.epochs // 10),
+                        patience=max(5, A.epochs // 4), overlap_mask=True, mask_ratio=4, max_det=1000, close_mosaic=max(1, A.epochs // 10),
                         degrees=90, flipud=0.5, fliplr=0.5, scale=A.scale_jit, hsv_h=0.02, hsv_s=0.5 * A.aug + 0.2, hsv_v=0.3 * A.aug + 0.1, cache=False if cpu else 'ram')
             break
         except torch.OutOfMemoryError:

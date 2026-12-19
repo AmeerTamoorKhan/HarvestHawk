@@ -25,7 +25,7 @@ What Auto-segment chooses:
 |---|---|
 | Model | YOLO26-L on GPUs with ≥ 20 GB, YOLO26-M on a T4, Lite U-Net in the browser without a GPU |
 | Batch | from GPU memory (8–32); halves itself on out-of-memory |
-| Epochs | 80 / 60 / 40 by dataset size (≤ 1 500 / ≤ 3 000 / more), with early stopping |
+| Epochs | 40 / 30 / 20 by dataset size (≤ 1 500 / ≤ 3 000 / more), with early stopping |
 | Training images | 1 500 per flight altitude (2 000–4 000) with a GPU, 600 without |
 | Working scale | median ear ≈ 32 px for YOLO, ≈ 10 px for the U-Net, after resampling everything to one ear-plane resolution |
 | Augmentation | 50 %; scale jitter ±20 % (±35 % when the resolution was estimated from the images) |
