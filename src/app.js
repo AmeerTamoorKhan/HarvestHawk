@@ -22,7 +22,7 @@ const SHORT = { winter_wheat: 'W-wheat', spring_wheat: 'S-wheat', winter_barley:
 const gcfg = S.deepMerge(S.DEFAULTS, {}); // global (weather, site) config
 const view = {
   rows: 4, cols: 5, plotX: 3, plotZ: 1.5, pathX: 0.5, pathZ: 1.0, design: 'diverse', designSeed: 11,
-  hour: 12.5, windScale: 1, lean: 1, matchCrop: 'winter_wheat', matchSpread: 6, matchGsd: 1.5, matchGsdMode: 'auto', matchCam: 'mavic3', matchAlt: 4, matchAltRef: 'auto', realGsd: null, realAlt: null, simGsd: null, headUse: true, earScale: [1, 1], earModel: 'body', canopyAO: 0.55, groundAO: 0.4, ambient: 0.8, pathWeeds: 0.35, weedPatch: 0.6, moss: 0.35, edgeFrac: 0.4, headGlow: 0.45, rgbSS: 2, exMinVis: 0.6, headMatch: null, cloudOverride: null, expoGain: 1, headTint: [1, 1, 1], plantTint: [1, 1, 1], soilTint: [1, 1, 1], precip: true, shadows: true, quality: 'bal', lod0: 5, lod1: 80, dynRes: true,
+  hour: 12.5, windScale: 1, lean: 1, matchCrop: 'winter_wheat', matchSpread: 6, matchGsd: 1.5, matchGsdMode: 'auto', matchCam: 'mavic3', matchAlt: 4, matchAltRef: 'auto', realGsd: null, realAlt: null, simGsd: null, headUse: true, earScale: [1, 1], earModel: 'florets', canopyAO: 0.55, groundAO: 0.4, ambient: 0.8, pathWeeds: 0.35, weedPatch: 0.6, moss: 0.35, edgeFrac: 0.4, headGlow: 0.45, rgbSS: 2, exMinVis: 0.6, headMatch: null, cloudOverride: null, expoGain: 1, headTint: [1, 1, 1], plantTint: [1, 1, 1], soilTint: [1, 1, 1], precip: true, shadows: true, quality: 'bal', lod0: 5, lod1: 80, dynRes: true,
   camMode: 'orbit', pip: true,
   // drone & camera
   hfov: 60, gimbal: -90, capW: 1920, capH: 1440, tile: 640, alt: 3.5, speed: 2.5, overlapF: 0.7, overlapS: 0.6, area: 'all', fast: false, exAwns: false, exMinPx: 15, maskSS: 2, maskCloseMM: 6, frameW: 0, frameH: 0, winPerShot: 2, q: { blur: 0, noise: 0, jpeg: 0, sharp: 0 }, altGroups: [], realCanopyH: null, randHour: false,
@@ -138,14 +138,15 @@ const HEAD_FRAG = `
     float tI = floor(fract(vInfo.z * 13.37) * uAtlasN); vec2 tc = vec2(mod(tI, uAtlasGrid.x), floor(tI / uAtlasGrid.x));
     float across = 0.5 + 0.5 * vLoc.x / max(1e-5, length(vLoc.xz));
     vec2 auv = (tc + vec2(clamp(vLUv.y, 0.02, 0.98), clamp(across, 0.04, 0.96))) / uAtlasGrid;
-    diffuseColor.rgb *= texture2D(uHeadAtlas, auv).rgb * 2.0;
+    // only the colour of your heads (mip-blurred): its pixel detail stretched over the ear read as mottled blotches
+    diffuseColor.rgb *= mix(vec3(1.0), texture2D(uHeadAtlas, auv, 3.5).rgb * 2.0, 0.85);
   }
   float bl = smoothstep(1.0 - vInfo.x - 0.03, 1.0 - vInfo.x + 0.03, vLUv.y) * step(0.001, vInfo.x);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.66,0.53,0.42), bl*0.9);
   float sp = vn(vec2(vLUv.y*70.0 + sd, vLoc.x*900.0 + vLoc.z*700.0));
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92,0.88,0.58), smoothstep(0.55, 0.78, sp) * vInfo.y * 0.55);
   if (vInfo.w > 0.5) totalEmissiveRadiance += diffuseColor.rgb * uHeadGlow; // light transmitted / scattered by the glumes
-  if (!atl) {
+  {
     diffuseColor.rgb *= 0.88 + 0.2*vn(vec2(vLUv.y*40.0+sd, vLoc.x*400.0));
     float knob = vn(vec2(vLUv.y*95.0 + sd, (vLoc.x + vLoc.z)*1500.0));
     diffuseColor.rgb *= (0.84 + 0.22*smoothstep(0.05, 0.8, vLUv.x)) * (0.93 + 0.14*knob);
@@ -218,9 +219,49 @@ function earBody(crop, seed) {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
   return g;
 }
+// Ear built from its spikelets, for close-range photos (≈ 0.2–0.6 mm/px at the ears), where real ears show separate,
+// overlapping spikelets and a serrated outline rather than a smooth body. Spikelets alternate left/right of the rachis
+// along the broad face (distichous), each angled outwards and upwards; every spikelet is a small fan of florets
+// (wheat and triticale 3, rye 2, two-row barley 1, six-row barley 3 around the rachis), each floret a keeled, pointed
+// lens that overlaps the one above like a scale. uv.x carries the floret's own shading (dark seams between florets),
+// uv.y the position along the ear (set from height).
+function floretLens(lon = 6, lat = 4) {
+  const pos = [], uv = [], idx = [];
+  for (let i = 0; i <= lat; i++) {
+    const ph = i / lat * Math.PI, yy = -Math.cos(ph), rr = Math.pow(Math.sin(ph), 0.8) * (1 - 0.35 * Math.max(0, yy)); // pointed tip
+    for (let k = 0; k < lon; k++) { const th = k / lon * TAU, c = Math.cos(th), sn = Math.sin(th);
+      pos.push(rr * c, yy, rr * sn * (sn > 0 ? 0.75 : 0.45) + 0.18 * rr * (1 - Math.abs(c)) * (sn > 0 ? 1 : 0)); // keeled back, flatter belly
+      uv.push(clamp(0.15 + 0.85 * Math.sin(ph) * (0.55 + 0.45 * Math.max(0, sn)), 0, 1), 0); }
+  }
+  for (let i = 0; i < lat; i++) for (let k = 0; k < lon; k++) { const a = i * lon + k, b = i * lon + (k + 1) % lon; idx.push(a, a + lon, b, b, a + lon, b + lon); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); return g;
+}
+function earFlorets(crop, seed) {
+  const sp = crop.spike, len = sp.len, cls = crop.cls, r = S.mulberry32(seed * 7 + 3), nSide = Math.max(4, Math.round(sp.n / 2));
+  const per = cls === 'rye' ? 2 : cls === 'barley' ? (sp.sixRow ? 3 : 1) : 3, step = len * 0.94 / nSide;
+  const base = floretLens(), parts = [], m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+  const curve = (r() - 0.5) * 0.06 * len;
+  for (let i = 0; i < nSide * 2; i++) {
+    const sd = i % 2 ? 1 : -1, t = (Math.floor(i / 2) + (sd > 0 ? 0.5 : 0) + 0.5) / nSide; if (t > 1) continue;
+    const R = Math.max(0.35, earProfile(cls, t)), y = 0.02 * len + t * len * 0.96, bx = curve * Math.sin(Math.PI * t) ** 2;
+    const tilt = (cls === 'barley' ? 0.12 : 0.24) * (0.85 + 0.3 * r()) * (1 - 0.4 * sstep(0.85, 1, t));  // spikelets open outwards
+    for (let k = 0; k < per; k++) {
+      const u = per === 1 ? 0 : k / (per - 1) - 0.5;                 // floret position across the spikelet fan
+      const around = sp.sixRow ? (k - 1) * 1.1 : 0;                   // six-row barley: florets round the rachis
+      const fl = step * (cls === 'barley' ? 2.0 : 2.3) * (0.9 + 0.2 * r()) * (0.75 + 0.25 * R);
+      const fw = sp.w * (per === 1 ? 0.45 : 0.34) * R * (1 - 0.2 * Math.abs(u)) * (0.9 + 0.2 * r()), ft = sp.th * 0.62 * R;
+      const ox = bx + sd * sp.w * (0.12 + 0.2 * (u + 0.5)) * R * Math.cos(around), oz = sd * sp.th * 0.12 * Math.sin(around) * R + (r() - 0.5) * sp.th * 0.1;
+      e.set(around * 0.6 * sd, around * sd, -sd * (tilt + 0.16 * (u + 0.5))); q.setFromEuler(e);
+      m.compose(new THREE.Vector3(ox, y + fl * 0.35, oz), q, new THREE.Vector3(fw, fl / 2, ft)); parts.push(base.clone().applyMatrix4(m));
+    }
+  }
+  const rach = new THREE.CylinderGeometry(sp.w * 0.07, sp.w * 0.09, len, 4, 1, true).translate(0, len / 2, 0);
+  { const ru = rach.attributes.uv; for (let i = 0; i < ru.count; i++) ru.setX(i, 0.2); } rach.deleteAttribute('normal');
+  const g = setUvY(mergeGeometries([...parts, rach]), len); g.computeVertexNormals(); return g;
+}
 function headGeos(crop, seed, low) {
   if (!low && view.earModel !== 'spikelets') {
-    const sp = crop.spike, r = S.mulberry32(seed), len = sp.len, body = earBody(crop, seed); const awns = [];
+    const sp = crop.spike, r = S.mulberry32(seed), len = sp.len, body = view.earModel === 'florets' ? earFlorets(crop, seed) : earBody(crop, seed); const awns = [];
     if (sp.awn > 0) {
       const nSide = Math.max(4, Math.round(sp.n / 2)), m = new THREE.Matrix4();
       for (let i = 0; i < nSide * 2; i++) {
