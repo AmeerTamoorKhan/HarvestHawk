@@ -707,15 +707,19 @@ async function autoRun() {
     if (HH.view.matchSig !== sig) { autoSay('Matching the simulation to your photos…'); HH.setTab('sim'); await HH.runMatch(); if (HH.view.matchSig !== sig) throw new Error('matching did not finish: ' + ($('mStatus').textContent || 'see Match my real images')); }
     // 3. training data for exactly this match; captures from an earlier match would mix in the wrong conditions
     autoStep('data'); autoCheck();
-    if (HH.view.dataSig === sig && HH.dataset.length >= 0.8 * Math.min(HH.view.campTarget, HH.matchedPlan().total)) autoSay(`Reusing the ${HH.dataset.length.toLocaleString()} training images already generated for these photos.`);
+    // match just run (or run earlier in this session): its start-fresh / add-to-existing choice stands; otherwise ask now
+    let choice = HH.view.dataChoice && HH.view.dataChoice.sig === sig ? HH.view.dataChoice.mode : null;
+    if (!choice && HH.dataset.length) { choice = await HH.askDataMode(sig); if (!choice) throw new Error('cancelled'); HH.view.dataChoice = { sig, mode: choice }; if (choice === 'fresh') await HH.clearDataset(); }
+    const enough = HH.dataset.length >= 0.8 * Math.min(HH.view.campTarget, HH.matchedPlan().total);
+    const dc = HH.view.dataChoice;
+    if (HH.view.dataSig === sig && enough && !(dc && dc.mode === 'append' && !dc.used)) autoSay(`Reusing the ${HH.dataset.length.toLocaleString()} training images already generated for these photos.`);
     else {
-      if (HH.dataset.length && confirm(`Remove the ${HH.dataset.length.toLocaleString()} images captured earlier? They were not generated for this match, and mixing them in would train on different conditions. (Cancel keeps them.)`)) await HH.clearDataset();
       HH.view.fast = true; const df = $('dFast'); if (df) df.checked = true; HH.setTab('sim');
       const plan = HH.matchedPlan(); autoSay(`Generating ≈ ${plan.total.toLocaleString()} matched training images…`);
       mirror = setInterval(() => { const t = ($('misProg') || {}).textContent; if (t && !AUTO.stop) autoSay('Generating matched training images · ' + t); }, 700);
       await HH.runMatchedCampaign(); clearInterval(mirror); mirror = null; autoCheck();
       if (!HH.dataset.length) throw new Error('no training images were generated');
-      HH.view.dataSig = sig;
+      HH.view.dataSig = sig; if (HH.view.dataChoice) HH.view.dataChoice.used = true;
     }
     // 4. train with settings chosen from the data and the hardware
     autoStep('train'); HH.setTab('train');

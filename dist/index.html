@@ -78,6 +78,7 @@ details{border-bottom:1px solid var(--line)}
 summary{cursor:pointer;list-style:none;padding:12px 18px;font-family:"Inter Tight";font-weight:600;font-size:14px;display:flex;justify-content:space-between}
 summary::after{content:"+";color:var(--mute)}details[open]>summary::after{content:"–"}
 details.expert>summary{color:var(--mute)}details.expert details{border-bottom:0;border-top:1px solid var(--line)}details.expert details>summary{padding-left:28px;font-size:13px}
+dialog.dlg{background:var(--panel,#1c1a17);color:inherit;border:1px solid rgba(226,196,107,.35);border-radius:14px;padding:18px 20px;max-width:440px;width:calc(100% - 40px)}dialog.dlg::backdrop{background:rgba(0,0,0,.55)}dialog.dlg h3{margin:0 0 8px}dialog.dlg p{margin:0 0 14px;line-height:1.45}
 .autobox{border:1px solid rgba(226,196,107,.35);border-radius:12px;padding:12px 14px;display:grid;gap:8px;margin-bottom:14px}.autobox ol{margin:0;padding-left:20px;display:grid;gap:4px;font-size:13px}.autobox li.done{color:var(--mute)}.autobox li.now{color:var(--straw);font-weight:600}
 .row{display:grid;grid-template-columns:1fr auto;gap:2px 8px;padding:5px 18px;align-items:center}
 .row>span{font-size:12.5px;color:#d8d0bd}
@@ -304,6 +305,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
     <div class="fig"><canvas id="charts" aria-label="Season charts: BBCH, weather, water, nitrogen, disease, yield"></canvas></div>
   </div>
 
+  <dialog id="dataDlg" class="dlg" aria-labelledby="dataDlgT"><form method="dialog"><h3 id="dataDlgT">Existing training data</h3><p id="dataDlgMsg"></p><div class="btns"><button class="btn" value="fresh">Start fresh</button><button class="btn ghost" value="append">Add to existing</button><button class="btn ghost" value="cancel" autofocus>Cancel</button></div></form></dialog>
   <section class="page" id="page-train" aria-label="Train and segment">
    <div class="wrap">
     <h2>Train &amp; segment</h2>
@@ -797,6 +799,7 @@ main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;min-wi
       ['Sowing spread between matched plots', 'Manual simulator → Trial layout · 0–20 days · default ±6', 'Random sowing-date offset per plot in the matched trial. Larger values mix neighbouring growth stages in one survey, which makes the trained model more tolerant of stage differences.'],
       ['Auto-segment my images', '—', 'Runs the whole pipeline (see Automatic pipeline below): GPU start, matching (skipped if these photos and crop were already matched), matched training images (reused if already generated for this match; captures from an earlier match are removed after asking), training with automatic settings, segmentation of your photos. Stop ends it after the current step; a stopped GPU run keeps its best epoch.'],
       ['Head model reliability', 'automatic', 'If the corrections from your head model run into their safety bounds, or it finds under 25 % of simulated heads, its masks are not trusted on these photos (typically ears broken into fragments or merged): the crop’s standard head size, shape and density are kept, and only the colour and texture of your heads are used. The summary says so.'],
+      ['Existing training data', 'asked before matching', 'If the browser already holds training images, Analyse & match (and Auto-segment) first asks: <b>Start fresh</b> deletes them once matching succeeds and generates new ones for this match; <b>Add to existing</b> keeps them and adds the new images (e.g. to combine several fields or dates in one model); <b>Cancel</b> changes nothing. The choice holds for that match, so Auto-segment does not ask twice.'],
       ['Analyse & match only', '—', 'Renders the chosen crop on a reference plot at 22 growth stages, compares each of your photos with those renders and estimates its BBCH stage. Clear cues gate the search first: visible bright ear-like spots ⇒ heading or later; strong yellowing ⇒ ripening; lots of bare soil ⇒ early growth. Then sets lighting (sunny or overcast from shadow contrast), exposure, canopy / ear / soil colour balance, ground resolution, patch size (if your images are 512 or 640 px squares), a matched trial design and a campaign window spanning your stages ±4 BBCH.'],
       ['Reset calibration', '—', 'Removes the colour, exposure and lighting corrections (keeps the trial and dates).'],
       ['Comparison image and table', '—', 'Left: your first image. Right: the simulation at the matched stage and ground resolution. The table compares fractions of ear-like bright spots, green cover, yellow/ripe tissue, pale tissue, bare soil and deep shadow. Large gaps mean the domain gap is still big — consider adding a few real labelled images to training.'],
@@ -2630,7 +2633,7 @@ function buildControls() {
     }
   }
 }
-async function clearDataset() { dataset.length = 0; truth.clear(); await storeClear(); updateDatasetUI(); drawCharts(); }
+async function clearDataset() { view.dataSig = null; dataset.length = 0; truth.clear(); await storeClear(); updateDatasetUI(); drawCharts(); }
 function bindR(id, key, after, lbl) { const el = $(id); const o = el.parentElement.querySelector('output'); const upd = () => { if (o) o.textContent = lbl ? lbl(view[key]) : view[key]; }; if (el.type === 'checkbox') el.checked = view[key]; else el.value = view[key]; upd(); el.addEventListener(el.tagName === 'SELECT' || el.type === 'checkbox' ? 'change' : 'input', () => { view[key] = el.type === 'checkbox' ? el.checked : el.tagName === 'SELECT' ? (isNaN(+el.value) ? el.value : +el.value) : +el.value; upd(); after && after(); }); }
 function setCamMode(m) {
   view.camMode = m; controls.enabled = m === 'orbit'; document.querySelectorAll('[data-cam]').forEach(b => b.setAttribute('aria-pressed', b.dataset.cam === m));
@@ -3129,8 +3132,22 @@ function renderPlotAt(p, g, gsdMM, k) {
   if (gIdx !== g || p.dirty || !p.built || p.built.g !== g) { gIdx = g; p.dirty = true; p.lod = 0; buildPlot(p); } applyLOD(p, 0, true);
   const cam = calibCamera(p, gsdMM, 256, k); const restore = hideForCapture(); const c = renderRGB(cam, 256, 256); restore(); return c;
 }
+// Existing training images: before matching, ask whether to start fresh or add the new images to them. The choice is
+// remembered for this match (Auto-segment does not ask again) and applied once matching has succeeded.
+function askDataMode(sig) {
+  return new Promise((res) => {
+    const dlg = $('dataDlg'), n = dataset.length, same = view.dataSig && view.dataSig === sig;
+    $('dataDlgMsg').innerHTML = `You already have <b>${n.toLocaleString()} training image${n === 1 ? '' : 's'}</b> in this browser${same ? ', generated for these same photos' : view.dataSig ? ', generated for a different match' : ''}.` +
+      `<br><br><b>Start fresh</b> deletes them and generates new images for this match. <b>Add to existing</b> keeps them and adds the new images${same ? '' : ' (mixing matches trains on different conditions — fine on purpose, e.g. several fields or dates)'}.`;
+    dlg.onclose = () => res(['fresh', 'append'].includes(dlg.returnValue) ? dlg.returnValue : null);
+    dlg.returnValue = ''; dlg.showModal();
+  });
+}
 async function runMatch() {
-  if (!realImgs.length || D.busy) return; D.busy = true; $('mRun').disabled = true; const status = (t) => { $('mStatus').textContent = t; };
+  if (!realImgs.length || D.busy) return;
+  const sig = realImgs.map(r => r.name).join('|') + '|' + view.matchCrop; let dataMode = 'fresh';
+  if (dataset.length) { dataMode = await askDataMode(sig); if (!dataMode) { $('mStatus').textContent = 'Cancelled — nothing changed.'; return; } }
+  D.busy = true; $('mRun').disabled = true; const status = (t) => { $('mStatus').textContent = t; };
   try {
     const crop = view.matchCrop;
     // provisional ground resolution for the stage search: known values first, the estimate comes after the stage
@@ -3337,6 +3354,8 @@ async function runMatch() {
       ? ` Head model: ${view.headMatch.real.n} heads measured in ${view.headMatch.tiles} photo tiles, but it finds only ${Math.round(view.headMatch.recall * 100)} % of simulated heads, so its sizes and counts are not trusted here — kept the crop's standard head size, lean and density; colour and texture from ${view.headMatch.atlas} of your heads.`
       : ` Head model: ${view.headMatch.real.n} heads measured in ${view.headMatch.tiles} photo tiles; simulated heads ×${view.earScale[0].toFixed(2)} wide, ×${view.earScale[1].toFixed(2)} long, lean ×${view.lean}, seed rate set for ${view.headMatch.real.density.toFixed(0)} visible heads/m², painted with ${view.headMatch.atlas} of your real heads.${view.headMatch.limits.length ? ` Corrections for ${view.headMatch.limits.join(', ')} stopped at their bounds (head size ×0.6–1.6, density ×0.5–2); the table shows the gap left.` : ''}`) : ''}${gsdFix}${altCheck} Each altitude is flown separately with these settings; Train & segment scales every photo by the same ear-plane resolution. Campaign ${dateStr(W[view.campFrom].date)} – ${dateStr(W[view.campTo].date)}.`;
     view.campTarget = autoImageTarget(groups.length); view.matchSig = realImgs.map(r => r.name).join('|') + '|' + crop;
+    if (dataMode === 'fresh' && dataset.length) { await clearDataset(); view.dataSig = null; }
+    view.dataChoice = { sig: view.matchSig, mode: dataMode };
     renderThumbs(); status('Matched.');
     $('mCamp').disabled = false; campNote();
   } catch (e) { console.error(e); $('mStatus').textContent = 'Matching failed: ' + e.message; }
@@ -3389,7 +3408,7 @@ buildField();
 if (innerWidth < 600) { document.querySelector('.hud.a').classList.add('mini'); $('hudBtn').textContent = 'More'; }
 selectPlot(7, false); setDay(gIdx); renderEvents(); setCamMode('orbit'); setDroneUI(); showMission(); updateDatasetUI(); resize(); loop();
 STORE.ready = (async () => { await storeInit(); updateDatasetUI(); const n = await storeRestore(); if (n) { updateDatasetUI(); try { drawCharts(); } catch { } setStatus(`Restored ${n} captures from your last session (kept on this computer). Clear starts fresh.`); } })().catch(e => console.error(e));
-window.HH = Object.assign(window.HH || {}, { storeReady: () => STORE.ready, recParts, dropLost, dataset, saveFile, LABELS, view, S, setTab, CAMS, CAM_MODELS, imageMeta, REAL_GSD, clearDataset, runMatch, runMatchedCampaign, matchedPlan, realImgs, D });
+window.HH = Object.assign(window.HH || {}, { storeReady: () => STORE.ready, recParts, dropLost, dataset, saveFile, LABELS, view, S, setTab, CAMS, CAM_MODELS, imageMeta, REAL_GSD, clearDataset, askDataMode, runMatch, runMatchedCampaign, matchedPlan, realImgs, D });
 function setTab(t) {
   document.body.dataset.tab = t; document.querySelectorAll('[data-tab-btn]').forEach(b => b.setAttribute('aria-selected', b.dataset.tabBtn === t));
   if (t === 'sim') { resize(); clock.getDelta(); } if (window.HH.onTab) window.HH.onTab(t);
@@ -4391,15 +4410,19 @@ async function autoRun() {
     if (HH.view.matchSig !== sig) { autoSay('Matching the simulation to your photos…'); HH.setTab('sim'); await HH.runMatch(); if (HH.view.matchSig !== sig) throw new Error('matching did not finish: ' + ($('mStatus').textContent || 'see Match my real images')); }
     // 3. training data for exactly this match; captures from an earlier match would mix in the wrong conditions
     autoStep('data'); autoCheck();
-    if (HH.view.dataSig === sig && HH.dataset.length >= 0.8 * Math.min(HH.view.campTarget, HH.matchedPlan().total)) autoSay(`Reusing the ${HH.dataset.length.toLocaleString()} training images already generated for these photos.`);
+    // match just run (or run earlier in this session): its start-fresh / add-to-existing choice stands; otherwise ask now
+    let choice = HH.view.dataChoice && HH.view.dataChoice.sig === sig ? HH.view.dataChoice.mode : null;
+    if (!choice && HH.dataset.length) { choice = await HH.askDataMode(sig); if (!choice) throw new Error('cancelled'); HH.view.dataChoice = { sig, mode: choice }; if (choice === 'fresh') await HH.clearDataset(); }
+    const enough = HH.dataset.length >= 0.8 * Math.min(HH.view.campTarget, HH.matchedPlan().total);
+    const dc = HH.view.dataChoice;
+    if (HH.view.dataSig === sig && enough && !(dc && dc.mode === 'append' && !dc.used)) autoSay(`Reusing the ${HH.dataset.length.toLocaleString()} training images already generated for these photos.`);
     else {
-      if (HH.dataset.length && confirm(`Remove the ${HH.dataset.length.toLocaleString()} images captured earlier? They were not generated for this match, and mixing them in would train on different conditions. (Cancel keeps them.)`)) await HH.clearDataset();
       HH.view.fast = true; const df = $('dFast'); if (df) df.checked = true; HH.setTab('sim');
       const plan = HH.matchedPlan(); autoSay(`Generating ≈ ${plan.total.toLocaleString()} matched training images…`);
       mirror = setInterval(() => { const t = ($('misProg') || {}).textContent; if (t && !AUTO.stop) autoSay('Generating matched training images · ' + t); }, 700);
       await HH.runMatchedCampaign(); clearInterval(mirror); mirror = null; autoCheck();
       if (!HH.dataset.length) throw new Error('no training images were generated');
-      HH.view.dataSig = sig;
+      HH.view.dataSig = sig; if (HH.view.dataChoice) HH.view.dataChoice.used = true;
     }
     // 4. train with settings chosen from the data and the hardware
     autoStep('train'); HH.setTab('train');

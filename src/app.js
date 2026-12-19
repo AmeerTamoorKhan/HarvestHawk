@@ -1589,7 +1589,7 @@ function buildControls() {
     }
   }
 }
-async function clearDataset() { dataset.length = 0; truth.clear(); await storeClear(); updateDatasetUI(); drawCharts(); }
+async function clearDataset() { view.dataSig = null; dataset.length = 0; truth.clear(); await storeClear(); updateDatasetUI(); drawCharts(); }
 function bindR(id, key, after, lbl) { const el = $(id); const o = el.parentElement.querySelector('output'); const upd = () => { if (o) o.textContent = lbl ? lbl(view[key]) : view[key]; }; if (el.type === 'checkbox') el.checked = view[key]; else el.value = view[key]; upd(); el.addEventListener(el.tagName === 'SELECT' || el.type === 'checkbox' ? 'change' : 'input', () => { view[key] = el.type === 'checkbox' ? el.checked : el.tagName === 'SELECT' ? (isNaN(+el.value) ? el.value : +el.value) : +el.value; upd(); after && after(); }); }
 function setCamMode(m) {
   view.camMode = m; controls.enabled = m === 'orbit'; document.querySelectorAll('[data-cam]').forEach(b => b.setAttribute('aria-pressed', b.dataset.cam === m));
@@ -1876,8 +1876,22 @@ function renderPlotAt(p, g, gsdMM, k) {
   if (gIdx !== g || p.dirty || !p.built || p.built.g !== g) { gIdx = g; p.dirty = true; p.lod = 0; buildPlot(p); } applyLOD(p, 0, true);
   const cam = calibCamera(p, gsdMM, 256, k); const restore = hideForCapture(); const c = renderRGB(cam, 256, 256); restore(); return c;
 }
+// Existing training images: before matching, ask whether to start fresh or add the new images to them. The choice is
+// remembered for this match (Auto-segment does not ask again) and applied once matching has succeeded.
+function askDataMode(sig) {
+  return new Promise((res) => {
+    const dlg = $('dataDlg'), n = dataset.length, same = view.dataSig && view.dataSig === sig;
+    $('dataDlgMsg').innerHTML = `You already have <b>${n.toLocaleString()} training image${n === 1 ? '' : 's'}</b> in this browser${same ? ', generated for these same photos' : view.dataSig ? ', generated for a different match' : ''}.` +
+      `<br><br><b>Start fresh</b> deletes them and generates new images for this match. <b>Add to existing</b> keeps them and adds the new images${same ? '' : ' (mixing matches trains on different conditions — fine on purpose, e.g. several fields or dates)'}.`;
+    dlg.onclose = () => res(['fresh', 'append'].includes(dlg.returnValue) ? dlg.returnValue : null);
+    dlg.returnValue = ''; dlg.showModal();
+  });
+}
 async function runMatch() {
-  if (!realImgs.length || D.busy) return; D.busy = true; $('mRun').disabled = true; const status = (t) => { $('mStatus').textContent = t; };
+  if (!realImgs.length || D.busy) return;
+  const sig = realImgs.map(r => r.name).join('|') + '|' + view.matchCrop; let dataMode = 'fresh';
+  if (dataset.length) { dataMode = await askDataMode(sig); if (!dataMode) { $('mStatus').textContent = 'Cancelled — nothing changed.'; return; } }
+  D.busy = true; $('mRun').disabled = true; const status = (t) => { $('mStatus').textContent = t; };
   try {
     const crop = view.matchCrop;
     // provisional ground resolution for the stage search: known values first, the estimate comes after the stage
@@ -2084,6 +2098,8 @@ async function runMatch() {
       ? ` Head model: ${view.headMatch.real.n} heads measured in ${view.headMatch.tiles} photo tiles, but it finds only ${Math.round(view.headMatch.recall * 100)} % of simulated heads, so its sizes and counts are not trusted here — kept the crop's standard head size, lean and density; colour and texture from ${view.headMatch.atlas} of your heads.`
       : ` Head model: ${view.headMatch.real.n} heads measured in ${view.headMatch.tiles} photo tiles; simulated heads ×${view.earScale[0].toFixed(2)} wide, ×${view.earScale[1].toFixed(2)} long, lean ×${view.lean}, seed rate set for ${view.headMatch.real.density.toFixed(0)} visible heads/m², painted with ${view.headMatch.atlas} of your real heads.${view.headMatch.limits.length ? ` Corrections for ${view.headMatch.limits.join(', ')} stopped at their bounds (head size ×0.6–1.6, density ×0.5–2); the table shows the gap left.` : ''}`) : ''}${gsdFix}${altCheck} Each altitude is flown separately with these settings; Train & segment scales every photo by the same ear-plane resolution. Campaign ${dateStr(W[view.campFrom].date)} – ${dateStr(W[view.campTo].date)}.`;
     view.campTarget = autoImageTarget(groups.length); view.matchSig = realImgs.map(r => r.name).join('|') + '|' + crop;
+    if (dataMode === 'fresh' && dataset.length) { await clearDataset(); view.dataSig = null; }
+    view.dataChoice = { sig: view.matchSig, mode: dataMode };
     renderThumbs(); status('Matched.');
     $('mCamp').disabled = false; campNote();
   } catch (e) { console.error(e); $('mStatus').textContent = 'Matching failed: ' + e.message; }
@@ -2136,7 +2152,7 @@ buildField();
 if (innerWidth < 600) { document.querySelector('.hud.a').classList.add('mini'); $('hudBtn').textContent = 'More'; }
 selectPlot(7, false); setDay(gIdx); renderEvents(); setCamMode('orbit'); setDroneUI(); showMission(); updateDatasetUI(); resize(); loop();
 STORE.ready = (async () => { await storeInit(); updateDatasetUI(); const n = await storeRestore(); if (n) { updateDatasetUI(); try { drawCharts(); } catch { } setStatus(`Restored ${n} captures from your last session (kept on this computer). Clear starts fresh.`); } })().catch(e => console.error(e));
-window.HH = Object.assign(window.HH || {}, { storeReady: () => STORE.ready, recParts, dropLost, dataset, saveFile, LABELS, view, S, setTab, CAMS, CAM_MODELS, imageMeta, REAL_GSD, clearDataset, runMatch, runMatchedCampaign, matchedPlan, realImgs, D });
+window.HH = Object.assign(window.HH || {}, { storeReady: () => STORE.ready, recParts, dropLost, dataset, saveFile, LABELS, view, S, setTab, CAMS, CAM_MODELS, imageMeta, REAL_GSD, clearDataset, askDataMode, runMatch, runMatchedCampaign, matchedPlan, realImgs, D });
 function setTab(t) {
   document.body.dataset.tab = t; document.querySelectorAll('[data-tab-btn]').forEach(b => b.setAttribute('aria-selected', b.dataset.tabBtn === t));
   if (t === 'sim') { resize(); clock.getDelta(); } if (window.HH.onTab) window.HH.onTab(t);
