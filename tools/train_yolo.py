@@ -141,12 +141,21 @@ def build_dataset(srcs, root, scale=0.0, val=0.15, seed=1, log=print):
     norm = lambda g: float(np.clip(g / ref, 0.25, 4.0)) if g and ref else 1.0
     rr = sorted(g['gsd'] / g['ground'] for g in gm.values() if g['kind'] == 'canopy' and g['ground']); hh = sorted(g['h'] for g in gm.values() if g['h'] is not None)
     gsd_info = dict(gsdKind='canopy' if gm and all(g['kind'] == 'canopy' for g in gm.values()) else 'ground', canopyRatio=rr[len(rr) // 2] if rr else 1.0, canopyH=hh[len(hh) // 2] if hh else None)
-    probe = []
-    for si, b in tasks[:: max(1, len(tasks) // 12)][:12]:
-        try: probe.append(ear_size(S[si].load(b)[1]) * norm(gm[(si, b)]['gsd']))
-        except Exception: pass
-    e0 = np.nanmedian(probe)
-    if not scale: scale = float(np.clip(round(EAR_TARGET / e0 * 20) / 20, 0.25, 2.0))
+    # ear size from a spread of images; images without ears (e.g. early dates, bare soil) are skipped, more are probed
+    # until 12 with ears are found
+    probe, tried, failed = [], 0, []
+    for si, b in tasks[:: max(1, len(tasks) // 120)]:
+        try: e = ear_size(S[si].load(b)[1]); tried += 1
+        except Exception as ex: failed.append(f'{b}: {ex}'); continue
+        if np.isfinite(e): probe.append(e * norm(gm[(si, b)]['gsd']))
+        if len(probe) >= 12: break
+    if not scale:
+        if not probe:
+            raise ValueError(f'no ears in the training masks: {tried} of the images checked have no labelled ears'
+                             + (f' and {len(failed)} could not be read (e.g. {failed[0]})' if failed else '')
+                             + ' — generate data at a growth stage with ears (BBCH ≥ 51), or check instances/*.png (24-bit ids, 0 = background)')
+        e0 = float(np.median(probe)); scale = float(np.clip(round(EAR_TARGET / e0 * 20) / 20, 0.25, 2.0))
+        log(f'median ear {e0:.1f} px in {len(probe)} probed images → working scale x{scale:.2f}')
     random.Random(seed).shuffle(tasks); nv = max(1, round(len(tasks) * val))
     for sp in ('train', 'val'):
         os.makedirs(f'{root}/images/{sp}', exist_ok=True); os.makedirs(f'{root}/labels/{sp}', exist_ok=True)
@@ -167,7 +176,8 @@ def build_dataset(srcs, root, scale=0.0, val=0.15, seed=1, log=print):
     sizes = [r[0] for r in res]; gsds = sorted(r[2] for r in res if r[2])
     imgsz = int(min(MAX_IMGSZ, math.ceil(max(sizes) / 32) * 32))
     nv = sum(1 for r in res if r[3] == 'val')  # counted in tiles
-    info = dict(scale=scale, imgsz=imgsz, earPx=float(np.nanmedian([r[1] for r in res])), n=len(res), nVal=nv,
+    ep = [r[1] for r in res if np.isfinite(r[1])]
+    info = dict(scale=scale, imgsz=imgsz, earPx=float(np.median(ep)) if ep else 0.0, n=len(res), nVal=nv,
                 trainGsdMM=ref, **gsd_info)
     log(f"{len(res)} training images/tiles ({len(res) - nv} train / {nv} val) · image size {imgsz} · median ear {info['earPx']:.1f} px")
     return info

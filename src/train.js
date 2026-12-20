@@ -637,6 +637,7 @@ async function rgTrain() {
     status('rgInfo', 'Checking the GPU server…'); const pj = await (await rgFetch('/ping', {}, 2)).json();
     if (pj.state === 'running') { status('rgInfo', 'A training job is already running on the GPU — following it.'); S_.busy = false; rgPoll(); return; }
     if (T.model === 'heads') await rgEnsureHeads().catch(e => { throw new Error('could not put the head model on the GPU: ' + e.message); });
+    if (!zipF && !HH.dataset.reduce((n, r) => n + (r.nAnn ?? (r.anns ? r.anns.length : 0)), 0)) throw new Error('the training images contain no labelled ears (dates before heading?) — run Analyse & match again, or fly the campaign at a later stage');
     if (zipF) await rgUploadZip(zipF); else { await rgUploadSession(); source = 'files'; }
     const settings = { source, model: isYolo() ? 'yolo' : T.model, size: T.yoloSize, init: T.model === 'heads' ? 'heads' : '', width: T.width, epochs: T.epochs, steps: Math.max(T.maxSteps, 300), batch: isYolo() ? Math.max(T.batch, 8) : Math.max(T.batch, 16), crop: T.crop, lr: T.lr, aug: T.aug, scale_jit: T.scaleJit, ear_bias: T.earBias, val: T.valFrac, label: S_.cls, seed: T.seed, scale: isYolo() ? (T.yoloScale || 0) : T.autoScale ? 0 : T.scale };
     try { await rgFetch('/train', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings }) }, 2); }
